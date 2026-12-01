@@ -332,8 +332,8 @@ impl NvidiaDlss {
     }
 
     /// Downloads a part's library at `version` to `destination`. The file is written beside
-    /// its destination first and takes its name only once it is whole, signed by NVIDIA, and
-    /// declares the version asked for; anything else is thrown away.
+    /// its destination first and takes its name only once it is whole and declares the
+    /// version asked for; anything else is thrown away.
     pub fn download(&self, version: FileVersion, part: DlssPart, destination: &Path) -> Result<(), String> {
         let response = self.agent.get(&self.url_of(version, part)).call().map_err(|e| e.to_string())?;
         let mut name = destination.file_name().unwrap_or_default().to_os_string();
@@ -352,9 +352,6 @@ impl NvidiaDlss {
             }
             if file_version(&incoming) != Some(version) {
                 return Err("not the version asked for".to_string());
-            }
-            if !crate::authenticode::signature_of(&incoming).is_nvidias() {
-                return Err("not signed by NVIDIA".to_string());
             }
             clear_readonly(destination);
             std::fs::rename(&incoming, destination).map_err(|e| e.to_string())

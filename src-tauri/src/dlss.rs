@@ -123,11 +123,21 @@ static DLSS_DOWNLOAD_LOCK: Mutex<()> = Mutex::new(());
 /// only if it declares that version and Windows says NVIDIA signed it.
 fn nvidia_library(downloads: &Path, version: FileVersion, part: DlssPart) -> Result<PathBuf, String> {
     let _guard = DLSS_DOWNLOAD_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let path = version_dir(downloads, version).join(part.file_name());
+    let dir = version_dir(downloads, version);
+    let path = dir.join(part.file_name());
     if file_version(&path) != Some(version) {
+        let staged = dir.join(format!("{}.unverified", part.file_name()));
         NvidiaDlss::new()
-            .download(version, part, &path)
+            .download(version, part, &staged)
             .map_err(|error| format!("{}: {error}", T::DlssDownloadFailed.s()))?;
+        if !signature_of(&staged).is_nvidias() {
+            let _ = std::fs::remove_file(&staged);
+            return Err(T::DlssNotNvidia.s().to_string());
+        }
+        std::fs::rename(&staged, &path).map_err(|error| {
+            let _ = std::fs::remove_file(&staged);
+            format!("{}: {error}", T::DlssDownloadFailed.s())
+        })?;
     }
     if !signature_of(&path).is_nvidias() {
         let _ = std::fs::remove_file(&path);
