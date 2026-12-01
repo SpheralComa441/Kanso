@@ -47,12 +47,21 @@ Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e rus
   **Emulatori**, con schede opache in tinta col tema che si illuminano al passaggio del mouse,
   riquadro ad onda soft sulla scheda selezionata e transizioni fade — ogni dettaglio
   personalizzabile nei file di tema.
-- **Libreria**: griglia di copertine o elenco compatto, ricerca immediata e filtri che si
+- **Libreria**: griglia di copertine o elenco compatto, ordinamento flessibile (titolo,
+  attività recente, ore giocate, avvii, obiettivi), ricerca immediata e filtri che si
   combinano: preferiti (inclusi i giochi emulati preferiti), giocati di recente, non
-  installati, piattaforma, stato, generi e tag di Steam. Generi e tag si aprono anche come
-  pareti di copertine, contate su tutte le piattaforme o su quella che scegli. *Solo
-  installati* lascia fuori tutto il resto in un colpo. I giochi che ti arrivano dalla
-  condivisione familiare di Steam sono contrassegnati, installati o no.
+  installati, piattaforma, stato, generi e tag di Steam — salvabili come **Collezioni
+  dinamiche** in JSON (`.kanso-collections.json`). Generi e tag si aprono anche come pareti di
+  copertine, contate su tutte le piattaforme o su quella che scegli. *Solo installati* lascia
+  fuori tutto il resto in un colpo, e i giochi della condivisione familiare di Steam sono
+  contrassegnati, installati o no. Ogni scheda gioco supporta appunti personali in Markdown e
+  argomenti di avvio personalizzati.
+- **Palette rapida e supporto controller**: premi `Ctrl+K` ovunque per cercare e avviare
+  giochi, aprire collezioni, cambiare pagina o tema ed eseguire comandi dei plugin, oppure
+  muoviti nello spazio con un controller / gamepad collegato.
+- **Backup locale portabile**: esporta e importa impostazioni, collezioni, preferiti, stati,
+  appunti, sessioni di gioco e temi utente in un singolo file `.kanso-backup.json` privo di
+  chiavi segrete.
 - **Copertine e dettagli** da [SteamGridDB](https://www.steamgriddb.com) (con la tua chiave
   gratuita) e dallo store di Steam, nella tua lingua. I giochi di Steam hanno la copertina
   anche senza chiave.
@@ -104,11 +113,11 @@ tema attivo.
 
 ## Temi e plugin
 
-- **Temi**: otto sono inclusi, e *Impostazioni → Aspetto* ha un editor di colori e font con
-  anteprima dal vivo. Per tutto il resto — forme delle card, layout, icone, font incorporati
-  e personalizzazione completa delle schede di navigazione (posizione in alto, in basso o nel
-  pannello laterale, stile, sfondo barra, colori, animazioni e transizioni) — si scrive o si
-  importa un file di tema: [docs/THEMES.md](docs/THEMES.md), con esempi in
+- **Temi**: otto sono inclusi, e *Impostazioni → Aspetto* ha un editor visuale a quattro schede
+  con anteprima dal vivo per colori, font, schede di navigazione, forme delle card e layout,
+  con esportazione diretta in `.json`. Per l'organizzazione avanzata — ordine delle sezioni,
+  icone, font incorporati e pieno controllo tramite file — si scrive o si importa un file
+  `.kanso-theme.json`: [docs/THEMES.md](docs/THEMES.md), con esempi in
   [docs/themes/](docs/themes/).
 - **Plugin**: nove ufficiali sono inclusi (quanto dura un gioco, recensioni e notizie di
   Steam, PCGamingWiki, Nexus Mods, storico dei prezzi, cosa giocare stasera, il gioco di
@@ -146,13 +155,16 @@ Il quadro completo, e come segnalare un problema in privato: [SECURITY.md](SECUR
 
 ## Stato
 
-Kanso è giovane ed è in sviluppo attivo (0.3.x); è stato costruito da pochissime persone e
-provato su pochissimi PC. I test automatici coprono i lettori dei file, l'updater, il validatore
-dei temi e ogni plugin ufficiale, ma molto di ciò che parla con un vero client o con un vero
-servizio web è stato provato solo su dati registrati o costruiti. Quello che nessuno ha ancora
-visto funzionare è elencato, riga per riga, in [docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md). Se
-qualcosa non funziona sul tuo PC, [apri una segnalazione](https://github.com/SpheralComa441/Kanso/issues):
-è la cosa più utile che puoi fare per il progetto.
+Kanso è giovane ed è in sviluppo attivo (0.4.x); è stato costruito da pochissime persone e
+provato su pochissimi PC. Oltre 330 test automatici coprono i lettori degli store, il database
+SQLite locale e i backup portabili in JSON, le collezioni dinamiche, l'updater in-app, il
+validatore dei temi e ogni plugin ufficiale, e gli installer Windows vengono compilati e
+testati automaticamente ad ogni release — ma molto di ciò che parla con un vero client o con
+un vero servizio web è stato provato soprattutto su dati registrati o costruiti. Quello che
+nessuno ha ancora visto funzionare è elencato, riga per riga, in
+[docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md). Se qualcosa non funziona sul tuo PC,
+[apri una segnalazione](https://github.com/SpheralComa441/Kanso/issues): è la cosa più utile
+che puoi fare per il progetto.
 
 ## Compilare dai sorgenti
 

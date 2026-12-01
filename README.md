@@ -51,11 +51,19 @@
   **Emulators**, with muted theme-tinted tabs that light up on hover, a soft wave-illuminated
   frame around the active tab and smooth fade transitions — every aspect customizable in a
   theme file.
-- **Library**: a grid of covers or a compact list, instant search, and filters that combine:
-  favourites (including favourited emulated games), recently played, not installed, platform,
-  status, genres and Steam tags. Genres and tags also open as walls of covers, counted on every
-  platform or on the one you pick. *Installed only* leaves everything else out at once. Games
-  that reach you through Steam family sharing are marked, installed or not.
+- **Library**: a grid of covers or a compact list, flexible sorting (title, recent activity,
+  playtime, launches, achievements), instant search, and filters that combine: favourites
+  (including favourited emulated games), recently played, not installed, platform, status,
+  genres and Steam tags — savable as JSON **Smart Collections** (`.kanso-collections.json`).
+  Genres and tags also open as walls of covers, counted on every platform or on the one you
+  pick. *Installed only* leaves everything else out at once, and games that reach you through
+  Steam family sharing are marked, installed or not. Each game's sheet supports personal
+  Markdown notes and custom launch arguments.
+- **Quick palette & controller support**: press `Ctrl+K` anywhere to search and launch games,
+  switch Smart Collections, jump between pages, change themes or run plugin commands, or
+  navigate spatially with a connected controller / gamepad.
+- **Portable local backup**: export and import settings, Smart Collections, curations, notes,
+  play sessions and user themes in a single secret-free `.kanso-backup.json` file.
 - **Covers and details** from [SteamGridDB](https://www.steamgriddb.com) (with your own free
   key) and the Steam store, in your language. Steam games get covers without a key.
 - **Play time and status**: Steam's counters are read from its local files; games from other
@@ -104,11 +112,11 @@ in the app, in a dialog styled to match your active theme.
 
 ## Themes and plugins
 
-- **Themes**: eight are built in, and *Settings → Appearance* has an editor for colours and
-  fonts with a live preview. For everything else — card shapes, layout, icons, embedded fonts,
-  and full customization of the page navigation tabs (top, bottom or sidebar placement, style,
-  bar backdrop, colours, continuous animations and transitions) — write or import a theme file:
-  [docs/THEMES.md](docs/THEMES.md), with examples in [docs/themes/](docs/themes/).
+- **Themes**: eight are built in, and *Settings → Appearance* has a four-tab live visual editor
+  for colours, fonts, page navigation tabs, card shapes and layout, with direct `.json` export.
+  For advanced arrangement — custom section ordering, icon packs, embedded fonts and full JSON
+  control — write or import a `.kanso-theme.json` file: [docs/THEMES.md](docs/THEMES.md), with
+  examples in [docs/themes/](docs/themes/).
 - **Plugins**: nine official ones ship with Kanso (how long a game takes, Steam reviews and
   news, PCGamingWiki, Nexus Mods, price history, what to play tonight, today's pick, the
   library of an itch.io account). Those that contact a site other than Steam are off until
@@ -144,13 +152,15 @@ The whole picture, and how to report a problem privately: [SECURITY.md](SECURITY
 
 ## Status
 
-Kanso is young and in active development (0.3.x); it has been built by very few people and
-tried on very few PCs. The automated tests cover the parsers, the updater, the theme validator
-and every official plugin, but much of what talks to a real store client or a real web service
-has been tried only against recorded or constructed data. What nobody has seen working yet is
-listed, line by line, in [docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md). If something does not
-work on your PC, [open an issue](https://github.com/SpheralComa441/Kanso/issues): it is the
-most useful thing you can do for the project.
+Kanso is young and in active development (0.4.x); it has been built by very few people and
+tried on very few PCs. Over 330 automated tests cover the store parsers, the local SQLite
+library and portable JSON backups, Smart Collections, the in-app updater, the theme validator
+and every official plugin, while Windows installers are built and tested automatically on
+every release — yet much of what talks to a real store client or a live web service has still
+been exercised mostly against recorded or constructed data. What nobody has seen working yet
+is listed, line by line, in [docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md). If something does
+not work on your PC, [open an issue](https://github.com/SpheralComa441/Kanso/issues): it is
+the most useful thing you can do for the project.
 
 ## Building from source
 
