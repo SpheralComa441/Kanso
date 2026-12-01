@@ -30,7 +30,7 @@ const LATEST_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 #[derive(Default)]
 pub(crate) struct DlssMemory {
     latest: Option<(u64, FileVersion)>,
-    games: Option<Vec<GameDlss>>,
+    pub(crate) games: Option<Vec<GameDlss>>,
 }
 pub(crate) type DlssCache = Arc<Mutex<DlssMemory>>;
 
