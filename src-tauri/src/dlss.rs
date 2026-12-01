@@ -117,9 +117,12 @@ fn downloaded_parts(downloads: &Path, version: FileVersion) -> Vec<DlssPart> {
         .collect()
 }
 
+static DLSS_DOWNLOAD_LOCK: Mutex<()> = Mutex::new(());
+
 /// A part of `version` from NVIDIA, downloaded if it is not on this PC yet. The file is kept
 /// only if it declares that version and Windows says NVIDIA signed it.
 fn nvidia_library(downloads: &Path, version: FileVersion, part: DlssPart) -> Result<PathBuf, String> {
+    let _guard = DLSS_DOWNLOAD_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = version_dir(downloads, version).join(part.file_name());
     if file_version(&path) != Some(version) {
         NvidiaDlss::new()
@@ -224,12 +227,23 @@ pub(crate) async fn dlss_status(app: AppHandle, state: State<'_, AppState>, refr
     let library = if remembered.is_none() { lock_db(&state.db).load_games()? } else { Vec::new() };
 
     tauri::async_runtime::spawn_blocking(move || {
-        let games = remembered.unwrap_or_else(|| {
-            let mut games = survey(&library);
-            games.sort_by_key(|game| game.title.to_lowercase());
-            games
-        });
-        cache.lock().unwrap_or_else(|p| p.into_inner()).games = Some(games.clone());
+        let surveyed_fresh = remembered.is_none();
+        let games = match remembered {
+            Some(cached_games) => cache
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .games
+                .clone()
+                .unwrap_or(cached_games),
+            None => {
+                let mut games = survey(&library);
+                games.sort_by_key(|game| game.title.to_lowercase());
+                games
+            }
+        };
+        if surveyed_fresh {
+            cache.lock().unwrap_or_else(|p| p.into_inner()).games = Some(games.clone());
+        }
         status(&cache, &downloads, online, refresh, games)
     })
     .await

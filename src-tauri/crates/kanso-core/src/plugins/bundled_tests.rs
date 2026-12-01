@@ -1087,3 +1087,68 @@ fn itch_library_lists_the_accounts_games_with_the_users_key_and_nothing_else() {
         assert!(answer.error.as_deref().unwrap().contains(expected), "{key}: {:?}", answer.error);
     }
 }
+
+#[test]
+fn pcgamingwiki_keeps_homeworld_redirects_and_parses_nested_templates() {
+    let bench = Bench::new(|request| {
+        if request.url.contains("/api/appid.php?appid=244160") {
+            redirect("/wiki/Homeworld_Remastered_Collection")
+        } else if request.url.contains("titles=Homeworld") {
+            wiki_page(
+                "Homeworld Remastered Collection",
+                "{{Video\n|widescreen notes = {{Note|Native}}\n|ultrawidescreen = true\n|hdr = false\n}}",
+            )
+        } else {
+            status(404, "")
+        }
+    });
+    let plugin = plugin("pcgamingwiki");
+    let config = config_with("pcgamingwiki", &[]);
+    let data = bench.details(
+        &plugin,
+        &config,
+        Lang::En,
+        &steam_game("244160", "Homeworld Remastered Collection"),
+    );
+    assert_eq!(stat(&data, "Ultrawide"), Some("Yes"));
+    assert_eq!(stat(&data, "HDR"), Some("No"));
+    assert_eq!(
+        links(&data),
+        ["https://www.pcgamingwiki.com/wiki/Homeworld_Remastered_Collection"]
+    );
+}
+
+#[test]
+fn price_history_handles_more_than_64_games_title_fallback_and_zero_decimal_currencies() {
+    let bench = Bench::new(|request| {
+        let url = request.url.as_str();
+        if url.contains("/games/lookup/v1?appid=") {
+            let appid = url.split("appid=").nth(1).unwrap().split('&').next().unwrap();
+            ok_json(json!({"found": true, "game": {"id": format!("id-{appid}")}}))
+        } else if url.contains("/games/lookup/v1?title=") {
+            ok_json(json!({"found": true, "game": {"id": "id-cyber"}}))
+        } else if url.contains("/games/overview/v2") {
+            let ids: Vec<String> = serde_json::from_str(request.body.as_deref().unwrap()).unwrap();
+            ok_json(json!({"prices": [{"id": ids[0],
+                "current": {"shop": {"name": "GOG"}, "price": {"amount": 2980.0, "currency": "JPY"}, "cut": 50},
+                "urls": {"game": "https://isthereanydeal.com/game/cyber/info/"}}]}))
+        } else {
+            status(404, "")
+        }
+    });
+    let plugin = plugin("price-history");
+    let config = config_with("price-history", &[("apiKey", "good-key"), ("country", "JP")]);
+
+    // 70 distinct Steam games must never trip the 64-key plugin storage limit
+    for i in 1..=70 {
+        let game = steam_game(&i.to_string(), &format!("Game {i}"));
+        let answer = bench
+            .engine
+            .game_data(&bench.db, &plugin, &config, Lang::En, &game, true, 1_000 + i);
+        assert_eq!(answer.error, None, "game {i} failed: {:?}", answer.error);
+    }
+
+    // Non-Steam game falls back to title lookup and formats zero-decimal JPY without .00
+    let data = bench.details(&plugin, &config, Lang::En, &other_game("gog:cp", "Cyberpunk 2077"));
+    assert_eq!(stat(&data, "Best price now"), Some("2980 JPY · −50% · GOG"));
+}

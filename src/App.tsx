@@ -1,29 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CloudDownload, EyeOff, History, LayoutGrid, Star } from "lucide-react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowUpDown,
+  Bookmark,
+  Check,
+  CloudDownload,
+  EyeOff,
+  History,
+  LayoutGrid,
+  Star,
+  X,
+} from "lucide-react";
 import { ApiKeyBanner } from "./components/ApiKeyBanner";
-import { CategoryGrid, type CategoryKind } from "./components/CategoryGrid";
+import type { CategoryKind } from "./components/CategoryGrid";
 import { FilterChip } from "./components/FilterChip";
-import { HomeView } from "./components/HomeView";
 import { ambienceFor, isSouthernTimeZone, type WeatherNow } from "./lib/ambience";
+import { likedEndingSoon } from "./lib/deals";
+import { useGamepadNavigation } from "./lib/useGamepadNavigation";
 import { useHomePlugins } from "./lib/useHomePlugins";
-import { EmulatorsView } from "./components/EmulatorsView";
-import { EditGameModal } from "./components/EditGameModal";
-import { GameDetail } from "./components/GameDetail";
 import { GameList } from "./components/GameList";
 import { Header, type PluginCommandEntry, type ViewMode } from "./components/Header";
-import {
-  PluginCommandDialog,
-  type PluginCommandRun,
-} from "./components/PluginCommandDialog";
-import { SettingsModal, type SettingsSection } from "./components/SettingsModal";
+import type { PluginCommandRun } from "./components/PluginCommandDialog";
+import type { SettingsSection } from "./components/SettingsModal";
 import { Sidebar, type MainView } from "./components/Sidebar";
-import { NewsView } from "./components/NewsView";
-import { likedEndingSoon, StoreView } from "./components/StoreView";
-import { StatsView } from "./components/StatsView";
 import { STATUS_LABEL_KEYS, StatusIcon } from "./components/StatusIcon";
-import { ThemeEditor } from "./components/ThemeEditor";
 import { TopNav } from "./components/TopNav";
-import { UpdateModal } from "./components/UpdateModal";
 import {
   I18nProvider,
   detectLanguage,
@@ -56,6 +56,7 @@ import {
   openWeatherSource,
   uninstallGame,
   setGameGenres,
+  setGameNotes,
   mergedGenres,
   setGameStatus,
   subscribeToGameBatchUpdates,
@@ -67,15 +68,20 @@ import {
 } from "./lib/backend";
 import {
   EMPTY_FILTERS,
+  LIBRARY_SORTS,
   activeFilterCount,
   applyLibraryFilters,
   countLibrary,
+  countSmartCollection,
+  filtersFromCollection,
+  genreKey,
   hasActiveFilters,
   hasCategory,
   isInScope,
   libraryScope,
   readUiPreference,
   recountCategories,
+  slugifyCollectionId,
   sortGamesByTitle,
   summarizeGenres,
   summarizeTags,
@@ -106,10 +112,12 @@ import type {
   AnimationsChoice,
   AppConfig,
   BadgeEntry,
+  CustomCollection,
   DetectedGame,
   EmulatorInfo,
   GameSource,
   GameStatus,
+  LibrarySort,
   PluginInfo,
   ScanReport,
   Theme,
@@ -117,6 +125,46 @@ import type {
   HomeConfig,
   StoreConfig,
 } from "./types/game";
+
+const CategoryGrid = lazy(() =>
+  import("./components/CategoryGrid").then((m) => ({ default: m.CategoryGrid }))
+);
+const HomeView = lazy(() =>
+  import("./components/HomeView").then((m) => ({ default: m.HomeView }))
+);
+const StoreView = lazy(() =>
+  import("./components/StoreView").then((m) => ({ default: m.StoreView }))
+);
+const NewsView = lazy(() =>
+  import("./components/NewsView").then((m) => ({ default: m.NewsView }))
+);
+const StatsView = lazy(() =>
+  import("./components/StatsView").then((m) => ({ default: m.StatsView }))
+);
+const EmulatorsView = lazy(() =>
+  import("./components/EmulatorsView").then((m) => ({ default: m.EmulatorsView }))
+);
+const GameDetail = lazy(() =>
+  import("./components/GameDetail").then((m) => ({ default: m.GameDetail }))
+);
+const PluginCommandDialog = lazy(() =>
+  import("./components/PluginCommandDialog").then((m) => ({ default: m.PluginCommandDialog }))
+);
+const SettingsModal = lazy(() =>
+  import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
+);
+const ThemeEditor = lazy(() =>
+  import("./components/ThemeEditor").then((m) => ({ default: m.ThemeEditor }))
+);
+const EditGameModal = lazy(() =>
+  import("./components/EditGameModal").then((m) => ({ default: m.EditGameModal }))
+);
+const UpdateModal = lazy(() =>
+  import("./components/UpdateModal").then((m) => ({ default: m.UpdateModal }))
+);
+const CommandPalette = lazy(() =>
+  import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette }))
+);
 
 const INITIAL_CONFIG: AppConfig = {
   steamgriddbApiKey: "",
@@ -140,6 +188,8 @@ const INITIAL_CONFIG: AppConfig = {
   gamePassCatalog: false,
   checkForUpdates: true,
   skippedUpdateVersion: null,
+  collections: [],
+  gamepadNavigation: true,
 };
 
 const SIDEBAR_PREF_KEY = "kanso.ui.sidebar";
@@ -153,6 +203,14 @@ const COLLECTION_KEYS: Record<LibraryCollection, MessageKey> = {
   recent: "collection.recent",
   notInstalled: "collection.notInstalled",
   hidden: "collection.hidden",
+};
+
+const SORT_LABEL_KEYS: Record<LibrarySort, MessageKey> = {
+  title: "sort.title",
+  recent: "sort.recent",
+  playtime: "sort.playtime",
+  launches: "sort.launches",
+  achievements: "sort.achievements",
 };
 
 /** Loads the settings, decides the interface language and hosts the translated shell. */
@@ -213,12 +271,15 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const [isScanning, setIsScanning] = useState(true);
   const [isSyncingMetadata, setIsSyncingMetadata] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [settingsEverOpened, setSettingsEverOpened] = useState(false);
   // The category Settings opens on when it is opened for something in particular
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const openSettings = (section: SettingsSection | null = null) => {
+    setSettingsEverOpened(true);
     setSettingsSection(section);
     setIsSettingsOpen(true);
   };
+  const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [detailGameId, setDetailGameId] = useState<string | null>(null);
   const [editingGameId, setEditingGameId] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -230,6 +291,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   /** The emulator whose page is open in the Emulators section. */
   const [openEmulatorId, setOpenEmulatorId] = useState<string | null>(null);
   const [filters, setFilters] = useState<LibraryFilters>(EMPTY_FILTERS);
+  const [librarySort, setLibrarySort] = useState<LibrarySort>("title");
+  const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
+  const [isSavingCollection, setIsSavingCollection] = useState(false);
+  const [newCollectionName, setNewCollectionName] = useState("");
   /** The page the user chose; what is on screen is `mainView`, further down. */
   const [chosenView, setMainView] = useState<MainView>(() =>
     readUiPreference(
@@ -251,6 +316,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [userThemes, setUserThemes] = useState<Theme[]>([]);
+  const [themeWarnings, setThemeWarnings] = useState<string[]>([]);
   /** The installed themes were read once: until then the saved theme may not be the one on screen. */
   const [themesLoaded, setThemesLoaded] = useState(false);
   /** Theme shown but not saved: a selection in Settings or a draft in the editor. */
@@ -276,7 +342,12 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const startupUpdateChecked = useRef(false);
   const editingThemeOrSettings = useRef(false);
   editingThemeOrSettings.current =
-    isSettingsOpen || themeEditorBase !== null || editingGameId !== null;
+    isSettingsOpen || themeEditorBase !== null || editingGameId !== null || isPaletteOpen;
+  const mainRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const configRef = useRef(config);
+  configRef.current = config;
+  const configSaveSeq = useRef(0);
 
   /* ---------------------------------------------------------------- updates */
 
@@ -338,24 +409,26 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       setIsUpdateModalOpen(false);
       try {
         const saved = await saveSettings({
-          ...config,
+          ...configRef.current,
           language: lang,
           skippedUpdateVersion: version,
         });
+        configRef.current = saved;
         onConfigChange(saved);
       } catch {
         // The modal is already dismissed even if saving fails
       }
     },
-    [config, lang, onConfigChange]
+    [lang, onConfigChange]
   );
 
   /* ------------------------------------------------------------------ theme */
 
   const reloadThemes = useCallback(async () => {
     try {
-      const { themes } = await listThemes();
+      const { themes, warnings } = await listThemes();
       setUserThemes(themes);
+      setThemeWarnings(warnings);
       return themes;
     } catch {
       return [];
@@ -365,6 +438,11 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   useEffect(() => {
     void reloadThemes().finally(() => setThemesLoaded(true));
   }, [reloadThemes]);
+
+  // A theme file may have been dropped in by hand since startup
+  useEffect(() => {
+    if (isSettingsOpen) void reloadThemes();
+  }, [isSettingsOpen, reloadThemes]);
 
   const savedTheme = useMemo(
     () => resolveTheme(config.themeId, userThemes),
@@ -752,6 +830,18 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     }
   };
 
+  /** Personal notes written on a game's sheet without freezing automatic metadata sync. */
+  const handleSetNotes = async (game: DetectedGame, notes: string | null) => {
+    const previous = game;
+    upsertSingleGameInState({ ...game, notes });
+    try {
+      upsertSingleGameInState(await setGameNotes(game.id, notes));
+    } catch (err) {
+      upsertSingleGameInState(previous);
+      setStatusMessage(typeof err === "string" ? err : t("app.statusError"));
+    }
+  };
+
   /* ------------------------------------------------------------- navigation */
 
   /**
@@ -761,6 +851,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const onTiles = mainView === "genres" || mainView === "tags";
   const viewKey = [
     mainView,
+    activeCollectionId ?? "",
     filters.collection,
     // On the tiles of genres and tags the platform recounts them in place, like a tab: the
     // page (and the row the user just clicked in) is not replaced
@@ -777,6 +868,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   };
 
   const changeFilters = (next: LibraryFilters) => {
+    setActiveCollectionId(null);
+    setIsSavingCollection(false);
     setFilters(next);
     showView("library");
   };
@@ -806,6 +899,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
 
   /** A tile of the genres or tags wall: the library on that category alone. */
   const openCategory = (kind: CategoryKind, key: string) => {
+    setActiveCollectionId(null);
+    setIsSavingCollection(false);
     setFilters((current) => ({
       ...EMPTY_FILTERS,
       // The tiles were counted on the games being browsed, of the platform chosen above them
@@ -844,6 +939,23 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     setThemeEditorBase(null);
     setPreviewTheme(null);
   }, []);
+
+  const activeCollection = useMemo(
+    () => config.collections.find((col) => col.id === activeCollectionId) ?? null,
+    [config.collections, activeCollectionId]
+  );
+
+  useEffect(() => {
+    if (activeCollectionId && !activeCollection) {
+      setActiveCollectionId(null);
+    }
+  }, [activeCollectionId, activeCollection]);
+
+  useEffect(() => {
+    if (!activeCollection?.sort) {
+      setLibrarySort(activeTheme.library.defaultSort);
+    }
+  }, [activeTheme.id, activeTheme.library.defaultSort, activeCollection?.sort]);
 
   /* --------------------------------------------------------------- derived */
 
@@ -919,43 +1031,77 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         : null,
     [showsAmbience, weather, config.home.place, config.home.weather]
   );
+  const commitInlineConfig = (patch: Partial<AppConfig>) => {
+    const previous = configRef.current;
+    const optimistic = { ...previous, ...patch };
+    configRef.current = optimistic;
+    onConfigChange(optimistic);
+    const seq = (configSaveSeq.current += 1);
+    saveSettings({ ...optimistic, language: lang })
+      .then((saved) => {
+        if (seq === configSaveSeq.current) {
+          configRef.current = saved;
+          onConfigChange(saved);
+        }
+      })
+      .catch((err) => {
+        if (seq === configSaveSeq.current) {
+          configRef.current = previous;
+          onConfigChange(previous);
+        }
+        setStatusMessage(typeof err === "string" ? err : t("settings.saveError"));
+      });
+  };
   /** Saves a change to the Home settings made on the page itself (the queue of next games). */
-  const changeHome = (next: HomeConfig) => {
-    const previous = config;
-    onConfigChange({ ...config, home: next });
-    saveSettings({ ...config, language: lang, home: next })
-      .then(onConfigChange)
-      .catch((err) => {
-        onConfigChange(previous);
-        setStatusMessage(typeof err === "string" ? err : t("settings.saveError"));
-      });
-  };
+  const changeHome = (next: HomeConfig) => commitInlineConfig({ home: next });
   /** Saves a change made on the Store page: a deal liked, or hidden. */
-  const changeStore = (next: StoreConfig) => {
-    const previous = config;
-    onConfigChange({ ...config, store: next });
-    saveSettings({ ...config, language: lang, store: next })
-      .then(onConfigChange)
-      .catch((err) => {
-        onConfigChange(previous);
-        setStatusMessage(typeof err === "string" ? err : t("settings.saveError"));
-      });
+  const changeStore = (next: StoreConfig) => commitInlineConfig({ store: next });
+
+  const selectSmartCollection = (col: CustomCollection) => {
+    if (mainView === "library" && activeCollectionId === col.id) {
+      setActiveCollectionId(null);
+      setFilters(EMPTY_FILTERS);
+      setSearchQuery("");
+      setLibrarySort(activeTheme.library.defaultSort);
+      return;
+    }
+    setActiveCollectionId(col.id);
+    setIsSavingCollection(false);
+    setFilters(filtersFromCollection(col));
+    setSearchQuery(col.query);
+    setLibrarySort(col.sort ?? activeTheme.library.defaultSort);
+    showView("library");
   };
+
+  const deleteSmartCollection = (id: string) => {
+    if (activeCollectionId === id) {
+      setActiveCollectionId(null);
+      setFilters(EMPTY_FILTERS);
+      setSearchQuery("");
+      setLibrarySort(activeTheme.library.defaultSort);
+    }
+    commitInlineConfig({
+      collections: config.collections.filter((col) => col.id !== id),
+    });
+  };
+
   // The way from Home to the Store is there only while the Store has its page
   const storeOffered = navPages.includes("store");
   /** One Store view or another: the page, or what the Home page shows of it. */
   const storeView = (compact?: "picks" | "top") => (
-    <StoreView
-      games={homeGames}
-      ownedSteamAppIds={ownedSteamAppIds}
-      store={config.store}
-      onChangeStore={changeStore}
-      onOpenSettings={() => openSettings("store")}
-      onError={setStatusMessage}
-      theme={activeTheme.store}
-      compact={compact}
-      onOpenStore={storeOffered ? () => showView("store") : undefined}
-    />
+    <Suspense fallback={null}>
+      <StoreView
+        games={homeGames}
+        ownedSteamAppIds={ownedSteamAppIds}
+        store={config.store}
+        onChangeStore={changeStore}
+        onOpenSettings={() => openSettings("store")}
+        onError={setStatusMessage}
+        theme={activeTheme.store}
+        compact={compact}
+        onOpenStore={storeOffered ? () => showView("store") : undefined}
+      />
+    </Suspense>
   );
   // What genres, tags, platforms and statuses are counted on: everything, what is on disk
   // ("installed only") or, inside the "not installed" collection, what is not
@@ -973,6 +1119,13 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     }
     return counted;
   }, [games, emulatedGames, installedOnly, scope]);
+  const collectionCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const col of config.collections) {
+      map[col.id] = countSmartCollection(games, emulatedGames, allGames, col, installedOnly);
+    }
+    return map;
+  }, [config.collections, games, emulatedGames, allGames, installedOnly]);
   const includesEmulated =
     filters.platform === null &&
     (filters.collection === "favorites" || filters.status !== null);
@@ -985,10 +1138,19 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           : games,
     [filters.platform, includesEmulated, emulatedGames, allGames, games]
   );
-  const filteredGames = useMemo(
-    () => applyLibraryFilters(libraryPool, filters, searchQuery, installedOnly),
-    [libraryPool, filters, searchQuery, installedOnly]
-  );
+  const filteredGames = useMemo(() => {
+    const list = applyLibraryFilters(
+      libraryPool,
+      filters,
+      searchQuery,
+      installedOnly,
+      librarySort,
+      lang
+    );
+    return activeCollection?.status === "none"
+      ? list.filter((game) => game.status === null)
+      : list;
+  }, [libraryPool, filters, searchQuery, installedOnly, librarySort, lang, activeCollection?.status]);
   const scopedGames = useMemo(
     () => games.filter((game) => isInScope(game, scope)),
     [games, scope]
@@ -1078,15 +1240,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     }
     return offered;
   }, [categorizedByPlatform, tilesPlatform, t, mainView, categorizedEmulatedCount]);
-  const ownedSteamAppIds = useMemo(
-    () =>
-      new Set(
-        games
-          .filter((g) => g.platform === "steam" && g.platformAppId)
-          .map((g) => g.platformAppId as string)
-      ),
-    [games]
-  );
+  const ownedSteamAppIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const game of games) {
+      if (game.platform === "steam" && game.platformAppId) ids.add(game.platformAppId);
+      if (game.steamStoreAppid) ids.add(String(game.steamStoreAppid));
+    }
+    return ids;
+  }, [games]);
 
   const detailPlugins = useMemo(
     () => plugins.filter((plugin) => plugin.enabled && plugin.gameDetails),
@@ -1118,7 +1279,18 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   // A genre filter whose last game was edited or uninstalled would show an empty library
   const activeGenrePool = filters.platform === "emulator" ? emulatedGenres : genres;
   const platformPoolCount = libraryPool.length;
-  const activeGenre = activeGenrePool.find((g) => g.key === filters.genre) ?? null;
+  const hiddenGenreLabel = useMemo(() => {
+    if (filters.collection !== "hidden" || !filters.genre) return null;
+    for (const game of libraryPool) {
+      if (!game.isHidden) continue;
+      const found = game.genres.find((genre) => genreKey(genre) === filters.genre);
+      if (found) return found;
+    }
+    return null;
+  }, [filters.collection, filters.genre, libraryPool]);
+  const activeGenre =
+    activeGenrePool.find((g) => g.key === filters.genre) ??
+    (filters.genre && hiddenGenreLabel ? { key: filters.genre, label: hiddenGenreLabel, count: 1 } : null);
   useEffect(() => {
     if (filters.genre && !activeGenre && platformPoolCount > 0) {
       setFilters((f) => ({ ...f, genre: null }));
@@ -1132,7 +1304,18 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   }, [emulatorsRead, filters.platform, emulatedGames.length]);
 
   // Same for a tag (tags also change with the interface language)
-  const activeTag = tags.find((tag) => tag.key === filters.tag) ?? null;
+  const hiddenTagLabel = useMemo(() => {
+    if (filters.collection !== "hidden" || !filters.tag) return null;
+    for (const game of games) {
+      if (!game.isHidden) continue;
+      const found = game.tags.find((tag) => genreKey(tag) === filters.tag);
+      if (found) return found;
+    }
+    return null;
+  }, [filters.collection, filters.tag, games]);
+  const activeTag =
+    tags.find((tag) => tag.key === filters.tag) ??
+    (filters.tag && hiddenTagLabel ? { key: filters.tag, label: hiddenTagLabel, count: 1 } : null);
   useEffect(() => {
     if (filters.tag && !activeTag && games.length > 0) {
       setFilters((f) => ({ ...f, tag: null }));
@@ -1162,6 +1345,60 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     () => report.games.find((g) => g.id === editingGameId) ?? null,
     [report.games, editingGameId]
   );
+
+  // Switching pages or filters starts from the top of the scrolling content area
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [viewKey]);
+
+  // Behind a modal dialog, the underlying shell cannot be reached via Tab or screen readers
+  const hasBlockingModal = Boolean(
+    detailGame ||
+      editingGame ||
+      isSettingsOpen ||
+      commandRun ||
+      isUpdateModalOpen ||
+      isPaletteOpen
+  );
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.inert = hasBlockingModal;
+  }, [hasBlockingModal]);
+
+  // Global Ctrl+K / Cmd+K quick command palette shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        if (isUpdateModalOpen) return;
+        e.preventDefault();
+        setIsPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isUpdateModalOpen]);
+
+  const cycleableViews = useMemo<MainView[]>(
+    () => ["library", ...navPages],
+    [navPages]
+  );
+  useGamepadNavigation({
+    enabled: config.gamepadNavigation,
+    onTogglePalette: () => {
+      if (!isUpdateModalOpen) setIsPaletteOpen((open) => !open);
+    },
+    onCyclePage: (delta) => {
+      if (hasBlockingModal || themeEditorBase !== null || cycleableViews.length <= 1) return;
+      const currentIdx = cycleableViews.indexOf(mainView);
+      const baseIdx = currentIdx >= 0 ? currentIdx : 0;
+      const nextView =
+        cycleableViews[(baseIdx + delta + cycleableViews.length) % cycleableViews.length];
+      if (nextView === "emulators") {
+        setOpenEmulatorId(null);
+        setSearchQuery("");
+      }
+      showView(nextView);
+    },
+  });
 
   // A game that is not on disk arrives with name and cover only: the rest is looked up the
   // first time its sheet is opened (once per language per session, whether or not anything is found)
@@ -1200,11 +1437,16 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
    * that is not on disk leads to the others like it, or it would not be among the results.
    */
   const collectionOf = (game: DetectedGame | null): LibraryCollection =>
-    game && !game.isInstalled && installedOnly ? "notInstalled" : "all";
+    game?.isHidden
+      ? "hidden"
+      : game && !game.isInstalled && installedOnly
+        ? "notInstalled"
+        : "all";
 
   const hasApiKey = config.steamgriddbApiKey.trim().length > 0;
-  const filterCount = activeFilterCount(filters);
-  const isNarrowed = hasActiveFilters(filters) || searchQuery.trim().length > 0;
+  const filterCount = activeFilterCount(filters) + (activeCollection ? 1 : 0);
+  const isNarrowed =
+    hasActiveFilters(filters) || searchQuery.trim().length > 0 || activeCollection !== null;
   // What "N of M" is measured against: the pool the current view draws from
   const poolSize =
     filters.platform === "emulator"
@@ -1215,13 +1457,49 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           ? counts.notInstalled + (includesEmulated ? scopedEmulatedGames.length : 0)
           : counts.visible + (includesEmulated ? scopedEmulatedGames.length : 0);
   // Games the search or the filters would also find, were "installed only" switched off
-  const absentMatches = useMemo(
-    () =>
-      installedOnly && isNarrowed && scope === "installed"
-        ? applyLibraryFilters(libraryPool, filters, searchQuery, false).length - filteredGames.length
-        : 0,
-    [installedOnly, isNarrowed, scope, libraryPool, filters, searchQuery, filteredGames.length]
-  );
+  const absentMatches = useMemo(() => {
+    if (!installedOnly || !isNarrowed || scope !== "installed") return 0;
+    const allMatching = applyLibraryFilters(libraryPool, filters, searchQuery, false, "title", lang);
+    const countAll =
+      activeCollection?.status === "none"
+        ? allMatching.filter((game) => game.status === null).length
+        : allMatching.length;
+    return Math.max(0, countAll - filteredGames.length);
+  }, [
+    installedOnly,
+    isNarrowed,
+    scope,
+    libraryPool,
+    filters,
+    searchQuery,
+    lang,
+    activeCollection?.status,
+    filteredGames.length,
+  ]);
+
+  const saveCurrentAsCollection = () => {
+    const trimmed = newCollectionName.trim().slice(0, 60);
+    if (!trimmed) return;
+    const id = slugifyCollectionId(
+      trimmed,
+      config.collections.map((col) => col.id)
+    );
+    const created: CustomCollection = {
+      id,
+      name: trimmed,
+      collection: filters.collection,
+      platform: filters.platform,
+      genre: activeGenre?.label ?? filters.genre,
+      tag: activeTag?.label ?? filters.tag,
+      status: activeCollection?.status === "none" && !filters.status ? "none" : filters.status,
+      query: searchQuery.trim(),
+      sort: librarySort !== activeTheme.library.defaultSort ? librarySort : null,
+    };
+    commitInlineConfig({ collections: [...config.collections, created] });
+    setActiveCollectionId(created.id);
+    setIsSavingCollection(false);
+    setNewCollectionName("");
+  };
 
   const pagesPosition = activeTheme.nav.pagesPosition;
   const pageTabs =
@@ -1268,7 +1546,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           Number(Boolean(editingGame)) +
           Number(isSettingsOpen) +
           Number(Boolean(commandRun)) +
-          Number(isUpdateModalOpen)
+          Number(isUpdateModalOpen) +
+          Number(isPaletteOpen)
         }
         sheetOpen={Boolean(detailGame)}
         settingsDisabled={themeEditorBase !== null}
@@ -1284,8 +1563,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         onOpenUpdate={openUpdateDialog}
         pluginCommands={pluginCommands}
         onRunPluginCommand={(command) => void startCommand(command)}
+        onOpenPalette={() => setIsPaletteOpen(true)}
       />
 
+      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
       {pagesPosition === "top" && pageTabs}
 
       {settingsLoaded && !hasApiKey && !bannerDismissed && (
@@ -1317,9 +1598,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           hidden={config.hiddenSections}
           pagesSlot={sidebarPagesPosition ? pageTabs : undefined}
           pagesPosition={sidebarPagesPosition}
+          collections={config.collections}
+          collectionCounts={collectionCounts}
+          activeCollectionId={activeCollectionId}
+          onSelectCollection={selectSmartCollection}
+          onDeleteCollection={deleteSmartCollection}
         />
 
-        <main className="app-main scroll-area fade-top min-w-0 flex-1 space-y-4 overflow-y-auto">
+        <main ref={mainRef} className="app-main scroll-area fade-top min-w-0 flex-1 space-y-4 overflow-y-auto">
           {!isRunningInTauri() && (
             <div className="rounded-lg border border-oled-border bg-oled-surface/70 px-4 py-2 text-xs text-zinc-400">
               {t("app.previewNotice")}
@@ -1328,6 +1614,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
 
           {/* Another entry of the side panel: the content is new, and comes in as such */}
           <div key={viewKey} className="motion-view space-y-4">
+          <Suspense fallback={null}>
           {mainView === "home" ? (
             <HomeView
               games={homeGames}
@@ -1417,88 +1704,197 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             />
           ) : (
             <>
-              {/* Active filters: always visible, even with the sidebar collapsed */}
-              {isNarrowed && platformPoolCount > 0 && (
-                <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-                  {/* The way back to the tiles the genre or tag was picked from */}
-                  {(activeGenre ? navGroups.includes("genres") : activeTag !== null && navGroups.includes("tags")) && (
-                    <button
-                      id="back-to-overview"
-                      type="button"
-                      onClick={() => showView(activeGenre ? "genres" : "tags")}
-                      className="inline-flex items-center gap-1.5 rounded-full py-0.5 pr-1 text-2xs font-medium text-zinc-400 transition-colors hover:text-zinc-100"
-                    >
-                      <LayoutGrid className="h-3 w-3" />
-                      <span>{t(activeGenre ? "overview.allGenres" : "overview.allTags")}</span>
-                    </button>
-                  )}
-                  {filters.collection !== "all" && (
-                    <FilterChip
-                      label={t(COLLECTION_KEYS[filters.collection])}
-                      icon={
-                        filters.collection === "favorites" ? (
-                          <Star className="h-3 w-3 fill-accent text-accent" />
-                        ) : filters.collection === "recent" ? (
-                          <History className="h-3 w-3 text-zinc-400" />
-                        ) : filters.collection === "notInstalled" ? (
-                          <CloudDownload className="h-3 w-3 text-zinc-400" />
-                        ) : (
-                          <EyeOff className="h-3 w-3 text-zinc-400" />
-                        )
-                      }
-                      onRemove={() => setFilters((f) => ({ ...f, collection: "all" }))}
-                    />
-                  )}
-                  {filters.platform && (
-                    <FilterChip
-                      label={sourceGroupLabel(filters.platform, t)}
-                      onRemove={() => setFilters((f) => ({ ...f, platform: null }))}
-                    />
-                  )}
-                  {activeGenre && (
-                    <FilterChip
-                      label={activeGenre.label}
-                      onRemove={() => setFilters((f) => ({ ...f, genre: null }))}
-                    />
-                  )}
-                  {activeTag && (
-                    <FilterChip
-                      label={activeTag.label}
-                      onRemove={() => setFilters((f) => ({ ...f, tag: null }))}
-                    />
-                  )}
-                  {filters.status && (
-                    <FilterChip
-                      label={t(STATUS_LABEL_KEYS[filters.status])}
-                      icon={<StatusIcon status={filters.status} className="h-3 w-3 text-zinc-400" />}
-                      onRemove={() => setFilters((f) => ({ ...f, status: null }))}
-                    />
-                  )}
-                  <span className="tabular-nums">
-                    {t("filters.count", {
-                      shown: filteredGames.length,
-                      total: poolSize,
-                    })}
-                  </span>
-                  {absentMatches > 0 && (
-                    <button
-                      id="show-absent-matches"
-                      type="button"
-                      onClick={() => changeInstalledOnly(false)}
-                      title={t("filters.absentMatchesHint")}
-                      className="tabular-nums text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline"
-                    >
-                      {plural("filters.absentMatches", absentMatches)}
-                    </button>
-                  )}
-                  {filterCount > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setFilters(EMPTY_FILTERS)}
-                      className="text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline"
-                    >
-                      {t("filters.reset")}
-                    </button>
+              {/* Active filters, Smart Collection saver, and themed sort selector */}
+              {platformPoolCount > 0 && (isNarrowed || activeTheme.library.showSort) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isNarrowed && (
+                      <>
+                        {/* The way back to the tiles the genre or tag was picked from */}
+                        {(activeGenre ? navGroups.includes("genres") : activeTag !== null && navGroups.includes("tags")) && (
+                          <button
+                            id="back-to-overview"
+                            type="button"
+                            onClick={() => showView(activeGenre ? "genres" : "tags")}
+                            className="inline-flex items-center gap-1.5 rounded-full py-0.5 pr-1 text-2xs font-medium text-zinc-400 transition-colors hover:text-zinc-100"
+                          >
+                            <LayoutGrid className="h-3 w-3" />
+                            <span>{t(activeGenre ? "overview.allGenres" : "overview.allTags")}</span>
+                          </button>
+                        )}
+                        {activeCollection && (
+                          <FilterChip
+                            label={activeCollection.name}
+                            icon={<Bookmark className="h-3 w-3 fill-accent/30 text-accent" />}
+                            onRemove={() => {
+                              setActiveCollectionId(null);
+                              setFilters(EMPTY_FILTERS);
+                              setSearchQuery("");
+                              setLibrarySort(activeTheme.library.defaultSort);
+                            }}
+                          />
+                        )}
+                        {filters.collection !== "all" && (
+                          <FilterChip
+                            label={t(COLLECTION_KEYS[filters.collection])}
+                            icon={
+                              filters.collection === "favorites" ? (
+                                <Star className="h-3 w-3 fill-accent text-accent" />
+                              ) : filters.collection === "recent" ? (
+                                <History className="h-3 w-3 text-zinc-400" />
+                              ) : filters.collection === "notInstalled" ? (
+                                <CloudDownload className="h-3 w-3 text-zinc-400" />
+                              ) : (
+                                <EyeOff className="h-3 w-3 text-zinc-400" />
+                              )
+                            }
+                            onRemove={() => {
+                              setActiveCollectionId(null);
+                              setFilters((f) => ({ ...f, collection: "all" }));
+                            }}
+                          />
+                        )}
+                        {filters.platform && (
+                          <FilterChip
+                            label={sourceGroupLabel(filters.platform, t)}
+                            onRemove={() => {
+                              setActiveCollectionId(null);
+                              setFilters((f) => ({ ...f, platform: null }));
+                            }}
+                          />
+                        )}
+                        {activeGenre && (
+                          <FilterChip
+                            label={activeGenre.label}
+                            onRemove={() => {
+                              setActiveCollectionId(null);
+                              setFilters((f) => ({ ...f, genre: null }));
+                            }}
+                          />
+                        )}
+                        {activeTag && (
+                          <FilterChip
+                            label={activeTag.label}
+                            onRemove={() => {
+                              setActiveCollectionId(null);
+                              setFilters((f) => ({ ...f, tag: null }));
+                            }}
+                          />
+                        )}
+                        {filters.status && (
+                          <FilterChip
+                            label={t(STATUS_LABEL_KEYS[filters.status])}
+                            icon={<StatusIcon status={filters.status} className="h-3 w-3 text-zinc-400" />}
+                            onRemove={() => {
+                              setActiveCollectionId(null);
+                              setFilters((f) => ({ ...f, status: null }));
+                            }}
+                          />
+                        )}
+                        <span className="tabular-nums">
+                          {t("filters.count", {
+                            shown: filteredGames.length,
+                            total: poolSize,
+                          })}
+                        </span>
+                        {absentMatches > 0 && (
+                          <button
+                            id="show-absent-matches"
+                            type="button"
+                            onClick={() => changeInstalledOnly(false)}
+                            title={t("filters.absentMatchesHint")}
+                            className="tabular-nums text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline"
+                          >
+                            {plural("filters.absentMatches", absentMatches)}
+                          </button>
+                        )}
+                        {filterCount > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveCollectionId(null);
+                              setFilters(EMPTY_FILTERS);
+                              setSearchQuery("");
+                              setLibrarySort(activeTheme.library.defaultSort);
+                            }}
+                            className="text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline"
+                          >
+                            {t("filters.reset")}
+                          </button>
+                        )}
+                        {!activeCollection &&
+                          (isSavingCollection ? (
+                            <form
+                              className="inline-flex items-center gap-1"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                saveCurrentAsCollection();
+                              }}
+                            >
+                              <input
+                                id="new-collection-name-input"
+                                type="text"
+                                value={newCollectionName}
+                                onChange={(e) => setNewCollectionName(e.target.value)}
+                                placeholder={t("collections.namePlaceholder")}
+                                maxLength={60}
+                                autoFocus
+                                className="w-40 rounded-md border border-oled-border bg-oled-surface px-2 py-0.5 text-2xs text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+                              />
+                              <button
+                                type="submit"
+                                disabled={!newCollectionName.trim()}
+                                title={t("collections.save")}
+                                aria-label={t("collections.save")}
+                                className="rounded-md bg-accent p-1 text-zinc-950 transition-colors hover:bg-accent-hover disabled:opacity-50"
+                              >
+                                <Check className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsSavingCollection(false);
+                                  setNewCollectionName("");
+                                }}
+                                aria-label={t("common.cancel")}
+                                className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-oled-elevated hover:text-zinc-200"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </form>
+                          ) : (
+                            <button
+                              id="save-smart-collection-button"
+                              type="button"
+                              onClick={() => setIsSavingCollection(true)}
+                              className="inline-flex items-center gap-1 rounded-full border border-oled-border bg-oled-surface px-2.5 py-0.5 text-2xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-oled-elevated hover:text-zinc-100"
+                            >
+                              <Bookmark className="h-3 w-3 text-accent" />
+                              <span>{t("collections.saveCurrent")}</span>
+                            </button>
+                          ))}
+                      </>
+                    )}
+                  </div>
+
+                  {activeTheme.library.showSort && (
+                    <label className="ml-auto inline-flex items-center gap-1.5 text-2xs text-zinc-400">
+                      <ArrowUpDown className="h-3 w-3 text-zinc-500" aria-hidden="true" />
+                      <span className="sr-only">{t("sort.label")}</span>
+                      <select
+                        id="library-sort-select"
+                        aria-label={t("sort.label")}
+                        value={librarySort}
+                        onChange={(e) => setLibrarySort(e.target.value as LibrarySort)}
+                        className="rounded-md border border-oled-border bg-oled-surface px-2 py-1 text-2xs text-zinc-200 transition-colors hover:border-zinc-700 focus:border-accent/60 focus:outline-none"
+                      >
+                        {LIBRARY_SORTS.map((mode) => (
+                          <option key={mode} value={mode}>
+                            {t(SORT_LABEL_KEYS[mode])}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                   )}
                 </div>
               )}
@@ -1520,84 +1916,109 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               />
             </>
           )}
+          </Suspense>
           </div>
         </main>
       </div>
 
       {pagesPosition === "bottom" && pageTabs}
+      </div>
 
-      <GameDetail
-        game={detailGame}
-        layout={activeTheme.detail.layout}
-        cards={activeTheme.detail.cards}
-        emulatorName={
-          detailGame?.platform === "emulator"
-            ? (emulators.find((emulator) => emulator.id === detailGame.platformAppId)?.name ?? null)
-            : null
-        }
-        isLaunching={launchingId !== null && launchingId === detailGameId}
-        isTopmost={!editingGame && !isSettingsOpen && !isUpdateModalOpen}
-        onClose={closeDetail}
-        onLaunch={handleLaunchGame}
-        onToggleFavorite={handleToggleFavorite}
-        onToggleHidden={handleToggleHidden}
-        onEdit={(game) => setEditingGameId(game.id)}
-        onSelectGenre={(key) => {
-          setFilters({
-            ...EMPTY_FILTERS,
-            collection: collectionOf(detailGame),
-            platform: detailGame?.platform === "emulator" ? "emulator" : null,
-            genre: key,
-          });
-          setSearchQuery("");
-          showView("library");
-          closeDetail();
-        }}
-        onSelectTag={(key) => {
-          setFilters({ ...EMPTY_FILTERS, collection: collectionOf(detailGame), tag: key });
-          setSearchQuery("");
-          showView("library");
-          closeDetail();
-        }}
-        isRunning={detailGame !== null && runningIds.has(detailGame.id)}
-        onSetStatus={handleSetStatus}
-        onSetGenres={handleSetGenres}
-        onUninstall={(game) => {
-          uninstallGame(game)
-            .then(() =>
-              setStatusMessage(
-                t(uninstallMode(game) === "uninstall" ? "app.uninstallSent" : "app.uninstallOpened", {
-                  client: game.platform === "xbox" ? "Windows" : platformLabel(sourceOf(game), t),
-                })
-              )
-            )
-            .catch((err) =>
-              setStatusMessage(typeof err === "string" ? err : err instanceof Error ? err.message : t("app.statusError"))
-            );
-        }}
-        onOpenFolder={(game) => {
-          openGameFolder(game).catch((err) =>
-            setStatusMessage(typeof err === "string" ? err : err instanceof Error ? err.message : t("app.statusError"))
-          );
-        }}
-        knownGenres={allKnownGenreLabels}
-        plugins={detailPlugins}
-      />
+      {detailGame && (
+        <Suspense fallback={null}>
+          <GameDetail
+            game={detailGame}
+            layout={activeTheme.detail.layout}
+            cards={activeTheme.detail.cards}
+            emulatorName={
+              detailGame.platform === "emulator"
+                ? (emulators.find((emulator) => emulator.id === detailGame.platformAppId)?.name ?? null)
+                : null
+            }
+            isLaunching={launchingId !== null && launchingId === detailGameId}
+            isTopmost={!editingGame && !isSettingsOpen && !isUpdateModalOpen && !isPaletteOpen}
+            onClose={closeDetail}
+            onLaunch={handleLaunchGame}
+            onToggleFavorite={handleToggleFavorite}
+            onToggleHidden={handleToggleHidden}
+            onEdit={(game) => setEditingGameId(game.id)}
+            onSelectGenre={(key) => {
+              setActiveCollectionId(null);
+              setFilters({
+                ...EMPTY_FILTERS,
+                collection: collectionOf(detailGame),
+                platform: detailGame.platform === "emulator" ? "emulator" : null,
+                genre: key,
+              });
+              setSearchQuery("");
+              showView("library");
+              closeDetail();
+            }}
+            onSelectTag={(key) => {
+              const isGenreInstead =
+                !tags.some((tag) => tag.key === key) && genres.some((genre) => genre.key === key);
+              setActiveCollectionId(null);
+              setFilters({
+                ...EMPTY_FILTERS,
+                collection: collectionOf(detailGame),
+                ...(isGenreInstead ? { genre: key } : { tag: key }),
+              });
+              setSearchQuery("");
+              showView("library");
+              closeDetail();
+            }}
+            isRunning={runningIds.has(detailGame.id)}
+            onSetStatus={handleSetStatus}
+            onSetGenres={handleSetGenres}
+            onSetNotes={handleSetNotes}
+            onUninstall={(game) => {
+              uninstallGame(game)
+                .then(() =>
+                  setStatusMessage(
+                    t(uninstallMode(game) === "uninstall" ? "app.uninstallSent" : "app.uninstallOpened", {
+                      client: game.platform === "xbox" ? "Windows" : platformLabel(sourceOf(game), t),
+                    })
+                  )
+                )
+                .catch((err) =>
+                  setStatusMessage(typeof err === "string" ? err : err instanceof Error ? err.message : t("app.statusError"))
+                );
+            }}
+            onOpenFolder={(game) => {
+              openGameFolder(game).catch((err) =>
+                setStatusMessage(typeof err === "string" ? err : err instanceof Error ? err.message : t("app.statusError"))
+              );
+            }}
+            knownGenres={allKnownGenreLabels}
+            plugins={detailPlugins}
+          />
+        </Suspense>
+      )}
 
-      <PluginCommandDialog
-        run={commandRun}
-        games={allGames}
-        isTopmost={!detailGame && !editingGame && !isSettingsOpen && !isUpdateModalOpen}
-        onClose={closeCommand}
-        onRunAgain={() => {
-          if (commandRun) void startCommand(commandRun);
-        }}
-        onOpenGame={(game) => {
-          closeCommand();
-          setDetailGameId(game.id);
-        }}
-        onLaunch={handleLaunchGame}
-      />
+      {commandRun && (
+        <Suspense fallback={null}>
+          <PluginCommandDialog
+            run={commandRun}
+            games={allGames}
+            isTopmost={
+              !detailGame &&
+              !editingGame &&
+              !isSettingsOpen &&
+              !isUpdateModalOpen &&
+              !isPaletteOpen
+            }
+            onClose={closeCommand}
+            onRunAgain={() => {
+              if (commandRun) void startCommand(commandRun);
+            }}
+            onOpenGame={(game) => {
+              closeCommand();
+              setDetailGameId(game.id);
+            }}
+            onLaunch={handleLaunchGame}
+          />
+        </Suspense>
+      )}
 
       {/* Errors float above every dialog: a failed launch from the detail view stays readable.
           Fixed colors: the toast must stand out on any theme. */}
@@ -1617,68 +2038,162 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         </div>
       )}
 
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        initialSection={settingsSection}
-        initialConfig={config}
-        currentLanguage={lang}
-        userThemes={userThemes}
-        onClose={() => setIsSettingsOpen(false)}
-        onSave={handleSaveSettings}
-        onThemesChanged={reloadThemes}
-        onPreviewTheme={setPreviewTheme}
-        onPreviewAccessibility={setPreviewAccessibility}
-        onPreviewAnimations={setPreviewAnimations}
-        onCustomizeTheme={(theme) => {
-          // The editor is a side panel: close the dialog so the app shows the draft live
-          setIsSettingsOpen(false);
-          setPreviewAccessibility(null);
-          setPreviewTheme(theme);
-          setThemeEditorBase(theme);
-        }}
-        plugins={plugins}
-        pluginWarnings={pluginWarnings}
-        onPluginsChanged={async (saved) => {
-          onConfigChange(saved);
-          await reloadPlugins();
-        }}
-        onStoreSignedIn={() => void completeLibraryInBackground().catch(() => {})}
-        updateCheck={updateCheck}
-        isCheckingUpdate={isCheckingUpdate}
-        updateCheckError={updateCheckError}
-        onCheckForUpdate={() => void runUpdateCheck(true)}
-        onOpenUpdate={openUpdateDialog}
-        isTopmost={!isUpdateModalOpen}
-      />
+      {(isSettingsOpen || settingsEverOpened) && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            initialSection={settingsSection}
+            initialConfig={config}
+            currentLanguage={lang}
+            userThemes={userThemes}
+            themeWarnings={themeWarnings}
+            onClose={() => setIsSettingsOpen(false)}
+            onSave={handleSaveSettings}
+            onThemesChanged={reloadThemes}
+            onPreviewTheme={setPreviewTheme}
+            onPreviewAccessibility={setPreviewAccessibility}
+            onPreviewAnimations={setPreviewAnimations}
+            onCustomizeTheme={(theme) => {
+              // The editor is a side panel: close the dialog so the app shows the draft live
+              setIsSettingsOpen(false);
+              setPreviewAccessibility(null);
+              setPreviewTheme(theme);
+              setThemeEditorBase(theme);
+            }}
+            plugins={plugins}
+            pluginWarnings={pluginWarnings}
+            onPluginsChanged={async (saved) => {
+              configRef.current = saved;
+              onConfigChange(saved);
+              await reloadPlugins();
+            }}
+            onBackupImported={async (saved) => {
+              configRef.current = saved;
+              onConfigChange(saved);
+              await reloadThemes();
+              await reloadPlugins();
+              void performScan(false);
+            }}
+            onStoreSignedIn={() => void completeLibraryInBackground().catch(() => {})}
+            updateCheck={updateCheck}
+            isCheckingUpdate={isCheckingUpdate}
+            updateCheckError={updateCheckError}
+            onCheckForUpdate={() => void runUpdateCheck(true)}
+            onOpenUpdate={openUpdateDialog}
+            isTopmost={!isUpdateModalOpen && !isPaletteOpen}
+          />
+        </Suspense>
+      )}
 
-      <ThemeEditor
-        baseTheme={themeEditorBase}
-        onPreview={setPreviewTheme}
-        onClose={closeThemeEditor}
-        onSave={async (draft, replaceId) => {
-          const saved = await saveTheme(draft, replaceId);
-          await reloadThemes();
-          // A theme the user just made is the one they want to use
-          onConfigChange(await saveSettings({ ...config, language: lang, themeId: saved.id }));
-          closeThemeEditor();
-        }}
-      />
+      {themeEditorBase && (
+        <Suspense fallback={null}>
+          <ThemeEditor
+            baseTheme={themeEditorBase}
+            isTopmost={!isUpdateModalOpen && !isPaletteOpen}
+            onPreview={setPreviewTheme}
+            onClose={closeThemeEditor}
+            onSave={async (draft, replaceId) => {
+              const saved = await saveTheme(draft, replaceId);
+              await reloadThemes();
+              // A theme the user just made is the one they want to use
+              onConfigChange(
+                await saveSettings({ ...configRef.current, language: lang, themeId: saved.id })
+              );
+              closeThemeEditor();
+            }}
+          />
+        </Suspense>
+      )}
 
-      <EditGameModal
-        game={editingGame}
-        hasApiKey={hasApiKey}
-        onClose={closeEdit}
-        onGameUpdated={upsertSingleGameInState}
-        onOpenSettings={() => openSettings("library")}
-      />
+      {editingGame && (
+        <Suspense fallback={null}>
+          <EditGameModal
+            game={editingGame}
+            hasApiKey={hasApiKey}
+            isTopmost={!isSettingsOpen && !isUpdateModalOpen && !isPaletteOpen}
+            onClose={closeEdit}
+            onGameUpdated={upsertSingleGameInState}
+            onOpenSettings={() => openSettings("library")}
+          />
+        </Suspense>
+      )}
 
-      <UpdateModal
-        update={updateCheck?.update ?? null}
-        isOpen={isUpdateModalOpen}
-        isTopmost={true}
-        onClose={() => setIsUpdateModalOpen(false)}
-        onSkipVersion={(version) => void handleSkipUpdateVersion(version)}
-      />
+      {isPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            isOpen={isPaletteOpen}
+            isTopmost={!isUpdateModalOpen}
+            games={allGames}
+            collections={config.collections}
+            navPages={navPages}
+            activeView={mainView}
+            activeThemeId={activeTheme.id}
+            userThemes={userThemes}
+            pluginCommands={pluginCommands}
+            installedOnly={installedOnly}
+            onClose={() => setIsPaletteOpen(false)}
+            onOpenGame={(game) => {
+              setIsPaletteOpen(false);
+              setDetailGameId(game.id);
+            }}
+            onLaunchGame={(game) => {
+              setIsPaletteOpen(false);
+              void handleLaunchGame(game);
+            }}
+            onSelectCollection={(col) => {
+              setIsPaletteOpen(false);
+              selectSmartCollection(col);
+            }}
+            onNavigate={(view) => {
+              setIsPaletteOpen(false);
+              if (view === "emulators") {
+                setOpenEmulatorId(null);
+                setSearchQuery("");
+              }
+              showView(view);
+            }}
+            onSelectTheme={(theme) => {
+              setIsPaletteOpen(false);
+              commitInlineConfig({ themeId: theme.id });
+            }}
+            onCustomizeTheme={() => {
+              setIsPaletteOpen(false);
+              setIsSettingsOpen(false);
+              setPreviewAccessibility(null);
+              setPreviewTheme(activeTheme);
+              setThemeEditorBase(activeTheme);
+            }}
+            onRunPluginCommand={(command) => {
+              setIsPaletteOpen(false);
+              void startCommand(command);
+            }}
+            onScan={() => {
+              setIsPaletteOpen(false);
+              void performScan(true);
+            }}
+            onOpenSettings={() => {
+              setIsPaletteOpen(false);
+              openSettings();
+            }}
+            onToggleInstalledOnly={() => {
+              setIsPaletteOpen(false);
+              changeInstalledOnly(!installedOnly);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {isUpdateModalOpen && (
+        <Suspense fallback={null}>
+          <UpdateModal
+            update={updateCheck?.update ?? null}
+            isOpen={isUpdateModalOpen}
+            isTopmost={true}
+            onClose={() => setIsUpdateModalOpen(false)}
+            onSkipVersion={(version) => void handleSkipUpdateVersion(version)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

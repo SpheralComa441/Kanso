@@ -2,28 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BellRing, ExternalLink, EyeOff, Heart, RefreshCw, SlidersHorizontal, WifiOff } from "lucide-react";
 import { detectCountry, useI18n, type MessageKey } from "../i18n";
 import { DEAL_STORES, fetchDeals, openStorePage } from "../lib/backend";
+import { ENDING_SOON_MS, likedEndingSoon, storeLabel } from "../lib/deals";
 import { storePicks } from "../lib/storePicks";
 import type {
   Deal,
   DealsReport,
   DealStore,
   DetectedGame,
-  LikedDeal,
   StoreConfig,
   StoreTab,
   ThemeStore,
 } from "../types/game";
 
-const STORE_NAMES: Record<Exclude<DealStore, "others">, string> = {
-  steam: "Steam",
-  epic: "Epic Games",
-  gog: "GOG",
-};
-
-/** A store's name; the "others" are a group, named in the user's language. */
-export function storeLabel(store: DealStore, t: (key: MessageKey) => string): string {
-  return store === "others" ? t("store.others") : STORE_NAMES[store];
-}
+export { ENDING_SOON_MS, likedEndingSoon, storeLabel };
 
 const STORE_BADGE: Record<DealStore, string> = {
   steam: "border-sky-500/30 bg-sky-500/15 text-sky-300",
@@ -31,14 +22,6 @@ const STORE_BADGE: Record<DealStore, string> = {
   gog: "border-fuchsia-500/30 bg-fuchsia-500/15 text-fuchsia-300",
   others: "border-emerald-500/30 bg-emerald-500/15 text-emerald-300",
 };
-
-/** A liked deal is "about to end" from this long before its end. */
-export const ENDING_SOON_MS = 48 * 60 * 60 * 1000;
-
-/** The liked deals that end within two days and have not ended yet. */
-export function likedEndingSoon(liked: LikedDeal[], now = Date.now()): LikedDeal[] {
-  return liked.filter((deal) => deal.endsAt !== null && deal.endsAt > now && deal.endsAt - now <= ENDING_SOON_MS);
-}
 
 type Sort = "discount" | "price" | "ending" | "title";
 const SORTS: [Sort, MessageKey][] = [
@@ -78,6 +61,7 @@ function useDealWords(deal: Deal) {
 function DealTile({ deal, owned, liked, onOpen, onToggleLike, onHide }: DealTileProps) {
   const { t, money } = useI18n();
   const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => setImageFailed(false), [deal.imageUrl]);
   const { store, endsSoon, timing } = useDealWords(deal);
   const isFree = deal.finalPrice === 0;
   const chip = "rounded-md border border-white/15 bg-black/75 p-1.5 text-white/85 transition-colors hover:bg-black hover:text-white";
@@ -188,6 +172,7 @@ function DealTile({ deal, owned, liked, onOpen, onToggleLike, onHide }: DealTile
 function DealRow({ deal, owned, liked, index, onOpen, onToggleLike, onHide }: DealTileProps & { index: number }) {
   const { t, money } = useI18n();
   const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => setImageFailed(false), [deal.imageUrl]);
   const { store, endsSoon, timing } = useDealWords(deal);
   const isFree = deal.finalPrice === 0;
   const action = "rounded-lg p-1.5 transition-colors hover:bg-oled-elevated";
@@ -420,10 +405,16 @@ export function StoreView({
   useEffect(() => {
     if (likedTabGone) setPickedTab(null);
   }, [likedTabGone]);
-  // What the page works on: the stores the user keeps, less the deals they hid
+  // What the page works on: the stores the user keeps, less the deals they hid or that ended
   const deals = useMemo(() => {
     const hidden = new Set(store.hiddenDeals);
-    return (report?.deals ?? []).filter((deal) => shownStores.includes(deal.store) && !hidden.has(deal.id));
+    const now = Date.now();
+    return (report?.deals ?? []).filter(
+      (deal) =>
+        shownStores.includes(deal.store) &&
+        !hidden.has(deal.id) &&
+        (deal.upcoming || deal.endsAt === null || deal.endsAt > now)
+    );
     // `shownStores` is derived from `store.hiddenStores`
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [report, store.hiddenDeals, store.hiddenStores]);

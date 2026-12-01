@@ -373,6 +373,268 @@ pub fn is_valid_plugin_id(id: &str) -> bool {
         && id != "constructor"
 }
 
+/// Supported sort orders for the library view and smart collections.
+pub const LIBRARY_SORTS: [&str; 5] = ["title", "recent", "playtime", "launches", "achievements"];
+/// Base library slices a smart collection can start from.
+pub const COLLECTION_BASES: [&str; 5] = ["all", "favorites", "recent", "notInstalled", "hidden"];
+/// Maximum number of saved smart collections kept in `config.json`.
+pub const MAX_COLLECTIONS: usize = 32;
+/// Maximum file size accepted when importing a `.kanso-collections.json` file (2 MB).
+const MAX_COLLECTIONS_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// A saved smart collection (dynamic filter + optional sort) stored in `config.json` and
+/// shareable as a standalone `.json` file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CustomCollection {
+    /// Stable slug (`rpg-backlog`, `co-op-serale`). Generated from `name` if omitted in JSON.
+    pub id: String,
+    /// Display name shown in the sidebar and Command Palette.
+    pub name: String,
+    /// Base slice from [`COLLECTION_BASES`].
+    pub collection: String,
+    /// Optional store/platform filter (`steam`, `gog`, ...).
+    pub platform: Option<String>,
+    /// Optional genre filter (matched across UI languages via canonical genre keys).
+    pub genre: Option<String>,
+    /// Optional Steam community tag filter.
+    pub tag: Option<String>,
+    /// Optional backlog status filter (`backlog`, `playing`, `finished`, `abandoned`, `none`).
+    pub status: Option<String>,
+    /// Optional search query filter.
+    pub query: String,
+    /// Optional sort order from [`LIBRARY_SORTS`].
+    pub sort: Option<String>,
+}
+
+impl Default for CustomCollection {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            collection: COLLECTION_BASES[0].to_string(),
+            platform: None,
+            genre: None,
+            tag: None,
+            status: None,
+            query: String::new(),
+            sort: None,
+        }
+    }
+}
+
+fn slugify_collection_id(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if (ch.is_whitespace() || matches!(ch, '-' | '_' | '.')) && !out.is_empty() && !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed == "constructor" {
+        "collection".to_string()
+    } else {
+        trimmed
+    }
+}
+
+impl CustomCollection {
+    pub fn sanitized(self) -> Option<Self> {
+        let plain = |text: &str, max: usize| -> String {
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(max)
+                .collect()
+        };
+        let name = plain(&self.name, 60);
+        if name.is_empty() {
+            return None;
+        }
+        let explicit_id = slugify_collection_id(&self.id);
+        let id = if explicit_id.is_empty() {
+            let from_name = slugify_collection_id(&name);
+            if from_name.is_empty() {
+                "collection".to_string()
+            } else {
+                from_name
+            }
+        } else {
+            explicit_id
+        };
+        let collection = COLLECTION_BASES
+            .iter()
+            .find(|choice| self.collection.trim().eq_ignore_ascii_case(choice))
+            .copied()
+            .unwrap_or(COLLECTION_BASES[0])
+            .to_string();
+        let platform = self
+            .platform
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(crate::models::GamePlatform::parse)
+            .map(|p| p.as_str().to_string());
+        let genre = self
+            .genre
+            .as_deref()
+            .map(|g| plain(g, 40))
+            .filter(|g| !g.is_empty());
+        let tag = self
+            .tag
+            .as_deref()
+            .map(|t| plain(t, 60))
+            .filter(|t| !t.is_empty());
+        let status = self.status.as_deref().map(str::trim).and_then(|raw| {
+            if raw.eq_ignore_ascii_case("none") {
+                Some("none".to_string())
+            } else {
+                crate::models::GameStatus::parse(raw).map(|st| st.as_str().to_string())
+            }
+        });
+        let query = plain(&self.query, 80);
+        let sort = self
+            .sort
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| LIBRARY_SORTS.contains(&s.as_str()));
+
+        Some(Self {
+            id,
+            name,
+            collection,
+            platform,
+            genre,
+            tag,
+            status,
+            query,
+            sort,
+        })
+    }
+}
+
+/// Sanitizes and deduplicates a list of smart collections, assigning unique suffixes if two
+/// hand-written entries omit `id` and happen to slugify to the same string.
+pub fn sanitize_collections(items: Vec<CustomCollection>) -> Vec<CustomCollection> {
+    let mut used_ids = HashSet::new();
+    let mut out = Vec::new();
+    for raw in items {
+        let had_explicit_id = !slugify_collection_id(&raw.id).is_empty();
+        let Some(mut clean) = raw.sanitized() else {
+            continue;
+        };
+        if !used_ids.insert(clean.id.clone()) {
+            if had_explicit_id {
+                continue;
+            }
+            let base = clean.id.clone();
+            let mut suffix = 2usize;
+            loop {
+                let candidate = format!("{base}-{suffix}");
+                if used_ids.insert(candidate.clone()) {
+                    clean.id = candidate;
+                    break;
+                }
+                suffix += 1;
+            }
+        }
+        out.push(clean);
+        if out.len() >= MAX_COLLECTIONS {
+            break;
+        }
+    }
+    out
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CollectionsEnvelope {
+    #[serde(default = "default_collections_version")]
+    kanso_collections: u32,
+    collections: Vec<CustomCollection>,
+}
+
+fn default_collections_version() -> u32 {
+    1
+}
+
+/// Exports smart collections to a standalone `.json` file (`{ "kansoCollections": 1, "collections": [...] }`).
+pub fn export_collections_file(collections: &[CustomCollection], dest: &Path) -> Result<usize, String> {
+    let raw = dest.to_string_lossy();
+    let is_json = dest
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    if raw.starts_with(r"\\") || raw.starts_with("//") || !is_json {
+        return Err(format!("{} {}", T::CannotSave.s(), dest.display()));
+    }
+    let clean = sanitize_collections(collections.to_vec());
+    let count = clean.len();
+    let payload = CollectionsEnvelope {
+        kanso_collections: 1,
+        collections: clean,
+    };
+    let serialized = serde_json::to_string_pretty(&payload)
+        .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))?;
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("{} {}: {e}", T::CannotCreateFolder.s(), parent.display()))?;
+        }
+    }
+    let tmp = dest.with_extension("json.tmp");
+    fs::write(&tmp, format!("{serialized}\n"))
+        .and_then(|()| fs::rename(&tmp, dest))
+        .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))?;
+    Ok(count)
+}
+
+/// Reads smart collections from a `.json` file (either `{ "kansoCollections": 1, "collections": [...] }`
+/// or a plain `[...]` JSON array).
+pub fn import_collections_file(source: &Path) -> Result<Vec<CustomCollection>, String> {
+    let raw_path = source.to_string_lossy();
+    if raw_path.starts_with(r"\\") || raw_path.starts_with("//") {
+        return Err(format!("{} {}", T::CannotRead.s(), source.display()));
+    }
+    let meta = fs::metadata(source)
+        .map_err(|e| format!("{} {}: {e}", T::CannotRead.s(), source.display()))?;
+    if meta.len() > MAX_COLLECTIONS_FILE_BYTES {
+        return Err(format!("{} {}", T::InvalidFormat.s(), source.display()));
+    }
+    let text = fs::read_to_string(source)
+        .map_err(|e| format!("{} {}: {e}", T::CannotRead.s(), source.display()))?;
+    parse_collections_json(&text)
+        .map_err(|detail| format!("{} {}: {detail}", T::InvalidFormat.s(), source.display()))
+}
+
+/// Parses smart collections JSON from a string.
+pub fn parse_collections_json(raw: &str) -> Result<Vec<CustomCollection>, String> {
+    let value: serde_json::Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let raw_items: Vec<CustomCollection> = match value {
+        serde_json::Value::Array(_) => serde_json::from_value(value).map_err(|e| e.to_string())?,
+        serde_json::Value::Object(_) => {
+            let env: CollectionsEnvelope =
+                serde_json::from_value(value).map_err(|e| e.to_string())?;
+            if env.kanso_collections > 1 {
+                return Err(format!("kansoCollections {} (max 1)", env.kanso_collections));
+            }
+            env.collections
+        }
+        _ => return Err("expected JSON object or array".to_string()),
+    };
+    Ok(sanitize_collections(raw_items))
+}
+
 /// User configuration persisted locally inside the OS AppData directory (`config.json`).
 /// API keys are never stored in repository `.env` files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,6 +694,10 @@ pub struct AppConfig {
     /// A release version (`X.Y.Z`) the user chose to skip so the prompt stays quiet until a
     /// newer version comes out.
     pub skipped_update_version: Option<String>,
+    /// Saved smart collections (dynamic filters + optional sort) shown in the sidebar.
+    pub collections: Vec<CustomCollection>,
+    /// Whether connected gamepads/controllers can navigate the launcher UI.
+    pub gamepad_navigation: bool,
 }
 
 impl Default for AppConfig {
@@ -458,6 +724,8 @@ impl Default for AppConfig {
             game_pass_catalog: false,
             check_for_updates: true,
             skipped_update_version: None,
+            collections: Vec::new(),
+            gamepad_navigation: true,
         }
     }
 }
@@ -557,6 +825,8 @@ impl AppConfig {
                 .as_deref()
                 .and_then(crate::updater::AppVersion::parse)
                 .map(|v| v.to_string()),
+            collections: sanitize_collections(self.collections),
+            gamepad_navigation: self.gamepad_navigation,
             plugins: self
                 .plugins
                 .into_iter()
@@ -726,6 +996,24 @@ mod tests {
                 ),
                 ("../escape".to_string(), PluginState::default()),
             ]),
+            collections: vec![
+                CustomCollection {
+                    id: String::new(),
+                    name: "  GDR   Backlog ".to_string(),
+                    collection: " ALL ".to_string(),
+                    platform: Some("Steam".to_string()),
+                    genre: Some(" GDR ".to_string()),
+                    tag: None,
+                    status: Some("backlog".to_string()),
+                    query: String::new(),
+                    sort: Some("Playtime".to_string()),
+                },
+                CustomCollection {
+                    name: "   ".to_string(),
+                    ..Default::default()
+                },
+            ],
+            gamepad_navigation: false,
         };
 
         let saved = input.save_to_file(&cfg_path).expect("save config");
@@ -843,8 +1131,15 @@ mod tests {
         assert_eq!(old.accessibility, AccessibilityConfig::default());
         assert!(old.track_playtime, "measuring play time is on unless switched off");
         assert!(old.check_for_updates, "checking for updates is on unless switched off");
+        assert!(old.gamepad_navigation, "gamepad navigation is on unless switched off");
+        assert!(old.collections.is_empty());
         assert_eq!(old.skipped_update_version, None);
         assert!(!saved.check_for_updates);
+        assert!(!saved.gamepad_navigation);
+        assert_eq!(saved.collections.len(), 1);
+        assert_eq!(saved.collections[0].id, "gdr-backlog");
+        assert_eq!(saved.collections[0].platform.as_deref(), Some("steam"));
+        assert_eq!(saved.collections[0].sort.as_deref(), Some("playtime"));
         assert_eq!(saved.skipped_update_version.as_deref(), Some("0.3.0"));
         assert!(old.plugins.is_empty());
         let odd = AppConfig {
@@ -874,6 +1169,44 @@ mod tests {
         )
         .expect("full config");
         assert_eq!(all.sanitized().card_info, CARD_INFO_CHOICES);
+    }
+
+    #[test]
+    fn exports_and_imports_smart_collections_json() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("collections.kanso-collections.json");
+        let list = vec![
+            CustomCollection {
+                id: String::new(),
+                name: "Co-op Serale".to_string(),
+                collection: "favorites".to_string(),
+                tag: Some("Co-op online".to_string()),
+                sort: Some("recent".to_string()),
+                ..Default::default()
+            },
+            // Same slug when hand-written without id gets a -2 suffix
+            CustomCollection {
+                id: String::new(),
+                name: "Co-op Serale".to_string(),
+                collection: "notInstalled".to_string(),
+                platform: Some("GOG".to_string()),
+                sort: Some("unknown".to_string()),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(export_collections_file(&list, &file).unwrap(), 2);
+        let imported = import_collections_file(&file).unwrap();
+        assert_eq!(imported.len(), 2);
+        assert_eq!(imported[0].id, "co-op-serale");
+        assert_eq!(imported[1].id, "co-op-serale-2");
+        assert_eq!(imported[1].platform.as_deref(), Some("gog"));
+        assert_eq!(imported[1].sort, None, "unknown sort falls back to None");
+
+        // Bare JSON array is also accepted for hand-written collection files
+        let bare = parse_collections_json(r#"[{"name":"Souls","tag":"Souls-like","status":"none"}]"#).unwrap();
+        assert_eq!(bare.len(), 1);
+        assert_eq!(bare[0].id, "souls");
+        assert_eq!(bare[0].status.as_deref(), Some("none"));
     }
 
 }

@@ -73,7 +73,7 @@ pub fn is_placeholder_title(title: &str) -> bool {
 }
 
 fn strip_one_trailing_suffix(input: &str) -> Option<String> {
-    let lower = input.to_lowercase();
+    let lower = input.to_ascii_lowercase();
 
     for suffix in EDITION_SUFFIXES {
         // Case A: Suffix wrapped in parentheses or brackets at the end, e.g. "Title (GOTY)"

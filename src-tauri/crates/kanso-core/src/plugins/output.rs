@@ -347,18 +347,28 @@ fn line(raw: &str, max_chars: usize) -> Option<String> {
 
 fn link_of(value: &Value, key: &str) -> Option<String> {
     let raw = value.get(key)?.as_str()?.trim();
-    is_safe_link(raw).then(|| raw.to_string())
+    if !is_safe_link(raw) {
+        return None;
+    }
+    Url::parse(raw).ok().map(Into::into)
 }
 
-/// Links open in the user's browser: only well-formed `https` addresses with a host and no
-/// embedded credentials are let through.
+/// Links open in the user's browser: only well-formed `https` addresses on a public DNS host
+/// with no custom port, control characters, quotes, backslashes, or embedded credentials.
 pub fn is_safe_link(raw: &str) -> bool {
-    if raw.len() > URL_CHARS {
+    if raw.len() > URL_CHARS
+        || raw
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\'))
+    {
         return false;
     }
     Url::parse(raw).is_ok_and(|url| {
         url.scheme() == "https"
-            && url.host_str().is_some_and(|host| host.contains('.'))
+            && url.port().is_none()
+            && url
+                .host_str()
+                .is_some_and(|host| super::manifest::is_valid_host(&host.to_ascii_lowercase()))
             && url.username().is_empty()
             && url.password().is_none()
     })

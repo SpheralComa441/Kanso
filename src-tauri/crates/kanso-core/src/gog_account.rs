@@ -144,10 +144,36 @@ impl GogApi {
             .set("Authorization", &format!("Bearer {}", session.access_token))
             .call();
         match response {
-            // A session GOG no longer accepts is answered with its sign-in page, not an error
-            Ok(response) => response
-                .into_json::<Value>()
-                .map_err(|_| StoreError::Refused(format!("{what}: the answer is not JSON"))),
+            // A session GOG no longer accepts is answered with its sign-in page, not an error;
+            // truncated JSON or non-login HTML (e.g. a CDN hiccup) must not wipe the session.
+            Ok(response) => {
+                let kind = response
+                    .header("Content-Type")
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if kind.contains("html") {
+                    use std::io::Read;
+                    let mut snippet = String::new();
+                    let _ = response
+                        .into_reader()
+                        .take(8_192)
+                        .read_to_string(&mut snippet);
+                    let lower = snippet.to_ascii_lowercase();
+                    if lower.contains("log in")
+                        || lower.contains("login")
+                        || lower.contains("sign in")
+                        || lower.contains("gog_login")
+                    {
+                        Err(StoreError::Refused(format!("{what}: sign-in required")))
+                    } else {
+                        Err(StoreError::Unexpected(format!("{what}: unexpected HTML answer")))
+                    }
+                } else {
+                    response
+                        .into_json::<Value>()
+                        .map_err(|_| StoreError::Unexpected(format!("{what}: invalid JSON answer")))
+                }
+            }
             Err(ureq::Error::Status(status @ (401 | 403), _)) => {
                 Err(StoreError::Refused(format!("{what}: HTTP {status}")))
             }

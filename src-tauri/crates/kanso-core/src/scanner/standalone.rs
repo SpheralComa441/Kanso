@@ -13,6 +13,14 @@ pub const EXCLUDED_EXE_SUBSTRINGS: &[&str] = &[
     "dxsetup",
     "vc_redist",
     "launcher",
+    "setup",
+    "prereq",
+    "anticheat",
+    "easyanticheat",
+    "battleye",
+    "updater",
+    "cleanup",
+    "touchup",
 ];
 
 /// Generic binary subfolder names that should not be used as a game's display title.
@@ -30,7 +38,7 @@ const GENERIC_BIN_DIRS: &[&str] = &[
 
 /// Returns `true` if `path` has an `.exe` extension and its filename does NOT
 /// contain any of the excluded substrings (`unins`, `crash`, `redist`, `dxsetup`,
-/// `vc_redist`, `launcher`).
+/// `vc_redist`, `launcher`, etc.).
 pub fn is_valid_game_executable(path: &Path) -> bool {
     let is_exe = path
         .extension()
@@ -59,6 +67,7 @@ pub fn scan_custom_folders(
     let known_normalized: HashSet<String> = known_install_dirs
         .iter()
         .map(|p| normalize_path_key(p))
+        .filter(|p| !p.is_empty())
         .collect();
 
     let mut seen_exe_keys = HashSet::new();
@@ -90,6 +99,13 @@ pub fn scan_custom_folders(
             .max_depth(5)
             .follow_links(false)
             .into_iter()
+            .filter_entry(|entry| {
+                entry.depth() == 0
+                    || !matches!(
+                        entry.file_name().to_string_lossy().to_ascii_lowercase().as_str(),
+                        "redist" | "_commonredist" | "__installer" | "directx"
+                    )
+            })
             .filter_map(Result::ok)
         {
             if !entry.file_type().is_file() {
@@ -102,10 +118,12 @@ pub fn scan_custom_folders(
 
             // Skip executables located inside an already discovered Steam/Epic install dir
             let path_key = normalize_path_key(&path.to_string_lossy());
-            if known_normalized
-                .iter()
-                .any(|known| !known.is_empty() && path_key.starts_with(known))
-            {
+            if known_normalized.iter().any(|known| {
+                path_key == *known
+                    || path_key
+                        .strip_prefix(known.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            }) {
                 continue;
             }
 
@@ -320,5 +338,24 @@ mod tests {
             .games
             .iter()
             .all(|g| g.platform == GamePlatform::Standalone));
+    }
+
+    #[test]
+    fn known_dir_prefix_does_not_hide_sibling_folder_with_longer_name() {
+        let tmp = tempdir().expect("tempdir");
+        let root = tmp.path().join("Games");
+        let portal = root.join("Portal");
+        let portal2 = root.join("Portal 2");
+        fs::create_dir_all(&portal).unwrap();
+        fs::create_dir_all(&portal2).unwrap();
+        fs::write(portal.join("hl2.exe"), b"mock").unwrap();
+        fs::write(portal2.join("portal2.exe"), b"mock").unwrap();
+
+        let out = scan_custom_folders(
+            &[root.to_string_lossy().to_string()],
+            &[portal.to_string_lossy().to_string()],
+        );
+        assert_eq!(out.games.len(), 1);
+        assert_eq!(out.games[0].title, "Portal 2");
     }
 }

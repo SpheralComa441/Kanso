@@ -33,17 +33,18 @@ function appHeaders() {
 }
 
 const ROMAN = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10, xi: 11, xii: 12, xiii: 13, xiv: 14, xv: 15, xvi: 16 };
-// Everything that is not a letter or a digit, accented and non-Latin letters kept
-const NOT_NAME = new RegExp("[^a-z0-9" + String.fromCharCode(0xc0) + "-" + String.fromCharCode(0xffff) + "]+", "g");
+const VALID_DOMAIN = /^[a-z0-9][a-z0-9_-]*$/;
 
 // What two spellings of the same name have in common: letters and digits only, and a
 // number written the Roman way read as a number ("Dark Souls III" is "Dark Souls 3").
 function key(text) {
   return String(text || "")
     .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/&/g, "and")
-    .replace(/[a-z]+/g, (word) => (ROMAN[word] ? String(ROMAN[word]) : word))
-    .replace(NOT_NAME, "");
+    .replace(/\b([ivx]+)\b/g, (word) => (ROMAN[word] ? String(ROMAN[word]) : word))
+    .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 function reason(error) {
@@ -71,7 +72,7 @@ function loadList(now) {
       const mods = Number(entry && entry.mods);
       const name = entry && typeof entry.name === "string" ? entry.name.replace(/\|/g, " ") : "";
       const domain = entry && typeof entry.domain_name === "string" ? entry.domain_name : "";
-      if (name && mods > 0 && /^[a-z0-9]+$/.test(domain)) games.push(name + "|" + domain + "|" + mods);
+      if (name && mods > 0 && VALID_DOMAIN.test(domain)) games.push(name + "|" + domain + "|" + mods);
     }
     if (games.length === 0) throw new Error("the list of games is empty");
     kanso.storage.set("list", { at: now, games: games });
@@ -99,7 +100,7 @@ function spellings(game) {
       afterColon.push(title.slice(cut + 1).replace(/^[\s:\-]+/, "").trim());
     }
   }
-  const seen = {};
+  const seen = Object.create(null);
   return titles.concat(afterColon, beforeColon).filter((text) => {
     const k = key(text);
     if (k.length < 3 || seen[k]) return false;
@@ -114,7 +115,7 @@ function pick(entries, wanted) {
   let rank = wanted.length;
   for (const entry of entries) {
     const at = wanted.indexOf(key(entry.name));
-    if (at !== -1 && at < rank && entry.mods > 0 && /^[a-z0-9]+$/.test(entry.domain)) {
+    if (at !== -1 && at < rank && entry.mods > 0 && VALID_DOMAIN.test(entry.domain)) {
       rank = at;
       found = entry;
       if (rank === 0) break;

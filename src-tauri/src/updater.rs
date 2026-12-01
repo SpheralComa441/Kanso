@@ -208,11 +208,11 @@ pub(crate) async fn install_app_update(
         // Give the webview a brief moment to paint the "installing" state before launching.
         std::thread::sleep(Duration::from_millis(180));
 
+        signin_window::close_all(&app_handle);
         launch_installer(release.info.installer_kind, &installer_path)?;
 
-        // Installer launched: close auxiliary windows, drop the tray icon, ensure no SQLite
-        // write is in flight, and exit immediately so the installer can replace kanso.exe.
-        signin_window::close_all(&app_handle);
+        // Installer launched: drop the tray icon, ensure no SQLite write is in flight, and exit
+        // immediately so the installer can replace kanso.exe.
         let _ = app_handle.remove_tray_by_id(TRAY_ICON_ID);
         let _db_lock = lock_db(&db);
         std::process::exit(0)
@@ -238,7 +238,7 @@ pub(crate) fn open_release_page(app: AppHandle, state: State<'_, AppState>) -> R
         .unwrap_or_else(|p| p.into_inner())
         .release
         .as_ref()
-        .map(|r| r.info.release_url.clone())
+        .map(|r| r.info.release_url.trim().to_string())
         .unwrap_or_else(|| RELEASES_PAGE_URL.to_string());
     app.opener()
         .open_url(&url, None::<&str>)

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useLayoutEffect } from "react";
+import { useEffect, useMemo, useRef, useState, useLayoutEffect, type ReactNode } from "react";
 import {
+  Check,
   CloudDownload,
   Download,
   Eye,
@@ -58,6 +59,8 @@ interface GameDetailProps {
   onSetStatus: (game: DetectedGame, status: GameStatus | null) => void;
   /** Replaces the genres the user gave the game (the store's own are not touched). */
   onSetGenres: (game: DetectedGame, customGenres: string[]) => void;
+  /** Saves or clears personal notes written directly on the game's sheet. */
+  onSetNotes: (game: DetectedGame, notes: string | null) => Promise<void> | void;
   /** The genres of the library, offered while a new one is typed. */
   knownGenres: string[];
   /** Enabled plugins that add sections to the sheet. */
@@ -68,6 +71,10 @@ interface GameDetailProps {
 
 /** Describes how the game will be started, shown as a small technical footnote. */
 function launchTarget(game: DetectedGame, t: I18n["t"]): string {
+  if (game.customOverride && game.executablePath) return game.executablePath;
+  if ((game.platform === "xbox" || game.platform === "Battle.net") && game.executablePath) {
+    return game.executablePath;
+  }
   if (game.launchUri) {
     // What a plugin's game opens is said as it is: the address its plugin gave
     if (game.platform === "plugin") return game.launchUri;
@@ -162,19 +169,24 @@ function Genres({ game, onSelectGenre, onSelectTag, onSetGenres, knownGenres }: 
   const { t } = useI18n();
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState("");
+  const draftRef = useRef("");
   const own = game.customGenres ?? [];
   const isOwn = (genre: string) => own.some((entry) => entry.toLowerCase() === genre.toLowerCase());
+  const genreKeys = new Set(game.genres.map(genreKey));
+  const visibleTags = game.tags.filter((tag) => !genreKeys.has(genreKey(tag)));
   const chip =
     "rounded-full border border-oled-border bg-oled-bg/60 px-2.5 py-0.5 text-2xs text-zinc-300 transition-colors hover:border-accent/50 hover:text-accent";
 
   // Another game: nothing half typed is carried over
   useEffect(() => {
+    draftRef.current = "";
     setAdding(false);
     setDraft("");
   }, [game.id]);
 
   const add = () => {
-    const name = draft.trim().replace(/\s+/g, " ");
+    const name = draftRef.current.trim().replace(/\s+/g, " ");
+    draftRef.current = "";
     setAdding(false);
     setDraft("");
     // A genre the game already has is not added twice: there is nothing to change
@@ -225,12 +237,16 @@ function Genres({ game, onSelectGenre, onSelectTag, onSetGenres, knownGenres }: 
                 list="detail-known-genres"
                 placeholder={t("detail.genrePlaceholder")}
                 aria-label={t("detail.addGenre")}
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => {
+                  draftRef.current = event.target.value;
+                  setDraft(event.target.value);
+                }}
                 onBlur={add}
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
-                    // Leaves the field, not the sheet
+                    // Leaves the field, not the sheet, without saving what was typed
                     event.stopPropagation();
+                    draftRef.current = "";
                     setDraft("");
                     setAdding(false);
                   }
@@ -262,9 +278,9 @@ function Genres({ game, onSelectGenre, onSelectTag, onSetGenres, knownGenres }: 
       </ul>
 
       {/* Steam community tags: finer than genres ("Souls-like", "Co-op online") */}
-      {game.tags.length > 0 && (
+      {visibleTags.length > 0 && (
         <ul className="flex flex-wrap gap-x-2.5 gap-y-1" aria-label={t("detail.tags")}>
-          {game.tags.map((tag) => (
+          {visibleTags.map((tag) => (
             <li key={tag}>
               <button
                 type="button"
@@ -485,6 +501,14 @@ function TechnicalNotes({ game, withPlayFacts }: { game: DetectedGame; withPlayF
               {launchTarget(game, t)}
             </dd>
           </div>
+          {game.launchArgs && (
+            <div className={row}>
+              <dt className={term}>{t("detail.launchArgs")}</dt>
+              <dd className="min-w-0 select-text truncate font-mono text-zinc-400" title={game.launchArgs}>
+                {game.launchArgs}
+              </dd>
+            </div>
+          )}
         </>
       ) : (
         <div className={row}>
@@ -521,6 +545,157 @@ function TechnicalNotes({ game, withPlayFacts }: { game: DetectedGame; withPlayF
       )}
     </dl>
   );
+}
+
+/** Renders `**bold**` and `` `code` `` spans safely as React elements without innerHTML. */
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-zinc-100">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded border border-oled-border bg-oled-bg px-1 py-0.5 font-mono text-2xs text-accent"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
+function NoteMarkdown({ text }: { text: string }) {
+  const lines = text.split("\n");
+  return (
+    <div className="select-text space-y-1.5 text-xs leading-relaxed text-zinc-300">
+      {lines.map((raw, idx) => {
+        const line = raw.trimEnd();
+        if (!line.trim()) {
+          return <div key={idx} className="h-1" />;
+        }
+        const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+        if (heading) {
+          return (
+            <p key={idx} className="pt-1 text-xs font-semibold text-zinc-100">
+              {renderInlineMarkdown(heading[2])}
+            </p>
+          );
+        }
+        const bullet = /^[-*]\s+(.+)$/.exec(line);
+        if (bullet) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent/80" />
+              <span className="min-w-0 flex-1">{renderInlineMarkdown(bullet[1])}</span>
+            </div>
+          );
+        }
+        return <p key={idx}>{renderInlineMarkdown(line)}</p>;
+      })}
+    </div>
+  );
+}
+
+function GameNotesEditor({
+  game,
+  editing,
+  onStartEdit,
+  onCancelEdit,
+  onSave,
+}: {
+  game: DetectedGame;
+  editing: boolean;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onSave: (next: string | null) => Promise<void> | void;
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState(game.notes ?? "");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setDraft(game.notes ?? "");
+  }, [game.id, game.notes, editing]);
+
+  const commit = async () => {
+    setSaving(true);
+    try {
+      await onSave(draft.trim() ? draft : null);
+      onCancelEdit();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing) {
+    return (
+      <div
+        className="space-y-2"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onCancelEdit();
+          } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            void commit();
+          }
+        }}
+      >
+        <textarea
+          id="detail-notes-textarea"
+          rows={4}
+          maxLength={8000}
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={t("detail.notesPlaceholder")}
+          className="w-full resize-y rounded-lg border border-oled-border bg-oled-bg px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+        />
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="rounded-md border border-oled-border bg-oled-bg px-2.5 py-1 text-2xs font-medium text-zinc-300 hover:bg-oled-elevated"
+          >
+            {t("common.cancel")}
+          </button>
+          <button
+            id="detail-notes-save-button"
+            type="button"
+            disabled={saving}
+            onClick={() => void commit()}
+            className="inline-flex items-center gap-1 rounded-md bg-accent px-2.5 py-1 text-2xs font-semibold text-zinc-950 hover:bg-accent-hover disabled:opacity-60"
+          >
+            <Check className="h-3 w-3" />
+            <span>{t("detail.notesSave")}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!game.notes) {
+    return (
+      <button
+        id="detail-notes-empty-button"
+        type="button"
+        onClick={onStartEdit}
+        className="w-full rounded-lg border border-dashed border-oled-border bg-oled-bg/30 px-3 py-2.5 text-left text-xs text-zinc-500 transition-colors hover:border-zinc-600 hover:text-zinc-300"
+      >
+        {t("detail.notesEmpty")}
+      </button>
+    );
+  }
+
+  return <NoteMarkdown text={game.notes} />;
 }
 
 /* ----------------------------------------------------------------- figures */
@@ -767,6 +942,10 @@ function BentoLayout(props: LayoutProps) {
   const panels = usePluginPanels(game, plugins);
   // The cards kept in sight are the same on every game: the choice is about the kind of card
   const [pinned, setPinned] = useState<string[]>(readPinnedCards);
+  const [editingNotes, setEditingNotes] = useState(false);
+  useEffect(() => {
+    setEditingNotes(false);
+  }, [game.id]);
   const keepPinned = (next: string[]) => {
     setPinned(next);
     writePinnedCards(next);
@@ -784,6 +963,31 @@ function BentoLayout(props: LayoutProps) {
         >
           {game.shortDescription ?? t("detail.noDescription")}
         </p>
+      ),
+    },
+    {
+      key: "notes",
+      title: t("detail.notes"),
+      action: !editingNotes ? (
+        <button
+          id="detail-edit-notes-button"
+          type="button"
+          onClick={() => setEditingNotes(true)}
+          title={t("detail.notesEdit")}
+          aria-label={t("detail.notesEdit")}
+          className="rounded p-1 text-zinc-500 transition-colors hover:bg-oled-elevated hover:text-zinc-200"
+        >
+          <Pencil className="h-3 w-3" />
+        </button>
+      ) : undefined,
+      content: (
+        <GameNotesEditor
+          game={game}
+          editing={editingNotes}
+          onStartEdit={() => setEditingNotes(true)}
+          onCancelEdit={() => setEditingNotes(false)}
+          onSave={(notes) => props.onSetNotes(game, notes)}
+        />
       ),
     },
     ...(activity !== null && activity.some((day) => day.minutes > 0)
@@ -901,6 +1105,10 @@ function BentoLayout(props: LayoutProps) {
 function SheetLayout(props: LayoutProps) {
   const { game, coverUrl, onCoverBroken, isRunning, onClose, onSelectGenre, onSelectTag, onSetStatus, plugins } = props;
   const { t } = useI18n();
+  const [editingNotes, setEditingNotes] = useState(false);
+  useEffect(() => {
+    setEditingNotes(false);
+  }, [game.id]);
 
   return (
     <div
@@ -956,6 +1164,30 @@ function SheetLayout(props: LayoutProps) {
           >
             {game.shortDescription ?? t("detail.noDescription")}
           </p>
+
+          <section className="space-y-2 border-t border-oled-border/60 pt-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="micro-label">{t("detail.notes")}</h3>
+              {!editingNotes && (
+                <button
+                  type="button"
+                  onClick={() => setEditingNotes(true)}
+                  title={t("detail.notesEdit")}
+                  aria-label={t("detail.notesEdit")}
+                  className="rounded p-1 text-zinc-500 transition-colors hover:bg-oled-elevated hover:text-zinc-200"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <GameNotesEditor
+              game={game}
+              editing={editingNotes}
+              onStartEdit={() => setEditingNotes(true)}
+              onCancelEdit={() => setEditingNotes(false)}
+              onSave={(notes) => props.onSetNotes(game, notes)}
+            />
+          </section>
 
           <AchievementsSection game={game} />
           <GamePluginSections game={game} plugins={plugins} />

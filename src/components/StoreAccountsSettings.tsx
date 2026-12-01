@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppWindow, ExternalLink, Globe, LogIn, LogOut } from "lucide-react";
 import { useI18n, type MessageKey } from "../i18n";
 import {
@@ -10,6 +10,7 @@ import {
   storeSignInBrowser,
   storeSignInWindow,
   storeSignOut,
+  watchStoreAccounts,
 } from "../lib/backend";
 import { PLATFORM_META } from "../lib/platforms";
 import type { GamePlatform, StoreAccountInfo } from "../types/game";
@@ -56,24 +57,44 @@ export function StoreAccountsSettings({ isOpen, onSignedIn }: StoreAccountsSetti
   const [windowOpenFor, setWindowOpenFor] = useState<GamePlatform | null>(null);
   /** Something to say about the last sign-in in a window (closed, or library not read). */
   const [notice, setNotice] = useState<string | null>(null);
+  const browserSignInActiveRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      if (browserSignInActiveRef.current) {
+        browserSignInActiveRef.current = false;
+        void cancelStoreSignInBrowser();
+      }
+      return;
+    }
     let active = true;
+    let stopWatching: (() => void) | null = null;
     setSigningIn(null);
     setPasted("");
     setError(null);
     setNotice(null);
     setJustSignedIn(null);
-    listStoreAccounts()
-      .then((listed) => {
-        if (active) setAccounts(listed);
-      })
-      .catch(() => {
-        if (active) setAccounts([]);
-      });
+    const refresh = () => {
+      listStoreAccounts()
+        .then((listed) => {
+          if (active) setAccounts(listed);
+        })
+        .catch(() => {
+          if (active) setAccounts([]);
+        });
+    };
+    refresh();
+    void watchStoreAccounts(refresh).then((unlisten) => {
+      if (active) stopWatching = unlisten;
+      else unlisten();
+    });
     return () => {
       active = false;
+      stopWatching?.();
+      if (browserSignInActiveRef.current) {
+        browserSignInActiveRef.current = false;
+        void cancelStoreSignInBrowser();
+      }
     };
   }, [isOpen]);
 
@@ -106,6 +127,7 @@ export function StoreAccountsSettings({ isOpen, onSignedIn }: StoreAccountsSetti
    */
   const signInInWindow = async (platform: GamePlatform, inBrowser = false) => {
     setWindowOpenFor(platform);
+    if (inBrowser) browserSignInActiveRef.current = true;
     setError(null);
     setNotice(null);
     try {
@@ -122,6 +144,7 @@ export function StoreAccountsSettings({ isOpen, onSignedIn }: StoreAccountsSetti
     } catch (err) {
       failure(err);
     } finally {
+      if (inBrowser) browserSignInActiveRef.current = false;
       setWindowOpenFor(null);
     }
   };

@@ -1,4 +1,5 @@
 import {
+  Bookmark,
   ChevronDown,
   CloudDownload,
   EyeOff,
@@ -7,6 +8,7 @@ import {
   LayoutGrid,
   Library,
   Star,
+  X,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
@@ -24,6 +26,7 @@ import {
 import { offeredPlatforms, platformLabel } from "../lib/platforms";
 import { offeredGroups } from "../lib/themes";
 import type {
+  CustomCollection,
   GameSource,
   GameStatus,
   HideableSection,
@@ -65,6 +68,12 @@ interface SidebarProps {
   /** Rendered page tabs when a theme places them inside the side panel. */
   pagesSlot?: ReactNode;
   pagesPosition?: "sidebarTop" | "sidebarBottom";
+  /** Saved Smart Collections from `config.json` / `.kanso-collections.json`. */
+  collections?: readonly CustomCollection[];
+  collectionCounts?: Readonly<Record<string, number>>;
+  activeCollectionId?: string | null;
+  onSelectCollection?: (collection: CustomCollection) => void;
+  onDeleteCollection?: (id: string) => void;
 }
 
 /** Tags shown before "show all": the list can run to a hundred entries. */
@@ -231,6 +240,11 @@ export function Sidebar({
   hidden,
   pagesSlot,
   pagesPosition,
+  collections,
+  collectionCounts,
+  activeCollectionId,
+  onSelectCollection,
+  onDeleteCollection,
 }: SidebarProps) {
   const { t } = useI18n();
   const [showAllTags, setShowAllTags] = useState(false);
@@ -256,10 +270,10 @@ export function Sidebar({
       setSectionUnfolded(kind, true);
     }
   };
-  const nothingFiltered = !hasActiveFilters(filters);
+  const nothingFiltered = !hasActiveFilters(filters) && !activeCollectionId;
   const viewingHidden = filters.collection === "hidden";
   const collectionActive = (collection: LibraryCollection) =>
-    inLibrary && filters.collection === collection;
+    inLibrary && !activeCollectionId && filters.collection === collection;
 
   /** Toggles a collection. Hidden games form a separate pool, so entering it drops the rest. */
   const toggleCollection = (collection: LibraryCollection) => {
@@ -422,6 +436,61 @@ export function Sidebar({
               icon={<EyeOff className="h-3.5 w-3.5 shrink-0" />}
               onClick={() => toggleCollection("hidden")}
             />
+          )}
+          {collections && collections.length > 0 && (
+            <div className="mt-2 space-y-0.5 border-t border-oled-border/60 pt-2">
+              {collections.map((col) => {
+                const active = inLibrary && activeCollectionId === col.id;
+                const count = collectionCounts?.[col.id];
+                return (
+                  <div
+                    key={col.id}
+                    className={`group flex items-center rounded-md pr-1 ${
+                      active ? "bg-oled-elevated" : "hover:bg-oled-surface"
+                    }`}
+                  >
+                    <button
+                      id={`filter-smart-collection-${col.id}`}
+                      type="button"
+                      onClick={() => onSelectCollection?.(col)}
+                      aria-pressed={active}
+                      className={`nav-item flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs ${
+                        active ? "font-medium text-zinc-100" : "text-zinc-400 group-hover:text-zinc-200"
+                      }`}
+                    >
+                      <Bookmark
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          active ? "fill-accent/30 text-accent" : ""
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1 truncate" title={col.name}>
+                        {col.name}
+                      </span>
+                      {count !== undefined && (
+                        <span
+                          className={`shrink-0 tabular-nums ${
+                            active ? "text-accent" : "text-zinc-500"
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                    {onDeleteCollection && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCollection(col.id)}
+                        title={t("collections.remove", { name: col.name })}
+                        aria-label={t("collections.remove", { name: col.name })}
+                        className="rounded p-1 text-zinc-500 opacity-0 transition-opacity hover:text-zinc-200 focus:opacity-100 group-hover:opacity-100"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       </section>

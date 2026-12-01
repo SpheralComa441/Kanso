@@ -133,7 +133,13 @@ impl SignInAttempt {
         match field("code") {
             Some(code)
                 if (8..=2048).contains(&code.len())
-                    && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'!' | b'*' | b'$')) =>
+                    && code.bytes().all(|b| {
+                        b.is_ascii_alphanumeric()
+                            || matches!(
+                                b,
+                                b'-' | b'_' | b'.' | b'!' | b'*' | b'$' | b'~' | b'+' | b'/' | b'='
+                            )
+                    }) =>
             {
                 Callback::Code(code)
             }

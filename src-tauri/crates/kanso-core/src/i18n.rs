@@ -173,6 +173,7 @@ pub enum T {
     UpdateInProgress,
     UpdateVersionMismatch,
     UpdateWindowsOnly,
+    BackupInvalid,
 }
 
 impl T {
@@ -532,6 +533,12 @@ impl T {
                 "Automatic update installation is only available on Windows",
                 "La instalación automática de actualizaciones solo está disponible en Windows",
                 "Автоматическая установка обновлений доступна только в Windows",
+            ],
+            T::BackupInvalid => [
+                "File di backup non valido",
+                "Invalid backup file",
+                "Archivo de copia de seguridad no válido",
+                "Недопустимый файл резервной копии",
             ],
         }
     }

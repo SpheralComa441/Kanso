@@ -67,12 +67,29 @@ impl CustomFeed {
     pub fn site_host(&self) -> Option<String> {
         let rest = self.url.strip_prefix("https://")?;
         let host = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
-        if host.is_empty() || host.contains(['@', ':']) || !host.contains('.') {
+        if host.contains(['@', ':']) || !crate::plugins::manifest::is_valid_host(&host) {
             return None;
         }
+        const MULTI_TENANT_SUFFIXES: &[&str] = &[
+            "github.io",
+            "gitlab.io",
+            "pages.dev",
+            "netlify.app",
+            "vercel.app",
+            "wordpress.com",
+            "blogspot.com",
+            "substack.com",
+        ];
+        let can_strip_to = |candidate: &str| -> bool {
+            if MULTI_TENANT_SUFFIXES.contains(&candidate) {
+                return false;
+            }
+            let labels: Vec<&str> = candidate.split('.').collect();
+            labels.len() >= 3 || (labels.len() == 2 && labels[0].len() > 3)
+        };
         let site = ["www.", "feeds.", "feed.", "rss."]
             .iter()
-            .find_map(|label| host.strip_prefix(label).filter(|rest| rest.contains('.')))
+            .find_map(|label| host.strip_prefix(label).filter(|rest| can_strip_to(rest)))
             .unwrap_or(&host);
         Some(site.to_string())
     }
@@ -252,6 +269,20 @@ struct Opened<'a> {
     empty: bool,
 }
 
+fn find_tag_end(s: &str) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    for (idx, b) in s.bytes().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if b == b'"' || b == b'\'' => quote = Some(b),
+            None if b == b'>' => return Some(idx),
+            None => {}
+        }
+    }
+    None
+}
+
 /// The first `<name` in `xml` that is that element (not `<namesake`), with what follows.
 fn open_tag<'a>(xml: &'a str, name: &str) -> Option<(usize, Opened<'a>)> {
     let open = format!("<{name}");
@@ -261,7 +292,7 @@ fn open_tag<'a>(xml: &'a str, name: &str) -> Option<(usize, Opened<'a>)> {
         let after = &xml[start + open.len()..];
         match after.chars().next() {
             Some(c) if c == '>' || c == '/' || c.is_whitespace() => {
-                let end = after.find('>')?;
+                let end = find_tag_end(after)?;
                 let attributes = after[..end].trim_end_matches('/');
                 return Some((start, Opened { attributes, body: &after[end + 1..], empty: after[..end].ends_with('/') }));
             }
@@ -376,6 +407,19 @@ pub fn plain_text(html: &str, max: usize) -> String {
     while let Some(at) = rest.find('<') {
         text.push_str(&rest[..at]);
         let tag = &rest[at..];
+        if let Some(comment_body) = tag.strip_prefix("<!--") {
+            text.push(' ');
+            match comment_body.find("-->") {
+                Some(end) => {
+                    rest = &comment_body[end + 3..];
+                    continue;
+                }
+                None => {
+                    rest = "";
+                    break;
+                }
+            }
+        }
         let name = &tag.as_bytes()[1..];
         // A '<' that opens nothing ("I <3 this", "for <$250") is a character like any other
         if !name.first().is_some_and(|byte| byte.is_ascii_alphabetic() || matches!(byte, b'/' | b'!' | b'?')) {
@@ -477,31 +521,36 @@ fn to_epoch_ms(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: 
     u64::try_from(seconds).ok().map(|s| s * 1000)
 }
 
-/// `+0100`, `+01:00`, `Z`, `GMT`, `UT` and the North American names RFC 822 allows: minutes
-/// east of UTC. Any other name counts as UTC.
-fn offset_minutes(zone: &str) -> i64 {
+/// `+0100`, `+01:00`, `Z`, `GMT`, `UT` and common feed timezone names: minutes east of UTC.
+fn offset_minutes(zone: &str) -> Option<i64> {
     let zone = zone.trim();
     let sign = match zone.chars().next() {
         Some('+') => 1,
         Some('-') => -1,
         _ => {
-            return match zone.to_ascii_uppercase().as_str() {
+            return Some(match zone.to_ascii_uppercase().as_str() {
                 "EDT" => -240,
                 "EST" | "CDT" => -300,
                 "CST" | "MDT" => -360,
                 "MST" | "PDT" => -420,
                 "PST" => -480,
+                "CET" | "BST" => 60,
+                "CEST" | "EET" => 120,
+                "EEST" | "MSK" => 180,
                 _ => 0,
-            }
+            })
         }
     };
     let digits: String = zone[1..].chars().filter(char::is_ascii_digit).collect();
     if digits.len() != 4 {
-        return 0;
+        return None;
     }
-    let hours: i64 = digits[..2].parse().unwrap_or(0);
-    let minutes: i64 = digits[2..].parse().unwrap_or(0);
-    sign * (hours * 60 + minutes)
+    let hours: i64 = digits[..2].parse().ok()?;
+    let minutes: i64 = digits[2..].parse().ok()?;
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(sign * (hours * 60 + minutes))
 }
 
 /// A date as feeds write it: RFC 2822 (`Mon, 16 Nov 2026 21:11:04 +0100`) in RSS, RFC 3339
@@ -517,7 +566,7 @@ pub fn parse_feed_date(raw: &str) -> Option<u64> {
         let (clock, zone) = time.split_at(zone_at);
         let mut clock_parts = clock.split(':').map(|part| part.split('.').next().and_then(|whole| whole.parse::<i64>().ok()));
         let (hour, minute, second) = (clock_parts.next()??, clock_parts.next()??, clock_parts.next().flatten().unwrap_or(0));
-        return to_epoch_ms(year, month, day, hour, minute, second, offset_minutes(zone));
+        return to_epoch_ms(year, month, day, hour, minute, second, offset_minutes(zone)?);
     }
     // RFC 2822, with or without the day of the week
     const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -530,7 +579,7 @@ pub fn parse_feed_date(raw: &str) -> Option<u64> {
     let year = if year < 100 { year + 2000 } else { year };
     let mut clock = parts.next()?.split(':').map(|part| part.parse::<i64>().ok());
     let (hour, minute, second) = (clock.next()??, clock.next()??, clock.next().flatten().unwrap_or(0));
-    to_epoch_ms(year, month, day, hour, minute, second, offset_minutes(parts.next().unwrap_or("")))
+    to_epoch_ms(year, month, day, hour, minute, second, offset_minutes(parts.next().unwrap_or(""))?)
 }
 
 /// The news of a feed, RSS or Atom: what can be shown safely of each item, newest first.
@@ -605,6 +654,19 @@ pub fn decode_feed(bytes: &[u8], declared: Option<&str>) -> String {
     }
 }
 
+fn is_safe_feed_fetch_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.port().is_none()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed
+            .host_str()
+            .is_some_and(|host| crate::plugins::manifest::is_valid_host(&host.to_ascii_lowercase()))
+}
+
 /// Reads the feeds of the publishers. Each request asks one site for its public feed and
 /// says nothing of the user.
 pub struct NewsClient {
@@ -620,6 +682,7 @@ impl Default for NewsClient {
 impl NewsClient {
     pub fn new() -> Self {
         let agent = ureq::AgentBuilder::new()
+            .redirects(0)
             .timeout_connect(Duration::from_secs(8))
             // The whole answer, not each piece of it: a site that sends a few bytes now and
             // then would otherwise keep the page waiting, and with it every other source
@@ -629,19 +692,42 @@ impl NewsClient {
         Self { agent }
     }
 
-    /// The text of a feed, read up to a bound.
+    /// The text of a feed, read up to a bound, following only HTTPS redirects to valid public DNS hosts.
     pub fn fetch_text(&self, url: &str) -> Result<String, String> {
-        let response = self
-            .agent
-            .get(url)
-            .set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
-            .call()
-            .map_err(|e| e.to_string())?;
-        // What the server says the text is written in, if it says
-        let declared = response.header("Content-Type").and_then(|kind| kind.to_ascii_lowercase().split("charset=").nth(1).map(str::to_string));
-        let mut bytes = Vec::new();
-        response.into_reader().take(MAX_FEED_BYTES).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        Ok(decode_feed(&bytes, declared.as_deref()))
+        let mut current = url.to_string();
+        for _ in 0..=5 {
+            if !is_safe_feed_fetch_url(&current) {
+                return Err("unsafe feed URL".to_string());
+            }
+            let response = self
+                .agent
+                .get(&current)
+                .set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml")
+                .call()
+                .map_err(|e| e.to_string())?;
+            if matches!(response.status(), 301 | 302 | 303 | 307 | 308) {
+                let location = response
+                    .header("Location")
+                    .ok_or_else(|| "redirect without Location".to_string())?;
+                let next = url::Url::parse(&current)
+                    .and_then(|base| base.join(location))
+                    .map_err(|e| e.to_string())?;
+                current = next.into();
+                continue;
+            }
+            // What the server says the text is written in, if it says
+            let declared = response
+                .header("Content-Type")
+                .and_then(|kind| kind.to_ascii_lowercase().split("charset=").nth(1).map(str::to_string));
+            let mut bytes = Vec::new();
+            response
+                .into_reader()
+                .take(MAX_FEED_BYTES)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            return Ok(decode_feed(&bytes, declared.as_deref()));
+        }
+        Err("too many redirects".to_string())
     }
 
     /// The news of the feeds named, newest first; a feed that fails is reported without

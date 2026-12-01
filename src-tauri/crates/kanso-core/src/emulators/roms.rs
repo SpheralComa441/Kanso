@@ -173,24 +173,87 @@ pub fn find_rom_files(folders: &[PathBuf], extensions: &[String]) -> Vec<RomFile
     }
     files.sort();
 
-    // Folders that hold a sheet: the tracks and data files next to it are part of that disc
+    // Sheets claim their own tracks/data files in the same folder, while leaving unrelated
+    // loose `.bin`/`.img` games in a flat shared ROM folder intact.
     const SHEETS: [&str; 5] = ["cue", "gdi", "ccd", "mds", "m3u"];
     const DATA: [&str; 4] = ["bin", "img", "sub", "mdf"];
-    let folders_with_sheet: HashSet<PathBuf> = files
-        .iter()
-        .filter(|path| SHEETS.contains(&extension_of(path).as_str()))
-        .filter_map(|path| path.parent().map(Path::to_path_buf))
-        .collect();
+    let strip_track_suffix = |stem: &str| -> String {
+        let lower = stem.trim().to_lowercase();
+        for marker in [" (track ", " track "] {
+            if let Some(idx) = lower.rfind(marker) {
+                let tail = lower[idx + marker.len()..].trim_end_matches(')');
+                if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) {
+                    return lower[..idx].trim_end().to_string();
+                }
+            }
+        }
+        lower
+    };
+    let mut sheet_stems: HashSet<(PathBuf, String)> = HashSet::new();
+    let mut sheet_referenced_files: HashSet<(PathBuf, String)> = HashSet::new();
+    for sheet in files.iter().filter(|p| SHEETS.contains(&extension_of(p).as_str())) {
+        let Some(parent) = sheet.parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        if let Some(stem) = sheet.file_stem().and_then(|s| s.to_str()) {
+            sheet_stems.insert((parent.clone(), strip_track_suffix(stem)));
+        }
+        let ext = extension_of(sheet);
+        if matches!(ext.as_str(), "cue" | "gdi" | "m3u") {
+            if let Ok(meta) = fs::metadata(sheet) {
+                if meta.len() <= 65_536 {
+                    if let Ok(text) = fs::read_to_string(sheet) {
+                        for line in text.lines() {
+                            let trimmed = line.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            if let Some((_, after_q)) = trimmed.split_once('"') {
+                                if let Some((quoted, _)) = after_q.split_once('"') {
+                                    let name = quoted.rsplit(['\\', '/']).next().unwrap_or(quoted);
+                                    sheet_referenced_files
+                                        .insert((parent.clone(), name.to_lowercase()));
+                                    continue;
+                                }
+                            }
+                            if ext == "m3u" {
+                                let name = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed);
+                                sheet_referenced_files
+                                    .insert((parent.clone(), name.to_lowercase()));
+                            } else if ext == "gdi" {
+                                for token in trimmed.split_whitespace() {
+                                    if token.contains('.') {
+                                        let name =
+                                            token.rsplit(['\\', '/']).next().unwrap_or(token);
+                                        sheet_referenced_files
+                                            .insert((parent.clone(), name.to_lowercase()));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // One entry per game and folder: playlist first, then the lowest disc
     let mut by_game: BTreeMap<(PathBuf, String), (u32, PathBuf, String)> = BTreeMap::new();
     for path in files {
         let extension = extension_of(&path);
         let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        if DATA.contains(&extension.as_str()) && folders_with_sheet.contains(&parent) {
+        let file_name_lower = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+        if DATA.contains(&extension.as_str())
+            && (sheet_referenced_files.contains(&(parent.clone(), file_name_lower))
+                || sheet_stems.contains(&(parent.clone(), strip_track_suffix(stem))))
+        {
             continue;
         }
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
         let title = game_title(&path);
         // A playlist stands for all its discs; a file with no disc mark is its own game
         let rank = match (extension.as_str(), disc_number(stem)) {
@@ -370,6 +433,20 @@ mod tests {
         let extensions = vec!["iso".to_string()];
         let twice = find_rom_files(&[dir.clone(), dir.join("missing"), dir.clone()], &extensions);
         assert_eq!(twice.len(), 1);
+
+        // Flat folder mixing a .cue+.bin disc with an unrelated .bin cartridge/image
+        let flat = dir.join("flat_mix");
+        touch(&flat, "Ridge Racer (Europe).cue");
+        touch(&flat, "Ridge Racer (Europe) (Track 1).bin");
+        touch(&flat, "Sonic The Hedgehog (USA).bin");
+        let mixed = found(&flat, &["cue", "bin"]);
+        assert_eq!(
+            mixed,
+            [
+                ("Ridge Racer (Europe).cue".to_string(), "Ridge Racer".to_string()),
+                ("Sonic The Hedgehog (USA).bin".to_string(), "Sonic The Hedgehog".to_string()),
+            ]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

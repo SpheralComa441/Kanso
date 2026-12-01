@@ -20,13 +20,15 @@ file can do or overturn.*
 
 ## Due modi di fare un tema / Two ways to make a theme
 
-**Dall'app (colori e font) / In the app (colors and fonts)** — *Impostazioni → Tema →
-Personalizza*: scegli un tema di partenza, cambia colori e font vedendo il risultato dal vivo, poi
-*Salva come nuovo tema*. L'editor modifica **solo** colori e font; tutto il resto del tema di
-partenza viene conservato com'è.
+**Dall'app (editor dal vivo) / In the app (live editor)** — *Impostazioni → Tema →
+Personalizza*: scegli un tema di partenza, modifica colori, font, schede di navigazione, card e
+layout vedendo il risultato dal vivo, poi *Salva come nuovo tema* oppure *Esporta .json*.
+*Choose a starting theme, adjust colors, fonts, navigation tabs, cards and layout live, then save
+it or export it directly as `.kanso-theme.json`.*
 
-**Da file (tutto il resto) / From a file (everything else)** — forme, misure, icone, sfondo, font
-incorporati e la disposizione di pannello laterale, Home, Store e News si definiscono nel file:
+**Da file (controllo totale) / From a file (every field)** — ogni dettaglio del tema, inclusi
+icone, sfumature di sfondo, font incorporati e l'ordine completo delle sezioni di Home, Store e
+News, si può anche scrivere o ritoccare direttamente nel file `.json`:
 
 1. *Impostazioni → Tema*: scegli un tema e premi *Esporta...*. Il file esportato elenca **tutti** i
    valori, quindi è un modello completo. In alternativa copia un esempio da [`themes/`](themes/).
@@ -72,7 +74,7 @@ I temi installati stanno in `%LOCALAPPDATA%\com.kanso.launcher\themes\`.
 
 ## Condividere un tema / Sharing a theme
 
-Un tema è un file solo e nessuno deve approvarlo: pubblicalo dove vuoi, con la licenza che
+Un tema è un singolo file e nessuno deve approvarlo: pubblicalo dove vuoi, con la licenza che
 scegli.
 
 1. *Impostazioni → Tema → Esporta...*: il file `<nome>.kanso-theme.json` contiene tutto, anche
@@ -100,11 +102,11 @@ Solo `name` e `colors` sono obbligatori. Tutto ciò che manca prende il valore p
 i numeri fuori intervallo vengono riportati al limite più vicino; un valore del tipo sbagliato o un
 nome non previsto fanno rifiutare il file. I file con `"kansoTheme": 1` (colori, tre misure e un
 font) e `"kansoTheme": 2` restano validi: le sezioni che non conoscevano (`nav`, `categories`,
-`store`, `news`) prendono i valori predefiniti, cioè l'aspetto che avevano prima. L'unica differenza tra le
+`library`, `store`, `news`) prendono i valori predefiniti, cioè l'aspetto che avevano prima. L'unica differenza tra le
 versioni riguarda `home.sections` ed è spiegata [più sotto](#home--la-pagina-home).
 *Only `name` and `colors` are required. Missing values take Kanso's default, out-of-range numbers
 are clamped, wrong types and unknown names are rejected. Files marked 1 or 2 are still valid:
-the sections they did not know (`nav`, `categories`, `store`, `news`) take their defaults, that is the look
+the sections they did not know (`nav`, `categories`, `library`, `store`, `news`) take their defaults, that is the look
 they had before. The one difference between versions is about `home.sections`, explained below.*
 
 ```json
@@ -209,6 +211,7 @@ they had before. The one difference between versions is about `home.sections`, e
     "tabTransitionMs": 380
   },
   "categories": { "platforms": true },
+  "library": { "defaultSort": "title", "showSort": true },
   "store": {
     "tabs": ["all", "picks", "steam", "epic", "gog", "others", "liked"],
     "layout": "grid",
@@ -514,6 +517,16 @@ side panel's Genres and Tags titles open.*
 - Una piattaforma già scelta resta in vista anche senza la riga: compare come un filtro da
   togliere con un clic accanto al titolo. *A platform already chosen stays in sight without the
   row, as a filter next to the title that one click removes.*
+
+### `library` — La libreria
+
+Ordine predefinito dei giochi e visibilità del selettore di ordinamento nella barra della libreria.
+*Default game sort order and whether the sort selector is shown in the library header.*
+
+| Chiave / Key | Valori / Values | Significato / Meaning |
+| --- | --- | --- |
+| `defaultSort` | `title`, `recent`, `playtime`, `launches`, `achievements` | Ordine iniziale della libreria: alfabetico (`title`), giocati di recente (`recent`), ore giocate (`playtime`), numero di avvii (`launches`) o obiettivi sbloccati (`achievements`) |
+| `showSort` | `true` / `false` | Mostra o nasconde il selettore di ordinamento nell'intestazione della libreria |
 
 ### `store` — La pagina Store
 

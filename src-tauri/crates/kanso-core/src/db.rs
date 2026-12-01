@@ -122,6 +122,11 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE games ADD COLUMN version TEXT;
     ALTER TABLE games ADD COLUMN is_family_shared INTEGER NOT NULL DEFAULT 0;
 ",
+    // v8: personal notes written on a game's sheet and custom command-line launch arguments.
+    "
+    ALTER TABLE games ADD COLUMN notes TEXT;
+    ALTER TABLE games ADD COLUMN launch_args TEXT;
+",
 ];
 
 const GAME_COLUMNS: &str = "id, title, clean_title, platform, platform_app_id, install_dir, \
@@ -129,7 +134,7 @@ const GAME_COLUMNS: &str = "id, title, clean_title, platform, platform_app_id, i
     is_favorite, is_hidden, metadata_synced, custom_override, title_provisional, \
     metadata_attempted_at, last_played_at, play_count, updated_at, metadata_lang, tags, tags_lang, \
     playtime_minutes, status, achievements_unlocked, achievements_total, steam_store_appid, \
-    is_installed, custom_genres, version, is_family_shared";
+    is_installed, custom_genres, version, is_family_shared, notes, launch_args";
 
 const UPSERT_GAME_SQL: &str = "
     INSERT INTO games (
@@ -138,9 +143,10 @@ const UPSERT_GAME_SQL: &str = "
         is_hidden, metadata_synced, custom_override, title_provisional, metadata_attempted_at,
         last_played_at, play_count, updated_at, metadata_lang, tags, tags_lang, playtime_minutes,
         status, achievements_unlocked, achievements_total, steam_store_appid, is_installed,
-        custom_genres, version, is_family_shared
+        custom_genres, version, is_family_shared, notes, launch_args
     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)
+              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34,
+              ?35, ?36)
     ON CONFLICT(id) DO UPDATE SET
         title = excluded.title,
         clean_title = excluded.clean_title,
@@ -174,13 +180,35 @@ const UPSERT_GAME_SQL: &str = "
         is_installed = excluded.is_installed,
         custom_genres = excluded.custom_genres,
         version = excluded.version,
-        is_family_shared = excluded.is_family_shared";
+        is_family_shared = excluded.is_family_shared,
+        notes = excluded.notes,
+        launch_args = excluded.launch_args";
 
 /// Shape of the `library.json` file written by Kanso before the SQLite store existed.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct LegacyJsonLibrary {
     games: Vec<DetectedGame>,
+}
+
+enum OpenDbError {
+    Corrupt(String),
+    Other(String),
+}
+
+impl OpenDbError {
+    fn into_message(self) -> String {
+        match self {
+            Self::Corrupt(msg) | Self::Other(msg) => msg,
+        }
+    }
+}
+
+fn is_corrupt_sqlite_error(err: &rusqlite::Error) -> bool {
+    matches!(
+        err.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
 }
 
 /// Open connection to the library database (`library.db` in the app's local data folder).
@@ -193,36 +221,60 @@ impl LibraryDb {
     /// Opens (creating it and its parent folder if needed) the database at `path` and brings
     /// its schema up to date.
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_classified(path).map_err(|err| err.into_message())
+    }
+
+    fn open_classified(path: &Path) -> Result<Self, OpenDbError> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| {
-                format!("{} {}: {e}", T::CannotCreateFolder.s(), parent.display())
+                OpenDbError::Other(format!(
+                    "{} {}: {e}",
+                    T::CannotCreateFolder.s(),
+                    parent.display()
+                ))
             })?;
         }
         let conn = Connection::open(path).map_err(|e| {
-            format!("{} {}: {e}", T::CannotOpenLibraryDb.s(), path.display())
+            let msg = format!("{} {}: {e}", T::CannotOpenLibraryDb.s(), path.display());
+            if is_corrupt_sqlite_error(&e) {
+                OpenDbError::Corrupt(msg)
+            } else {
+                OpenDbError::Other(msg)
+            }
         })?;
-        Self::from_connection(conn)
+        let _ = conn.busy_timeout(std::time::Duration::from_millis(5_000));
+        Self::from_connection_classified(conn)
     }
 
     /// Opens the library stored in `data_dir` for normal app use and never fails:
-    /// - a database that cannot be read is set aside (renamed, never deleted) and replaced by a
-    ///   fresh one, since the games themselves are rediscovered by the next scan;
-    /// - if no file can be created at all, the session runs on a volatile in-memory library;
-    /// - a pre-SQLite `library.json` is imported once.
+    /// - a database whose bytes are genuinely corrupt is set aside (renamed with any `-wal`/`-shm`
+    ///   sidecars, never deleted) and replaced by a fresh one;
+    /// - a database that is merely locked or comes from a newer version of Kanso is left intact on
+    ///   disk while the session runs on a volatile in-memory library;
+    /// - a pre-SQLite `library.json` is imported once into a persistent database.
     ///
     /// Returns the database plus user-facing warnings about anything that went wrong.
     pub fn open_or_recover(data_dir: &Path) -> (Self, Vec<String>) {
         let db_path = data_dir.join(LIBRARY_DB_FILE);
         let mut warnings = Vec::new();
+        let mut persistent = true;
 
-        let mut db = match Self::open(&db_path) {
+        let mut db = match Self::open_classified(&db_path) {
             Ok(db) => db,
-            Err(open_err) => {
-                let backup = data_dir.join(format!(
-                    "{LIBRARY_DB_FILE}.unreadable-{}",
-                    now_timestamp_ms()
-                ));
+            Err(OpenDbError::Corrupt(open_err)) => {
+                let stamp = now_timestamp_ms();
+                let backup = data_dir.join(format!("{LIBRARY_DB_FILE}.unreadable-{stamp}"));
                 let set_aside = db_path.is_file() && fs::rename(&db_path, &backup).is_ok();
+                if set_aside {
+                    for suffix in ["-wal", "-shm"] {
+                        let sidecar = data_dir.join(format!("{LIBRARY_DB_FILE}{suffix}"));
+                        if sidecar.exists() {
+                            let sidecar_backup =
+                                data_dir.join(format!("{LIBRARY_DB_FILE}.unreadable-{stamp}{suffix}"));
+                            let _ = fs::rename(&sidecar, &sidecar_backup);
+                        }
+                    }
+                }
 
                 match Self::open(&db_path) {
                     Ok(db) if set_aside => {
@@ -236,16 +288,27 @@ impl LibraryDb {
                     }
                     Ok(db) => db,
                     Err(_) => {
+                        persistent = false;
                         warnings.push(format!("{open_err} {}", T::SessionNotSaved.s()));
                         Self::open_in_memory()
                             .expect("SQLite must be able to create an in-memory database")
                     }
                 }
             }
+            Err(OpenDbError::Other(open_err)) => {
+                persistent = false;
+                warnings.push(format!("{open_err} {}", T::SessionNotSaved.s()));
+                Self::open_in_memory()
+                    .expect("SQLite must be able to create an in-memory database")
+            }
         };
 
-        if let Err(import_err) = db.import_legacy_json(&data_dir.join(LEGACY_LIBRARY_JSON_FILE)) {
-            warnings.push(format!("{}: {import_err}", T::LegacyImportFailed.s()));
+        if persistent {
+            if let Err(import_err) =
+                db.import_legacy_json(&data_dir.join(LEGACY_LIBRARY_JSON_FILE))
+            {
+                warnings.push(format!("{}: {import_err}", T::LegacyImportFailed.s()));
+            }
         }
 
         (db, warnings)
@@ -259,29 +322,40 @@ impl LibraryDb {
     }
 
     fn from_connection(conn: Connection) -> Result<Self, String> {
+        Self::from_connection_classified(conn).map_err(|err| err.into_message())
+    }
+
+    fn from_connection_classified(conn: Connection) -> Result<Self, OpenDbError> {
         let mut db = Self { conn };
         db.migrate()?;
         Ok(db)
     }
 
-    fn migrate(&mut self) -> Result<(), String> {
-        let db_err = |e: rusqlite::Error| format!("{}: {e}", T::LibraryDbError.s());
+    fn migrate(&mut self) -> Result<(), OpenDbError> {
+        let classify = |e: rusqlite::Error| {
+            let msg = format!("{}: {e}", T::LibraryDbError.s());
+            if is_corrupt_sqlite_error(&e) {
+                OpenDbError::Corrupt(msg)
+            } else {
+                OpenDbError::Other(msg)
+            }
+        };
 
         let current: i64 = self
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(db_err)?;
+            .map_err(classify)?;
         let current = usize::try_from(current).unwrap_or(0);
         if current > MIGRATIONS.len() {
-            return Err(T::LibraryDbNewer.s().to_string());
+            return Err(OpenDbError::Other(T::LibraryDbNewer.s().to_string()));
         }
 
         for (index, migration) in MIGRATIONS.iter().enumerate().skip(current) {
-            let tx = self.conn.transaction().map_err(db_err)?;
-            tx.execute_batch(migration).map_err(db_err)?;
+            let tx = self.conn.transaction().map_err(classify)?;
+            tx.execute_batch(migration).map_err(classify)?;
             tx.pragma_update(None, "user_version", (index + 1) as i64)
-                .map_err(db_err)?;
-            tx.commit().map_err(db_err)?;
+                .map_err(classify)?;
+            tx.commit().map_err(classify)?;
         }
         Ok(())
     }
@@ -337,18 +411,50 @@ impl LibraryDb {
         tx.commit().map_err(db_err)
     }
 
-    /// Removes the games with these ids; an id the library does not have is not an error.
+    /// Removes the games with these ids atomically; an id the library does not have is not an error.
     pub fn delete_games(&self, ids: &[String]) -> Result<(), String> {
-        let db_err = |e: rusqlite::Error| format!("{}: {e}", T::LibraryDbError.s());
-        for id in ids {
-            self.conn.execute("DELETE FROM games WHERE id = ?1", [id]).map_err(db_err)?;
+        if ids.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let db_err = |e: rusqlite::Error| format!("{}: {e}", T::LibraryDbError.s());
+        self.conn
+            .execute_batch("SAVEPOINT delete_games")
+            .map_err(db_err)?;
+        let step = (|| -> Result<(), rusqlite::Error> {
+            for id in ids {
+                self.conn.execute("DELETE FROM games WHERE id = ?1", [id])?;
+                self.conn
+                    .execute("DELETE FROM plugin_cache WHERE game_id = ?1", [id])?;
+            }
+            Ok(())
+        })();
+        match step {
+            Ok(()) => self
+                .conn
+                .execute_batch("RELEASE SAVEPOINT delete_games")
+                .map_err(db_err),
+            Err(err) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO SAVEPOINT delete_games; RELEASE SAVEPOINT delete_games;");
+                Err(db_err(err))
+            }
+        }
     }
 
     /// Makes the table contain exactly `games`, atomically: either every change is stored or,
     /// on any failure, the previous library is left untouched.
     pub fn replace_all_games(&mut self, games: &[DetectedGame]) -> Result<(), String> {
+        self.replace_all_games_with_renames(games, &[])
+    }
+
+    /// Same as [`Self::replace_all_games`], also transferring `play_sessions` and `plugin_cache`
+    /// rows for any `(old_id, new_id)` pairs where a newly installed entry took over an older id.
+    pub fn replace_all_games_with_renames(
+        &mut self,
+        games: &[DetectedGame],
+        renames: &[(String, String)],
+    ) -> Result<(), String> {
         let db_err = |e: rusqlite::Error| format!("{}: {e}", T::LibraryDbError.s());
         let tx = self.conn.transaction().map_err(db_err)?;
 
@@ -359,8 +465,27 @@ impl LibraryDb {
             tx.execute("INSERT OR IGNORE INTO keep_ids (id) VALUES (?1)", [&game.id])
                 .map_err(db_err)?;
         }
+        for (old_id, new_id) in renames {
+            if old_id != new_id {
+                tx.execute(
+                    "UPDATE play_sessions SET game_id = ?2 WHERE game_id = ?1",
+                    params![old_id, new_id],
+                )
+                .map_err(db_err)?;
+                tx.execute(
+                    "UPDATE OR IGNORE plugin_cache SET game_id = ?2 WHERE game_id = ?1",
+                    params![old_id, new_id],
+                )
+                .map_err(db_err)?;
+            }
+        }
         tx.execute(
             "DELETE FROM games WHERE id NOT IN (SELECT id FROM keep_ids)",
+            [],
+        )
+        .map_err(db_err)?;
+        tx.execute(
+            "DELETE FROM plugin_cache WHERE game_id NOT IN (SELECT id FROM keep_ids)",
             [],
         )
         .map_err(db_err)?;
@@ -420,6 +545,66 @@ impl LibraryDb {
             )
             .map(|_| ())
             .map_err(|e| format!("{}: {e}", T::LibraryDbError.s()))
+    }
+
+    /// Imports play sessions from a backup without duplicating sessions already present in the
+    /// database (matched by `(game_id, started_at, source)`). Returns the number of newly
+    /// inserted sessions.
+    pub fn import_play_sessions(&mut self, sessions: &[PlaySession]) -> Result<usize, String> {
+        if sessions.is_empty() {
+            return Ok(0);
+        }
+        let db_err = |e: rusqlite::Error| format!("{}: {e}", T::LibraryDbError.s());
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let mut existing: HashSet<(String, u64, String)> = {
+            let mut stmt = tx
+                .prepare("SELECT game_id, started_at, source FROM play_sessions")
+                .map_err(db_err)?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        from_db_int(row.get(1)?),
+                        row.get::<_, String>(2)?,
+                    ))
+                })
+                .map_err(db_err)?;
+            rows.collect::<Result<HashSet<_>, _>>().map_err(db_err)?
+        };
+
+        let mut inserted = 0usize;
+        for session in sessions {
+            let game_id = session.game_id.trim();
+            let source = session.source.trim();
+            if game_id.is_empty()
+                || game_id.len() > 200
+                || source.is_empty()
+                || source.len() > 40
+                || session.seconds == 0
+                || game_id.chars().any(char::is_control)
+                || source.chars().any(char::is_control)
+            {
+                continue;
+            }
+            let key = (game_id.to_string(), session.started_at, source.to_string());
+            if !existing.insert(key) {
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO play_sessions (game_id, started_at, seconds, source)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    game_id,
+                    to_db_int(session.started_at),
+                    to_db_int(session.seconds),
+                    source
+                ],
+            )
+            .map_err(db_err)?;
+            inserted += 1;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(inserted)
     }
 
     /// Adds play time measured by Kanso to a game and marks it as played at `now_ms`. Returns
@@ -726,6 +911,8 @@ fn execute_upsert(conn: &Connection, game: &DetectedGame) -> rusqlite::Result<us
             custom_genres_json,
             game.version,
             game.is_family_shared,
+            game.notes,
+            game.launch_args,
         ],
     )
 }
@@ -776,6 +963,8 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<DetectedGame> {
         custom_genres: serde_json::from_str(&row.get::<_, String>("custom_genres")?).unwrap_or_default(),
         version: row.get("version")?,
         is_family_shared: row.get("is_family_shared")?,
+        notes: row.get("notes")?,
+        launch_args: row.get("launch_args")?,
     })
 }
 
@@ -847,6 +1036,8 @@ mod tests {
         full.custom_genres = vec!["Da rigiocare".to_string(), "Сюжетные".to_string()];
         full.version = Some("4.04".to_string());
         full.is_family_shared = true;
+        full.notes = Some("# Build Orso\n- Alchimia + Segni".to_string());
+        full.launch_args = Some("-dx12 -nologo".to_string());
         full.updated_at = 1_731_700_000_000;
 
         let bare = sample("steam:10", "alpha");
@@ -1088,5 +1279,62 @@ mod tests {
         let (db, warnings) = LibraryDb::open_or_recover(data_dir);
         assert!(warnings.is_empty(), "warnings: {warnings:?}");
         assert_eq!(db.game_count().unwrap(), 2);
+    }
+
+    #[test]
+    fn open_or_recover_leaves_a_newer_database_untouched() {
+        let dir = tempdir().unwrap();
+        let data_dir = dir.path();
+        let db_path = data_dir.join(LIBRARY_DB_FILE);
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.pragma_update(None, "user_version", 999).unwrap();
+        }
+        let legacy_path = data_dir.join(LEGACY_LIBRARY_JSON_FILE);
+        fs::write(&legacy_path, r#"{"games":[]}"#).unwrap();
+
+        let (db, warnings) = LibraryDb::open_or_recover(data_dir);
+        assert_eq!(warnings.len(), 1);
+        assert!(db_path.is_file(), "newer database must never be renamed or overwritten");
+        assert!(legacy_path.is_file(), "volatile fallback must not consume library.json");
+        assert_eq!(db.game_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn replace_all_with_renames_migrates_sessions_and_cleans_orphan_plugin_cache() {
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        db.replace_all_games(&[
+            sample("standalone:old", "Hades"),
+            sample("standalone:gone", "Gone"),
+        ])
+        .unwrap();
+        db.insert_play_session(&PlaySession {
+            game_id: "standalone:old".to_string(),
+            started_at: 1_000,
+            seconds: 300,
+            source: "kanso".to_string(),
+        })
+        .unwrap();
+        let cached = PluginCacheEntry {
+            data: r#"{"sections":[]}"#.to_string(),
+            ok: true,
+            signature: "1.0|it|".to_string(),
+            fetched_at: 100,
+            expires_at: 200,
+        };
+        db.put_plugin_cache("hltb", "standalone:old", &cached).unwrap();
+        db.put_plugin_cache("hltb", "standalone:gone", &cached).unwrap();
+
+        db.replace_all_games_with_renames(
+            &[sample("epic:hades", "Hades")],
+            &[("standalone:old".to_string(), "epic:hades".to_string())],
+        )
+        .unwrap();
+
+        let sessions = db.load_play_sessions(0).unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].game_id, "epic:hades");
+        assert!(db.get_plugin_cache("hltb", "epic:hades").unwrap().is_some());
+        assert!(db.get_plugin_cache("hltb", "standalone:gone").unwrap().is_none());
     }
 }

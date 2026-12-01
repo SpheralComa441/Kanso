@@ -69,6 +69,8 @@ function seed(game: PreviewSeed): DetectedGame {
     customGenres: [],
     version: null,
     isFamilyShared: false,
+    notes: null,
+    launchArgs: null,
     updatedAt: 1700000000000,
     ...rest,
   };

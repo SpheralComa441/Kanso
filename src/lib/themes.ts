@@ -17,6 +17,7 @@ import type {
   NavColor,
   ThemeIcons,
   ThemeLayout,
+  ThemeLibrary,
   ThemeMotion,
   ThemeCategories,
   ThemeNav,
@@ -118,6 +119,7 @@ export const DEFAULT_NAV: ThemeNav = {
   tabTransitionMs: 380,
 };
 export const DEFAULT_CATEGORIES: ThemeCategories = { platforms: true };
+export const DEFAULT_LIBRARY: ThemeLibrary = { defaultSort: "title", showSort: true };
 export const DEFAULT_STORE: ThemeStore = {
   tabs: ["all", "picks", "steam", "epic", "gog", "others", "liked"],
   layout: "grid",
@@ -126,7 +128,8 @@ export const DEFAULT_STORE: ThemeStore = {
 export const DEFAULT_NEWS: ThemeNews = { layout: "magazine", pictures: true, summaries: true };
 
 /** A theme whose optional sections may be missing or partial (theme files, older data). */
-export type ThemeInput = Pick<Theme, "name" | "colors"> & {
+export type ThemeInput = Pick<Theme, "name"> & {
+  colors: Omit<ThemeColors, "accentSecondary"> & { accentSecondary?: string };
   /** The format marker of a theme file; a theme the app already holds carries none. */
   kansoTheme?: number;
   id?: string;
@@ -145,6 +148,7 @@ export type ThemeInput = Pick<Theme, "name" | "colors"> & {
   home?: Partial<Record<keyof ThemeHome, unknown>>;
   nav?: Partial<Record<keyof ThemeNav, unknown>>;
   categories?: Partial<Record<keyof ThemeCategories, unknown>>;
+  library?: Partial<Record<keyof ThemeLibrary, unknown>>;
   store?: Partial<Record<keyof ThemeStore, unknown>>;
   news?: Partial<Record<keyof ThemeNews, unknown>>;
   fontFiles?: ThemeFontFile[];
@@ -167,13 +171,17 @@ export function withThemeDefaults(input: ThemeInput): Theme {
   if (!nav.tabIcons && !nav.tabLabels) nav.tabLabels = true;
   const store = { ...DEFAULT_STORE, ...input.store } as ThemeStore;
   if (store.tabs.length === 0) store.tabs = DEFAULT_STORE.tabs;
+  const colors: ThemeColors = {
+    ...input.colors,
+    accentSecondary: input.colors.accentSecondary || input.colors.accent,
+  };
   return {
     id: input.id ?? "",
     name: input.name,
     author: input.author ?? "",
     description: input.description ?? "",
     colorScheme: input.colorScheme === "light" ? "light" : "dark",
-    colors: input.colors,
+    colors,
     fontFamily: input.fontFamily ?? null,
     typography: { ...DEFAULT_TYPOGRAPHY, ...input.typography },
     layout: { ...DEFAULT_LAYOUT, ...input.layout } as ThemeLayout,
@@ -186,6 +194,7 @@ export function withThemeDefaults(input: ThemeInput): Theme {
     home,
     nav,
     categories: { ...DEFAULT_CATEGORIES, ...input.categories } as ThemeCategories,
+    library: { ...DEFAULT_LIBRARY, ...input.library } as ThemeLibrary,
     store,
     news: { ...DEFAULT_NEWS, ...input.news } as ThemeNews,
     fontFiles: input.fontFiles ?? [],
@@ -343,9 +352,14 @@ export const THEME_COLOR_TOKENS: [keyof ThemeColors, string][] = [
   ["accentSecondary", "--accent-secondary"],
 ];
 
-/** How light a "#rrggbb" color is, from 0 (black) to 1 (white), as contrast is reckoned. */
+/** How light a hex color is, from 0 (black) to 1 (white), as contrast is reckoned. */
 export function luminance(hex: string): number {
-  const value = /^#([0-9a-f]{6})$/i.exec(hex.trim())?.[1];
+  const raw = hex.trim().replace(/^#/, "");
+  const value = /^[0-9a-f]{3}$/i.test(raw)
+    ? [...raw].map((c) => c + c).join("")
+    : /^[0-9a-f]{6}([0-9a-f]{2})?$/i.test(raw)
+      ? raw.slice(0, 6)
+      : null;
   if (!value) return 1;
   const channel = (index: number) => {
     const part = parseInt(value.slice(index, index + 2), 16) / 255;
@@ -610,19 +624,20 @@ export function applyTheme(
 
   // Page navigation tabs (`nav`): position, alignment, colors, graphics, and animations
   const { nav } = theme;
-  const frameColor = nav.tabFrameColor ?? "var(--nav-page-color)";
+  const pageColor = "var(--nav-page-color)";
+  const frameColor = nav.tabFrameColor ?? pageColor;
   const frameAccent = nav.tabFrameAccent ?? "var(--accent-color)";
   const restPct = Math.round(Math.min(1, Math.max(0, nav.tabRestOpacity)) * 100);
   set("--tab-frame-color", frameColor);
   set("--tab-frame-accent", frameAccent);
   set(
     "--tab-color",
-    nav.tabColor ?? `color-mix(in srgb, ${frameColor} ${restPct}%, var(--text-faint))`
+    nav.tabColor ?? `color-mix(in srgb, ${pageColor} ${restPct}%, var(--text-faint))`
   );
-  set("--tab-hover-color", nav.tabHoverColor ?? frameColor);
+  set("--tab-hover-color", nav.tabHoverColor ?? pageColor);
   set(
     "--tab-active-color",
-    nav.tabActiveColor ?? `color-mix(in srgb, ${frameColor} 52%, var(--text-muted))`
+    nav.tabActiveColor ?? `color-mix(in srgb, ${pageColor} 52%, var(--text-muted))`
   );
   const defaultActiveBg =
     nav.tabStyle === "filled"

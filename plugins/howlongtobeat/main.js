@@ -44,7 +44,8 @@ function discoverSearchPath() {
     else if (src.indexOf(SITE + "/") === 0) scripts.push(src);
   }
 
-  const call = /fetch\s*\(\s*["']\/api\/([a-zA-Z0-9_\/]+)[^"']*["']\s*,\s*\{[^}]*method:\s*["']POST["'][^}]*\}/i;
+  const call = /fetch\s*\(\s*["'`]\/api\/([a-zA-Z0-9_\/-]+)[^"'`]*["'`]\s*,\s*\{[^}]*method:\s*["'`]POST["'`][^}]*\}/i;
+  const initCall = /["'`]\/api\/([a-zA-Z0-9_\/-]+?)\/init\b/i;
   for (const url of scripts) {
     let script;
     try {
@@ -53,7 +54,7 @@ function discoverSearchPath() {
       kanso.log("skipping", url, error);
       continue;
     }
-    const found = script.ok && call.exec(script.body);
+    const found = script.ok && (call.exec(script.body) || initCall.exec(script.body));
     if (found) return "api/" + found[1].replace(/\/+$/, "");
   }
   kanso.log("search path not found in " + scripts.length + " scripts, using the default");
@@ -149,17 +150,32 @@ function key(text) {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/&/g, "and")
-    .replace(/[^a-z0-9\u0400-\u04ff]+/g, "");
+    .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 function bestMatch(game, results) {
   const wanted = [key(game.cleanTitle), key(game.title)].filter(Boolean);
-  const names = (entry) => [key(entry.game_name), key(entry.game_alias)].filter(Boolean);
+  const names = (entry) => {
+    const aliases = String(entry.game_alias || "")
+      .split(",")
+      .map(key)
+      .filter(Boolean);
+    return [key(entry.game_name)].concat(aliases).filter(Boolean);
+  };
   const exact = results.find((entry) => names(entry).some((name) => wanted.indexOf(name) !== -1));
   if (exact) return exact;
   // The site sorts by popularity: accept its first answer only when one title contains the other
+  // and the shorter key is long enough (>= 4 chars) to avoid 1-3 letter false positives.
   const first = results[0];
-  const close = first && names(first).some((name) => wanted.some((want) => name.indexOf(want) !== -1 || want.indexOf(name) !== -1));
+  const close =
+    first &&
+    names(first).some((name) =>
+      wanted.some(
+        (want) =>
+          Math.min(name.length, want.length) >= 4 &&
+          (name.indexOf(want) !== -1 || want.indexOf(name) !== -1)
+      )
+    );
   return close ? first : null;
 }
 

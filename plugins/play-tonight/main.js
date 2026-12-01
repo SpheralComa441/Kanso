@@ -18,10 +18,12 @@ const TEXT = {
   neverPlayed: { en: "never played", it: "mai giocato", es: "nunca jugado", ru: "ещё не запускалась" },
   daysAgo: { en: "not opened for {n} days", it: "non lo apri da {n} giorni", es: "sin abrir desde hace {n} días", ru: "не запускалась {n} дн." },
   monthsAgo: { en: "not opened for {n} months", it: "non lo apri da {n} mesi", es: "sin abrir desde hace {n} meses", ru: "не запускалась {n} мес." },
+  minutes: { en: "min", it: "min", es: "min", ru: "мин" },
+  hours: { en: "h", it: "h", es: "h", ru: "ч" },
 };
 
 function played(minutes) {
-  const time = minutes < 60 ? minutes + " min" : Math.round(minutes / 60) + " h";
+  const time = minutes < 60 ? minutes + " " + kanso.t(TEXT.minutes) : Math.round(minutes / 60) + " " + kanso.t(TEXT.hours);
   return kanso.t(TEXT.played).replace("{time}", time);
 }
 

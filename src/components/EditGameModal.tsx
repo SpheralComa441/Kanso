@@ -26,6 +26,7 @@ import type { DetectedGame, SgdbGameMatch } from "../types/game";
 interface EditGameModalProps {
   game: DetectedGame | null;
   hasApiKey: boolean;
+  isTopmost?: boolean;
   onClose: () => void;
   onGameUpdated: (updated: DetectedGame) => void;
   onOpenSettings: () => void;
@@ -34,6 +35,7 @@ interface EditGameModalProps {
 export function EditGameModal({
   game,
   hasApiKey,
+  isTopmost = true,
   onClose,
   onGameUpdated,
   onOpenSettings,
@@ -41,11 +43,15 @@ export function EditGameModal({
   const { t } = useI18n();
   const [title, setTitle] = useState("");
   const [exePath, setExePath] = useState("");
+  const [launchArgs, setLaunchArgs] = useState("");
   const [genresText, setGenresText] = useState("");
   const [description, setDescription] = useState("");
+  const [notes, setNotes] = useState("");
+  const [coverBroken, setCoverBroken] = useState(false);
 
   // "Cerca su SteamGridDB" state
   const [sgdbQuery, setSgdbQuery] = useState("");
+  const [searchedQuery, setSearchedQuery] = useState("");
   const [sgdbResults, setSgdbResults] = useState<SgdbGameMatch[]>([]);
   const [isSearchingSgdb, setIsSearchingSgdb] = useState(false);
   const [applyingSgdbId, setApplyingSgdbId] = useState<number | null>(null);
@@ -60,24 +66,33 @@ export function EditGameModal({
   useEffect(() => {
     if (game) {
       setTitle(game.title);
-      setExePath(game.executablePath ?? "");
+      // For URI-launched store games, only pre-fill exePath when the user explicitly set one
+      setExePath(!game.launchUri || game.customOverride ? (game.executablePath ?? "") : "");
+      setLaunchArgs(game.launchArgs ?? "");
       setGenresText(game.genres.join(", "));
       setDescription(game.shortDescription ?? "");
+      setNotes(game.notes ?? "");
       setSgdbQuery(game.cleanTitle || game.title);
+      setSearchedQuery("");
       setSgdbResults([]);
       setHasSearchedOnce(false);
       setFeedbackMsg(null);
+      setCoverBroken(false);
     }
   }, [game?.id]);
 
   useEffect(() => {
-    if (!game) return;
+    setCoverBroken(false);
+  }, [game?.coverPath, game?.updatedAt]);
+
+  useEffect(() => {
+    if (!game || !isTopmost) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [game, onClose]);
+  }, [game, isTopmost, onClose]);
 
   if (!game) return null;
 
@@ -88,6 +103,7 @@ export function EditGameModal({
     if (!q) return;
     setIsSearchingSgdb(true);
     setFeedbackMsg(null);
+    setSearchedQuery(q);
     setHasSearchedOnce(true);
     try {
       const matches = await searchSteamGridDbGames(q);
@@ -182,6 +198,8 @@ export function EditGameModal({
         executablePath: exePath.trim() || null,
         shortDescription: description.trim() || null,
         genres: parsedGenres,
+        notes,
+        launchArgs,
       });
       onGameUpdated(updated);
       onClose();
@@ -255,10 +273,11 @@ export function EditGameModal({
             {/* Cover preview */}
             <div className="flex shrink-0 flex-col items-center gap-2 sm:w-36">
               <div className="relative aspect-[2/3] w-32 sm:w-36 overflow-hidden rounded-card border border-oled-border bg-oled-bg">
-                {coverUrl ? (
+                {coverUrl && !coverBroken ? (
                   <img
                     src={coverUrl}
                     alt={game.title}
+                    onError={() => setCoverBroken(true)}
                     className="h-full w-full object-cover"
                   />
                 ) : (
@@ -417,7 +436,7 @@ export function EditGameModal({
                     hasSearchedOnce &&
                     !isSearchingSgdb && (
                       <div className="rounded-lg border border-dashed border-oled-border bg-oled-bg/50 px-3 py-3 text-center text-xs text-zinc-500">
-                        {t("edit.sgdbNoResults", { query: sgdbQuery })}
+                        {t("edit.sgdbNoResults", { query: searchedQuery })}
                       </div>
                     )
                   )}
@@ -472,7 +491,7 @@ export function EditGameModal({
                 htmlFor="edit-game-exe-input"
                 className="block text-xs font-medium text-zinc-300"
               >
-                {t("edit.exePath")}
+                {t(game.platform === "emulator" ? "detail.gameFile" : "edit.exePath")}
               </label>
               <div className="flex gap-2">
                 <input
@@ -501,6 +520,27 @@ export function EditGameModal({
               </div>
             </div>
 
+            {game.platform !== "emulator" && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="edit-game-launch-args-input"
+                  className="block text-xs font-medium text-zinc-300"
+                >
+                  {t("edit.launchArgs")}
+                </label>
+                <input
+                  id="edit-game-launch-args-input"
+                  type="text"
+                  maxLength={400}
+                  value={launchArgs}
+                  onChange={(e) => setLaunchArgs(e.target.value)}
+                  placeholder={t("edit.launchArgsPlaceholder")}
+                  className="w-full rounded-lg border border-oled-border bg-oled-bg px-3 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+                />
+                <p className="text-2xs text-zinc-500">{t("edit.launchArgsHelp")}</p>
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label
                 htmlFor="edit-game-description-input"
@@ -510,11 +550,29 @@ export function EditGameModal({
               </label>
               <textarea
                 id="edit-game-description-input"
-                rows={3}
+                rows={2}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={t("edit.descriptionPlaceholder")}
                 className="w-full resize-none rounded-lg border border-oled-border bg-oled-bg px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="edit-game-notes-input"
+                className="block text-xs font-medium text-zinc-300"
+              >
+                {t("edit.notes")}
+              </label>
+              <textarea
+                id="edit-game-notes-input"
+                rows={3}
+                maxLength={8000}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder={t("edit.notesPlaceholder")}
+                className="w-full resize-y rounded-lg border border-oled-border bg-oled-bg px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
               />
             </div>
           </form>

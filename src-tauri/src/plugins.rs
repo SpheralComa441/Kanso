@@ -42,6 +42,8 @@ pub(crate) struct PluginHost {
     dir: PathBuf,
     /// One lock per plugin: its runs never overlap, so its storage is never written twice at once.
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Serializes library reconciliation passes so an older pass never removes a newly enabled plugin's games.
+    library_sync: Mutex<()>,
     /// Bumped whenever the library or the settings changed; wakes the background fill.
     generation: Mutex<u64>,
     wake: Condvar,
@@ -53,6 +55,7 @@ impl PluginHost {
             engine: PluginEngine::new(app_version),
             dir,
             locks: Mutex::new(HashMap::new()),
+            library_sync: Mutex::new(()),
             generation: Mutex::new(0),
             wake: Condvar::new(),
         }
@@ -95,6 +98,21 @@ impl PluginHost {
             return Err(format!("{}: {plugin_id}", T::PluginNotFound.s()));
         }
         Ok(plugin)
+    }
+
+    /// Pairs `(plugin_id, setting_key)` declared as `"secret"` across all known plugins so
+    /// portable backup exports strip them cleanly.
+    pub(crate) fn secret_setting_keys(&self) -> std::collections::BTreeSet<(String, String)> {
+        let (plugins, _) = load_plugins(&self.dir);
+        let mut keys = std::collections::BTreeSet::new();
+        for plugin in plugins {
+            for setting in &plugin.manifest.settings {
+                if setting.kind.as_str() == "secret" {
+                    keys.insert((plugin.manifest.id.clone(), setting.key.clone()));
+                }
+            }
+        }
+        keys
     }
 }
 
@@ -308,6 +326,14 @@ pub(crate) fn sync_libraries(
     config: &AppConfig,
     force: bool,
 ) -> Vec<String> {
+    let _sync_guard = host.library_sync.lock().unwrap_or_else(|p| p.into_inner());
+    let fresh_config;
+    let config = if force {
+        config
+    } else {
+        fresh_config = load_config(app);
+        &fresh_config
+    };
     let lang = current_language();
     let (plugins, _) = load_plugins(&host.dir);
     let mut warnings = Vec::new();
@@ -431,11 +457,12 @@ pub(crate) async fn run_plugin_command(
 /// Opens a link shown by a plugin in the default browser. Only plain `https` addresses.
 #[tauri::command]
 pub(crate) fn open_plugin_link(app: AppHandle, url: String) -> Result<(), String> {
-    if !is_safe_link(&url) {
+    let trimmed = url.trim();
+    if !is_safe_link(trimmed) {
         return Err(format!("{}: {url}", T::UrlNotAllowed.s()));
     }
     app.opener()
-        .open_url(&url, None::<&str>)
+        .open_url(trimmed, None::<&str>)
         .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
 }
 

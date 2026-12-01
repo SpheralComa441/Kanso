@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   Accessibility,
+  AlertTriangle,
+  Bookmark,
   Check,
   Download,
   Eye,
@@ -37,7 +39,11 @@ import {
 import {
   APP_VERSION,
   deleteTheme,
+  exportBackupToFile,
+  exportCollectionsToFile,
   exportThemeToFile,
+  importBackupFromFile,
+  importCollectionsFromFile,
   importThemeFromFile,
   isRunningInTauri,
   openThemesFolder,
@@ -59,6 +65,7 @@ import type {
   AccessibilityConfig,
   AnimationsChoice,
   AppConfig,
+  CustomCollection,
   HomeSection,
   PlaceMatch,
   PluginInfo,
@@ -73,7 +80,7 @@ import { NewsSettings } from "./NewsSettings";
 import { EmulatorsSettings } from "./EmulatorsSettings";
 import { PluginsSettings } from "./PluginsSettings";
 import { StoreAccountsSettings } from "./StoreAccountsSettings";
-import { storeLabel } from "./StoreView";
+import { storeLabel } from "../lib/deals";
 
 /** The categories the settings are grouped in, in the order the dialog lists them. */
 export type SettingsSection =
@@ -151,6 +158,7 @@ interface SettingsModalProps {
   /** Language currently shown (the saved one, or the one detected on first run). */
   currentLanguage: LanguageCode;
   userThemes: Theme[];
+  themeWarnings?: string[];
   onClose: () => void;
   onSave: (updated: AppConfig) => Promise<void>;
   /** Re-reads the installed themes after an import or a delete. */
@@ -174,6 +182,8 @@ interface SettingsModalProps {
   updateCheckError: string | null;
   onCheckForUpdate: () => void;
   onOpenUpdate: () => void;
+  /** Called after importing a full `.kanso-backup.json` archive so the shell refreshes everything. */
+  onBackupImported?: (config: AppConfig) => Promise<void> | void;
   /** `false` while another modal (such as the update dialog) is stacked on top. */
   isTopmost?: boolean;
 }
@@ -186,6 +196,7 @@ export function SettingsModal({
   initialConfig,
   currentLanguage,
   userThemes,
+  themeWarnings = [],
   onClose,
   onSave,
   onThemesChanged,
@@ -202,6 +213,7 @@ export function SettingsModal({
   updateCheckError,
   onCheckForUpdate,
   onOpenUpdate,
+  onBackupImported,
   isTopmost = true,
 }: SettingsModalProps) {
   const { t, relativePast } = useI18n();
@@ -220,6 +232,7 @@ export function SettingsModal({
     initialConfig.accessibility
   );
   const [trackPlaytime, setTrackPlaytime] = useState(initialConfig.trackPlaytime);
+  const [gamepadNavigation, setGamepadNavigation] = useState(initialConfig.gamepadNavigation);
   const [checkForUpdates, setCheckForUpdates] = useState(initialConfig.checkForUpdates);
   const [animations, setAnimations] = useState(initialConfig.animations);
   const [cardInfo, setCardInfo] = useState(initialConfig.cardInfo);
@@ -235,10 +248,15 @@ export function SettingsModal({
   const [emulators, setEmulators] = useState(initialConfig.emulators);
   const [hasGamePass, setHasGamePass] = useState(initialConfig.hasGamePass);
   const [gamePassCatalog, setGamePassCatalog] = useState(initialConfig.gamePassCatalog);
+  const [collections, setCollections] = useState<CustomCollection[]>(initialConfig.collections);
   const [pluginStates, setPluginStates] = useState<Record<string, PluginState>>(
     initialConfig.plugins
   );
   const [themeNotice, setThemeNotice] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [libraryNotice, setLibraryNotice] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
@@ -255,6 +273,7 @@ export function SettingsModal({
       setThemeId(initialConfig.themeId);
       setAccessibility(initialConfig.accessibility);
       setTrackPlaytime(initialConfig.trackPlaytime);
+      setGamepadNavigation(initialConfig.gamepadNavigation);
       setCheckForUpdates(initialConfig.checkForUpdates);
       setAnimations(initialConfig.animations);
       setCardInfo(initialConfig.cardInfo);
@@ -269,11 +288,13 @@ export function SettingsModal({
       setEmulators(initialConfig.emulators);
       setHasGamePass(initialConfig.hasGamePass);
       setGamePassCatalog(initialConfig.gamePassCatalog);
+      setCollections(initialConfig.collections);
       setPluginStates(initialConfig.plugins);
       setManualFolderInput("");
       setShowKey(false);
       setErrorMsg(null);
       setThemeNotice(null);
+      setLibraryNotice(null);
     }
     // Only when the dialog opens: edits in progress must survive background updates
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -376,10 +397,6 @@ export function SettingsModal({
 
   const handleExportTheme = async () => {
     setThemeNotice(null);
-    if (!isRunningInTauri()) {
-      setThemeNotice({ type: "error", text: t("theme.previewOnly") });
-      return;
-    }
     try {
       if (await exportThemeToFile(selectedTheme)) {
         setThemeNotice({ type: "success", text: t("theme.exported") });
@@ -401,6 +418,104 @@ export function SettingsModal({
       });
     } catch (err) {
       reportThemeError(err);
+    }
+  };
+
+  const reportLibraryError = (err: unknown) =>
+    setLibraryNotice({
+      type: "error",
+      text:
+        typeof err === "string"
+          ? err
+          : err instanceof Error
+            ? err.message
+            : t("settings.saveError"),
+    });
+
+  const handleExportBackup = async () => {
+    setLibraryNotice(null);
+    try {
+      const summary = await exportBackupToFile();
+      if (!summary) return;
+      setLibraryNotice({
+        type: "success",
+        text: t("settings.backupExported", {
+          games: summary.gamesCount,
+          sessions: summary.sessionsCount,
+          themes: summary.themesCount,
+        }),
+      });
+    } catch (err) {
+      reportLibraryError(err);
+    }
+  };
+
+  const handleImportBackup = async () => {
+    setLibraryNotice(null);
+    try {
+      const report = await importBackupFromFile();
+      if (!report) return;
+      const saved = report.config;
+      setApiKey(saved.steamgriddbApiKey);
+      setFolders(saved.customFolders);
+      setMinimizeOnLaunch(saved.minimizeToTrayOnLaunch);
+      if (isLanguageCode(saved.language)) setLanguage(saved.language);
+      setThemeId(saved.themeId);
+      setAccessibility(saved.accessibility);
+      setTrackPlaytime(saved.trackPlaytime);
+      setGamepadNavigation(saved.gamepadNavigation);
+      setCheckForUpdates(saved.checkForUpdates);
+      setAnimations(saved.animations);
+      setCardInfo(saved.cardInfo);
+      setHiddenSections(saved.hiddenSections);
+      setHome(saved.home);
+      setStore(saved.store);
+      setDlssUpdates(saved.dlssUpdates);
+      setNewsSourcesChosen(saved.newsSources);
+      setNewsFeeds(saved.newsFeeds);
+      setEmulators(saved.emulators);
+      setHasGamePass(saved.hasGamePass);
+      setGamePassCatalog(saved.gamePassCatalog);
+      setCollections(saved.collections);
+      setPluginStates(saved.plugins);
+      await onBackupImported?.(saved);
+      setLibraryNotice({
+        type: "success",
+        text: t("settings.backupImported", {
+          games: report.gamesImported,
+          sessions: report.sessionsImported,
+          themes: report.themesImported,
+        }),
+      });
+    } catch (err) {
+      reportLibraryError(err);
+    }
+  };
+
+  const handleExportCollections = async () => {
+    setLibraryNotice(null);
+    try {
+      if (await exportCollectionsToFile(collections)) {
+        setLibraryNotice({ type: "success", text: t("collections.exported") });
+      }
+    } catch (err) {
+      reportLibraryError(err);
+    }
+  };
+
+  const handleImportCollections = async () => {
+    setLibraryNotice(null);
+    try {
+      const saved = await importCollectionsFromFile();
+      if (!saved) return;
+      setCollections(saved.collections);
+      await onPluginsChanged(saved);
+      setLibraryNotice({
+        type: "success",
+        text: t("collections.imported", { count: saved.collections.length }),
+      });
+    } catch (err) {
+      reportLibraryError(err);
     }
   };
 
@@ -462,6 +577,8 @@ export function SettingsModal({
         gamePassCatalog,
         checkForUpdates,
         skippedUpdateVersion: initialConfig.skippedUpdateVersion,
+        collections,
+        gamepadNavigation,
       });
       onPreviewTheme(null);
       onPreviewAccessibility(null);
@@ -670,6 +787,29 @@ export function SettingsModal({
                     type="checkbox"
                     checked={trackPlaytime}
                     onChange={(e) => setTrackPlaytime(e.target.checked)}
+                    className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                  />
+                </section>
+
+                {/* Gamepad navigation */}
+                <section className="flex items-center justify-between gap-4 rounded-lg border border-oled-border bg-oled-bg px-3.5 py-2.5">
+                  <div>
+                    <label
+                      htmlFor="gamepad-navigation-checkbox"
+                      className="flex items-center gap-1.5 text-xs font-medium text-zinc-200"
+                    >
+                      <Joystick className="h-3.5 w-3.5 text-accent" />
+                      <span>{t("settings.gamepadTitle")}</span>
+                    </label>
+                    <p className="text-2xs leading-relaxed text-zinc-500">
+                      {t("settings.gamepadHelp")}
+                    </p>
+                  </div>
+                  <input
+                    id="gamepad-navigation-checkbox"
+                    type="checkbox"
+                    checked={gamepadNavigation}
+                    onChange={(e) => setGamepadNavigation(e.target.checked)}
                     className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
                   />
                 </section>
@@ -896,6 +1036,18 @@ export function SettingsModal({
                   >
                     {themeNotice.text}
                   </p>
+                )}
+                {themeWarnings.length > 0 && (
+                  <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5 text-2xs text-amber-200">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                      <ul className="min-w-0 select-text space-y-1 break-words">
+                        {themeWarnings.map((warning, idx) => (
+                          <li key={idx}>{warning}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
                 )}
                 <p className="text-2xs leading-relaxed text-zinc-500">
                   {t("theme.help")}
@@ -1498,6 +1650,116 @@ export function SettingsModal({
                     url: "steamgriddb.com/profile/preferences/api",
                   })}
                 </p>
+              </section>
+
+              {/* Smart Collections (.kanso-collections.json) */}
+              <section className="space-y-2.5 border-t border-oled-border/70 pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+                    <Bookmark className="h-3.5 w-3.5 text-accent" />
+                    <span>{t("collections.title")}</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      id="import-collections-button"
+                      type="button"
+                      onClick={() => void handleImportCollections()}
+                      className={smallButton}
+                    >
+                      <Download className="h-3.5 w-3.5 text-accent" />
+                      <span>{t("collections.import")}</span>
+                    </button>
+                    <button
+                      id="export-collections-button"
+                      type="button"
+                      disabled={collections.length === 0}
+                      onClick={() => void handleExportCollections()}
+                      className={`${smallButton} disabled:opacity-50`}
+                    >
+                      <Upload className="h-3.5 w-3.5 text-accent" />
+                      <span>{t("collections.export")}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {collections.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-oled-border bg-oled-bg/50 px-3 py-2.5 text-xs text-zinc-500">
+                    {t("collections.empty")}
+                  </div>
+                ) : (
+                  <ul className="max-h-36 space-y-1.5 scroll-area overflow-y-auto pr-1">
+                    {collections.map((col) => (
+                      <li
+                        key={col.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-oled-border bg-oled-bg px-3 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="block truncate font-medium text-zinc-200">
+                            {col.name}
+                          </span>
+                          <span className="block truncate font-mono text-3xs text-zinc-500">
+                            {[col.collection, col.platform, col.genre, col.tag, col.status, col.sort]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollections((prev) => prev.filter((item) => item.id !== col.id))
+                          }
+                          aria-label={t("collections.remove", { name: col.name })}
+                          className="rounded p-1 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p className="text-2xs text-zinc-500">{t("collections.settingsHelp")}</p>
+              </section>
+
+              {/* Full Local Backup (.kanso-backup.json) */}
+              <section className="space-y-2.5 border-t border-oled-border/70 pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-zinc-200">
+                    {t("settings.backupTitle")}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      id="export-backup-button"
+                      type="button"
+                      onClick={() => void handleExportBackup()}
+                      className={smallButton}
+                    >
+                      <Upload className="h-3.5 w-3.5 text-accent" />
+                      <span>{t("settings.backupExport")}</span>
+                    </button>
+                    <button
+                      id="import-backup-button"
+                      type="button"
+                      onClick={() => void handleImportBackup()}
+                      className={smallButton}
+                    >
+                      <Download className="h-3.5 w-3.5 text-accent" />
+                      <span>{t("settings.backupImport")}</span>
+                    </button>
+                  </div>
+                </div>
+                <p className="text-2xs leading-relaxed text-zinc-500">
+                  {t("settings.backupHelp")}
+                </p>
+                {libraryNotice && (
+                  <p
+                    role="status"
+                    className={`select-text text-2xs ${
+                      libraryNotice.type === "success" ? "text-emerald-300" : "text-red-300"
+                    }`}
+                  >
+                    {libraryNotice.text}
+                  </p>
+                )}
               </section>
             </Panel>
 

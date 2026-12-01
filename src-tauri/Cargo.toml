@@ -5,7 +5,7 @@ resolver = "2"
 
 [package]
 name = "kanso"
-version = "0.3.3"
+version = "0.4.0"
 description = "Kanso — Minimalist Windows Game Launcher"
 authors = ["Kanso Contributors"]
 edition = "2021"
@@ -13,7 +13,7 @@ license = "GPL-3.0-or-later"
 
 [lib]
 name = "kanso_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

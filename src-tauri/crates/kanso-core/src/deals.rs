@@ -287,7 +287,8 @@ pub fn parse_cheapshark_deals(root: &Value, shops: &HashMap<String, String>) -> 
             upcoming: false,
             starts_at: None,
             ends_at: None,
-            steam_appid: text(entry, "steamAppID").filter(|appid| digits(appid, 10)),
+            steam_appid: text(entry, "steamAppID")
+                .filter(|appid| digits(appid, 10) && appid != "0"),
             genres: Vec::new(),
         };
         match by_game.get(&game_id) {
@@ -415,7 +416,7 @@ pub fn parse_epic_free_games(root: &Value, locale: &str, now_ms: u64) -> Vec<Dea
             continue;
         };
 
-        // A giveaway is a promotional offer with a 0% price multiplier
+        // A giveaway is a non-expired promotional offer with a 0% price multiplier
         let free_offer = |list_key: &str| {
             element
                 .pointer(&format!("/promotions/{list_key}"))
@@ -429,6 +430,11 @@ pub fn parse_epic_free_games(root: &Value, locale: &str, now_ms: u64) -> Vec<Dea
                         .pointer("/discountSetting/discountPercentage")
                         .and_then(Value::as_u64)
                         == Some(0)
+                        && !offer
+                            .get("endDate")
+                            .and_then(Value::as_str)
+                            .and_then(parse_iso8601_ms)
+                            .is_some_and(|end| end <= now_ms)
                 })
         };
 
@@ -537,6 +543,7 @@ pub fn parse_gog_catalog(root: &Value) -> Vec<Deal> {
             .pointer(pointer)
             .and_then(Value::as_str)
             .and_then(|amount| amount.trim().parse::<f64>().ok())
+            .filter(|amount| amount.is_finite() && *amount >= 0.0)
     };
 
     let mut deals = Vec::new();
@@ -597,23 +604,49 @@ fn https_url(value: Option<&Value>) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// Parses `YYYY-MM-DDTHH:MM:SS[.fff]Z` (always UTC in the store APIs) into epoch milliseconds.
+/// Parses `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)` into epoch milliseconds.
 pub fn parse_iso8601_ms(raw: &str) -> Option<u64> {
     let raw = raw.trim();
-    let (date, time) = raw.split_once('T')?;
+    let (date, time) = raw.split_once(['T', 't'])?;
     let mut date_parts = date.split('-').map(|part| part.parse::<i64>().ok());
     let (year, month, day) = (date_parts.next()??, date_parts.next()??, date_parts.next()??);
-    let time = time.trim_end_matches('Z');
-    let time = time.split('.').next()?;
-    let mut time_parts = time.split(':').map(|part| part.parse::<i64>().ok());
+    if date_parts.next().is_some() {
+        return None;
+    }
+    let zone_at = time.find(['Z', 'z', '+', '-']).unwrap_or(time.len());
+    let (clock, zone) = time.split_at(zone_at);
+    let clock = clock.split('.').next()?;
+    let mut time_parts = clock.split(':').map(|part| part.parse::<i64>().ok());
     let (hour, minute, second) = (
         time_parts.next()??,
         time_parts.next()??,
         time_parts.next().flatten().unwrap_or(0),
     );
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
         return None;
     }
+    let offset_secs = match zone.chars().next() {
+        None | Some('Z' | 'z') if zone.len() <= 1 => 0i64,
+        Some(sign_ch @ ('+' | '-')) => {
+            let sign = if sign_ch == '+' { 1i64 } else { -1i64 };
+            let digits: String = zone[1..].chars().filter(char::is_ascii_digit).collect();
+            if digits.len() != 4 {
+                return None;
+            }
+            let zh: i64 = digits[..2].parse().ok()?;
+            let zm: i64 = digits[2..].parse().ok()?;
+            if zh > 23 || zm > 59 {
+                return None;
+            }
+            sign * (zh * 3600 + zm * 60)
+        }
+        _ => return None,
+    };
 
     // Days from the civil date (Howard Hinnant's algorithm)
     let y = if month <= 2 { year - 1 } else { year };
@@ -624,7 +657,7 @@ pub fn parse_iso8601_ms(raw: &str) -> Option<u64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
 
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset_secs;
     u64::try_from(seconds).ok().map(|s| s * 1000)
 }
 
@@ -639,7 +672,9 @@ pub fn is_allowed_store_url(url: &str) -> bool {
         CHEAPSHARK_REDIRECT,
     ];
     ALLOWED_PREFIXES.iter().any(|prefix| url.starts_with(prefix))
-        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+        && !url.chars().any(|c| {
+            c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\')
+        })
 }
 
 #[cfg(test)]

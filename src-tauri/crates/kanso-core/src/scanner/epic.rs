@@ -125,31 +125,32 @@ fn join_install_and_executable(install_location: &str, launch_executable: &str) 
     }
 }
 
+fn is_plain_epic_token(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 pub(crate) fn build_epic_launch_uri(namespace: &str, item_id: &str, app_name: &str) -> Option<String> {
-    if app_name.is_empty() {
+    if !is_plain_epic_token(app_name) {
         return None;
     }
-    if !namespace.is_empty() && !item_id.is_empty() {
+    if is_plain_epic_token(namespace) && is_plain_epic_token(item_id) {
         Some(format!(
             "com.epicgames.launcher://apps/{namespace}%3A{item_id}%3A{app_name}?action=launch&silent=true"
         ))
-    } else {
+    } else if namespace.is_empty() && item_id.is_empty() {
         Some(format!(
             "com.epicgames.launcher://apps/{app_name}?action=launch&silent=true"
         ))
+    } else {
+        None
     }
 }
 
 fn slugify_id(name: &str) -> String {
-    name.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect()
+    super::exe_pick::slugify(name)
 }
 
 /// Scans all `.item` manifests inside an Epic Games `Manifests` directory.

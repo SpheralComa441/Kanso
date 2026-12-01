@@ -139,7 +139,26 @@ pub fn slugify(name: &str) -> String {
             last_was_dash = true;
         }
     }
-    slug.trim_end_matches('-').to_string()
+    let trimmed = slug.trim_end_matches('-');
+    if !trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    let unicode_key: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    if unicode_key.is_empty() {
+        String::new()
+    } else {
+        let hash = unicode_key
+            .as_bytes()
+            .iter()
+            .fold(0xcbf29ce484222325u64, |acc, &b| {
+                (acc ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            });
+        format!("u-{hash:016x}")
+    }
 }
 
 #[cfg(test)]

@@ -19,13 +19,27 @@ function day(seconds) {
   return date.getDate() + " " + months[date.getMonth()] + " " + date.getFullYear();
 }
 
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…" };
+
+function decodeEntities(text) {
+  return text.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (whole, ref) => {
+    if (ref.charAt(0) === "#") {
+      const code = ref.charAt(1).toLowerCase() === "x" ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    }
+    return Object.prototype.hasOwnProperty.call(ENTITIES, ref) ? ENTITIES[ref] : whole;
+  });
+}
+
 // The service returns the text with leftovers of Steam's markup: keep the words only.
 function plain(text) {
-  return String(text || "")
-    .replace(/\{STEAM_CLAN_IMAGE\}\S*/g, " ")
-    .replace(/\[\/?[a-z*][^\]]*\]/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/https?:\/\/\S+/g, " ")
+  return decodeEntities(
+    String(text || "")
+      .replace(/\{STEAM_CLAN(?:_LOC)?_IMAGE\}\S*/g, " ")
+      .replace(/\[\/?[a-z*][^\]]*\]/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/https?:\/\/\S+/g, " ")
+  )
     .replace(/\s+/g, " ")
     .trim();
 }

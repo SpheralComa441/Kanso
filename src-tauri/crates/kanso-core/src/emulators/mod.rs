@@ -303,7 +303,7 @@ pub const KNOWN: &[EmulatorDef] = &[
         systems: "Dreamcast · NAOMI",
         exe_names: &["flycast.exe"],
         install_dirs: &["Flycast"],
-        extensions: &["gdi", "cdi", "chd", "cue", "m3u"],
+        extensions: &["gdi", "cdi", "chd", "cue", "m3u", "zip", "7z"],
         args: &["{rom}"],
         library: Library::Files,
     },
@@ -514,8 +514,20 @@ pub fn resolve(settings: &[EmulatorSetting], found_exes: &[PathBuf], places: &Pl
     };
 
     for setting in settings.iter().filter(|setting| !setting.exe_path.trim().is_empty()) {
+        let exe = PathBuf::from(setting.exe_path.trim());
+        // If a known emulator's custom executable path was moved/deleted while an auto-detected
+        // copy exists in `found_exes`, let `found_exes` take over while keeping user folders/args.
+        if known(&setting.id).is_some()
+            && !exe.is_file()
+            && found_exes.iter().any(|candidate| {
+                candidate.is_file()
+                    && identify(candidate).is_some_and(|def| def.id == setting.id)
+            })
+        {
+            continue;
+        }
         if !emulators.iter().any(|known| known.id == setting.id) {
-            emulators.push(build(&setting.id, PathBuf::from(setting.exe_path.trim()), Some(setting), true));
+            emulators.push(build(&setting.id, exe, Some(setting), true));
         }
     }
     // Each emulator found once: the executable its definition prefers, then the first found

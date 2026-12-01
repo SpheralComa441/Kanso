@@ -29,6 +29,8 @@ export function Cover({ url, alt = "", zoomOnHover = false, onError }: CoverProp
         <img
           src={url}
           alt=""
+          loading="lazy"
+          decoding="async"
           aria-hidden="true"
           draggable={false}
           className="absolute inset-0 h-full w-full scale-150 object-cover opacity-50 blur-xl"

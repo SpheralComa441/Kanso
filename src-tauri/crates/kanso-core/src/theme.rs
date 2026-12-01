@@ -644,6 +644,37 @@ impl Default for ThemeCategories {
     }
 }
 
+/// Default sort order of the game library grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibrarySort {
+    #[default]
+    Title,
+    Recent,
+    Playtime,
+    Launches,
+    Achievements,
+}
+
+/// How the game library grid arranges its sort bar by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThemeLibrary {
+    /// Initial sort order when no smart collection overrides it.
+    pub default_sort: LibrarySort,
+    /// Whether the sort selector is shown in the library header bar.
+    pub show_sort: bool,
+}
+
+impl Default for ThemeLibrary {
+    fn default() -> Self {
+        Self {
+            default_sort: LibrarySort::Title,
+            show_sort: true,
+        }
+    }
+}
+
 /// The Store page: its tabs, how deals are drawn, and whether the figures are there. The
 /// stores the user hid in Settings stay hidden.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -850,6 +881,8 @@ pub struct Theme {
     pub nav: ThemeNav,
     #[serde(default)]
     pub categories: ThemeCategories,
+    #[serde(default)]
+    pub library: ThemeLibrary,
     #[serde(default)]
     pub store: ThemeStore,
     #[serde(default)]
@@ -1547,6 +1580,13 @@ impl Theme {
         let d = ThemeCategories::default();
         let categories = ThemeCategories { platforms: c.flag("platforms", d.platforms)? };
 
+        let lib = Fields::section(&root, "library")?;
+        let d = ThemeLibrary::default();
+        let library = ThemeLibrary {
+            default_sort: lib.choice("defaultSort", d.default_sort)?,
+            show_sort: lib.flag("showSort", d.show_sort)?,
+        };
+
         let o = Fields::section(&root, "store")?;
         let d = ThemeStore::default();
         let store = ThemeStore {
@@ -1612,6 +1652,7 @@ impl Theme {
             home,
             nav,
             categories,
+            library,
             store,
             news,
             font_files: parse_font_files(&root, fonts_dir)?,
@@ -1640,6 +1681,7 @@ impl Theme {
             "home": self.home,
             "nav": self.nav,
             "categories": self.categories,
+            "library": self.library,
             "store": self.store,
             "news": self.news,
             "fontFiles": self.font_files,
@@ -1669,6 +1711,48 @@ fn theme_path(themes_dir: &Path, id: &str) -> PathBuf {
     themes_dir.join(format!("{id}.json"))
 }
 
+fn stem_to_theme_id(stem: &str) -> String {
+    let cleaned = if stem.len() > ".kanso-theme".len()
+        && stem[stem.len() - ".kanso-theme".len()..].eq_ignore_ascii_case(".kanso-theme")
+    {
+        &stem[..stem.len() - ".kanso-theme".len()]
+    } else {
+        stem
+    };
+    let mut id = slugify(cleaned);
+    if id.len() > 70 {
+        id.truncate(70);
+        id = id.trim_end_matches('-').to_string();
+    }
+    id
+}
+
+fn find_user_theme_files(themes_dir: &Path, id: &str) -> Vec<PathBuf> {
+    let mut matches = Vec::new();
+    let canonical = theme_path(themes_dir, id);
+    if canonical.is_file() {
+        matches.push(canonical.clone());
+    }
+    if let Ok(entries) = fs::read_dir(themes_dir) {
+        for path in entries.flatten().map(|entry| entry.path()) {
+            if path == canonical || !path.is_file() {
+                continue;
+            }
+            let is_json = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if is_json && stem_to_theme_id(stem) == id {
+                matches.push(path);
+            }
+        }
+    }
+    matches
+}
+
 /// Themes installed in `themes_dir`, sorted by name, plus a warning for each unreadable file.
 pub fn list_user_themes(themes_dir: &Path) -> (Vec<Theme>, Vec<String>) {
     let mut themes = Vec::new();
@@ -1689,8 +1773,9 @@ pub fn list_user_themes(themes_dir: &Path) -> (Vec<Theme>, Vec<String>) {
             continue;
         }
         // A file dropped in by hand may have any name: derive a safe id from it
-        let id = slugify(stem);
+        let id = stem_to_theme_id(stem);
         if id.is_empty() {
+            warnings.push(format!("{} — {}", path.display(), T::ThemeInvalid.s()));
             continue;
         }
         match read_theme_file(&path) {
@@ -1734,16 +1819,21 @@ pub fn save_user_theme(
     fs::create_dir_all(themes_dir)
         .map_err(|e| format!("{} {}: {e}", T::CannotCreateFolder.s(), themes_dir.display()))?;
 
+    let existing_files = replace_id
+        .filter(|id| is_safe_theme_id(id))
+        .map(|id| find_user_theme_files(themes_dir, id))
+        .unwrap_or_default();
+
     theme.id = match replace_id.filter(|id| is_safe_theme_id(id)) {
         Some(id) => id.to_string(),
         None => {
-            let base = match slugify(&theme.name) {
+            let base = match stem_to_theme_id(&theme.name) {
                 slug if slug.is_empty() => "theme".to_string(),
                 slug => slug,
             };
             let mut candidate = base.clone();
             let mut suffix = 2;
-            while theme_path(themes_dir, &candidate).exists() {
+            while !find_user_theme_files(themes_dir, &candidate).is_empty() {
                 candidate = format!("{base}-{suffix}");
                 suffix += 1;
             }
@@ -1754,6 +1844,11 @@ pub fn save_user_theme(
     let dest = theme_path(themes_dir, &theme.id);
     fs::write(&dest, theme.to_json())
         .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))?;
+    for old_file in existing_files {
+        if old_file != dest {
+            let _ = fs::remove_file(old_file);
+        }
+    }
     Ok(theme)
 }
 
@@ -1766,6 +1861,14 @@ pub fn import_theme_file(themes_dir: &Path, source: &Path) -> Result<Theme, Stri
 
 /// Writes `theme` to `dest`, to be shared.
 pub fn export_theme_file(theme: &Theme, dest: &Path) -> Result<(), String> {
+    let raw = dest.to_string_lossy();
+    let is_json = dest
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    if raw.starts_with(r"\\") || raw.starts_with("//") || !is_json {
+        return Err(format!("{} {}", T::CannotSave.s(), dest.display()));
+    }
     let theme = theme.validated()?;
     fs::write(dest, theme.to_json())
         .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))
@@ -1775,11 +1878,20 @@ pub fn delete_user_theme(themes_dir: &Path, id: &str) -> Result<(), String> {
     if !is_safe_theme_id(id) {
         return Err(format!("{}: {id}", T::ThemeNotFound.s()));
     }
-    let path = theme_path(themes_dir, id);
-    if !path.is_file() {
+    let files = find_user_theme_files(themes_dir, id);
+    if files.is_empty() {
         return Err(format!("{}: {id}", T::ThemeNotFound.s()));
     }
-    fs::remove_file(&path).map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
+    let mut last_err = None;
+    for path in files {
+        if let Err(err) = fs::remove_file(&path) {
+            last_err = Some(err);
+        }
+    }
+    match last_err {
+        Some(err) => Err(format!("{}: {err}", T::OperationFailed.s())),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -2649,6 +2761,7 @@ mod tests {
         assert_eq!(theme.home, ThemeHome::default());
         assert_eq!(theme.nav, ThemeNav::default());
         assert_eq!(theme.categories, ThemeCategories::default());
+        assert_eq!(theme.library, ThemeLibrary::default());
         assert_eq!(theme.store, ThemeStore::default());
         assert_eq!(theme.news, ThemeNews::default());
         assert_eq!(theme.motion, ThemeMotion::default());
@@ -2665,5 +2778,31 @@ mod tests {
             }
         }
         assert_eq!(Theme::from_json(&theme.to_json()).unwrap(), theme);
+    }
+
+    #[test]
+    fn dropped_kanso_theme_file_keeps_clean_slug_and_can_be_overwritten_and_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let themes_dir = dir.path();
+        let raw = include_str!("../../../../docs/themes/aurora.kanso-theme.json");
+        let dropped = themes_dir.join("Aurora Custom.kanso-theme.json");
+        fs::write(&dropped, raw).unwrap();
+
+        let (listed, warnings) = list_user_themes(themes_dir);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "aurora-custom");
+
+        let mut edited = listed[0].clone();
+        edited.name = "Aurora Edited".to_string();
+        let saved = save_user_theme(themes_dir, &edited, Some("aurora-custom")).unwrap();
+        assert_eq!(saved.id, "aurora-custom");
+        let (after_save, _) = list_user_themes(themes_dir);
+        assert_eq!(after_save.len(), 1, "must overwrite without leaving a duplicate file");
+        assert_eq!(after_save[0].name, "Aurora Edited");
+
+        delete_user_theme(themes_dir, "aurora-custom").unwrap();
+        let (after_delete, _) = list_user_themes(themes_dir);
+        assert!(after_delete.is_empty());
     }
 }

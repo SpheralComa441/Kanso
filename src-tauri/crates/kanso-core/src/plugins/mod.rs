@@ -472,7 +472,7 @@ impl PluginEngine {
                     ok: true,
                     signature,
                     fetched_at: now_ms,
-                    expires_at: now_ms + cache_hours * 3_600_000,
+                    expires_at: now_ms.saturating_add(cache_hours.saturating_mul(3_600_000)),
                 };
                 let mut db = lock(db);
                 let _ = db.put_plugin_cache(plugin_id, call.key, &entry);
@@ -496,9 +496,14 @@ impl PluginEngine {
                 match previous {
                     Some((data, fetched_at)) => {
                         // The failure is remembered here too: the old answer is served as
-                        // it is for a while before the plugin is asked again
+                        // it is for a while before the plugin is asked again, without shortening
+                        // a still-valid TTL when a manual refresh failed transiently.
                         if let Some(entry) = cached {
-                            let kept = PluginCacheEntry { expires_at: now_ms + ERROR_RETRY_MS, ..entry };
+                            let retry_until = now_ms.saturating_add(ERROR_RETRY_MS);
+                            let kept = PluginCacheEntry {
+                                expires_at: entry.expires_at.max(retry_until),
+                                ..entry
+                            };
                             let _ = lock(db).put_plugin_cache(plugin_id, call.key, &kept);
                         }
                         CachedAnswer { data: Some(data), error: Some(message), logs, fetched_at }
@@ -509,7 +514,7 @@ impl PluginEngine {
                             ok: false,
                             signature,
                             fetched_at: now_ms,
-                            expires_at: now_ms + ERROR_RETRY_MS,
+                            expires_at: now_ms.saturating_add(ERROR_RETRY_MS),
                         };
                         let _ = lock(db).put_plugin_cache(plugin_id, call.key, &entry);
                         CachedAnswer { data: None, error: Some(message), logs, fetched_at: now_ms }
@@ -539,7 +544,22 @@ impl PluginEngine {
             force,
             now_ms,
         };
-        let answer = self.cached(db, plugin, config, lang, &call, || game_payload(game), parse_game_data);
+        let declares_badge = plugin.manifest.badge;
+        let answer = self.cached(
+            db,
+            plugin,
+            config,
+            lang,
+            &call,
+            || game_payload(game),
+            |raw| {
+                let mut parsed = parse_game_data(raw);
+                if !declares_badge {
+                    parsed.badge = None;
+                }
+                parsed
+            },
+        );
         GameDataAnswer {
             plugin_id: plugin.manifest.id.clone(),
             plugin_name: plugin.manifest.name.get(lang).to_string(),

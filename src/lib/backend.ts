@@ -6,7 +6,10 @@ import packageJson from "../../package.json";
 import type {
   AppConfig,
   AppUpdateInfo,
+  BackupImportReport,
+  BackupSummary,
   BadgeEntry,
+  CustomCollection,
   DealsReport,
   DetectedGame,
   EmulatorIdentity,
@@ -19,6 +22,7 @@ import type {
   GameManualUpdate,
   GamePlatform,
   GameStatus,
+  LibrarySort,
   PlaySession,
   PluginInfo,
   PluginPreview,
@@ -111,7 +115,73 @@ const DEFAULT_CONFIG: AppConfig = {
   gamePassCatalog: false,
   checkForUpdates: true,
   skippedUpdateVersion: null,
+  collections: [],
+  gamepadNavigation: true,
 };
+
+const VALID_COLLECTION_SORTS: readonly LibrarySort[] = [
+  "title",
+  "recent",
+  "playtime",
+  "launches",
+  "achievements",
+];
+const VALID_COLLECTION_BASES = [
+  "all",
+  "favorites",
+  "recent",
+  "notInstalled",
+  "hidden",
+] as const;
+
+export function withCollections(raw: unknown): CustomCollection[] {
+  if (!Array.isArray(raw)) return [];
+  const used = new Set<string>();
+  const result: CustomCollection[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const entry = item as Partial<CustomCollection>;
+    const name = typeof entry.name === "string" ? entry.name.trim().replace(/\s+/g, " ").slice(0, 60) : "";
+    if (!name) continue;
+    const rawSlug = (typeof entry.id === "string" && entry.id.trim() ? entry.id : name)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+    let id = !rawSlug || rawSlug === "constructor" ? "collection" : rawSlug;
+    if (used.has(id)) {
+      if (typeof entry.id === "string" && entry.id.trim()) continue;
+      let suffix = 2;
+      while (used.has(`${id}-${suffix}`)) suffix += 1;
+      id = `${id}-${suffix}`;
+    }
+    used.add(id);
+    const collection = VALID_COLLECTION_BASES.includes(
+      entry.collection as (typeof VALID_COLLECTION_BASES)[number]
+    )
+      ? (entry.collection as CustomCollection["collection"])
+      : "all";
+    const sort =
+      typeof entry.sort === "string" &&
+      VALID_COLLECTION_SORTS.includes(entry.sort as LibrarySort)
+        ? (entry.sort as LibrarySort)
+        : null;
+    result.push({
+      id,
+      name,
+      collection,
+      platform: typeof entry.platform === "string" && entry.platform.trim() ? entry.platform.trim() : null,
+      genre: typeof entry.genre === "string" && entry.genre.trim() ? entry.genre.trim().slice(0, 40) : null,
+      tag: typeof entry.tag === "string" && entry.tag.trim() ? entry.tag.trim().slice(0, 60) : null,
+      status: typeof entry.status === "string" && entry.status.trim() ? entry.status.trim() : null,
+      query: typeof entry.query === "string" ? entry.query.trim().slice(0, 80) : "",
+      sort,
+    });
+    if (result.length >= 32) break;
+  }
+  return result;
+}
 
 /** Keeps only well-formed per-plugin choices (the preview reads them from localStorage). */
 function withPluginDefaults(raw: unknown): Record<string, PluginState> {
@@ -210,6 +280,8 @@ export async function getSettings(): Promise<AppConfig> {
         typeof parsed.skippedUpdateVersion === "string" && parsed.skippedUpdateVersion.trim()
           ? parsed.skippedUpdateVersion.trim()
           : null,
+      collections: withCollections(parsed.collections),
+      gamepadNavigation: parsed.gamepadNavigation !== false,
     };
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -244,6 +316,8 @@ export async function saveSettings(config: AppConfig): Promise<AppConfig> {
       typeof config.skippedUpdateVersion === "string" && config.skippedUpdateVersion.trim()
         ? config.skippedUpdateVersion.trim()
         : null,
+    collections: withCollections(config.collections),
+    gamepadNavigation: config.gamepadNavigation !== false,
   };
 
   if (isTauri()) {
@@ -490,6 +564,12 @@ export async function storeSignOut(platform: GamePlatform): Promise<void> {
   });
 }
 
+/** Calls `onChange` whenever any store account changes state or finishes syncing. */
+export async function watchStoreAccounts(onChange: () => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  return listen("accounts:changed", () => onChange());
+}
+
 export async function searchSteamGridDbGames(
   query: string
 ): Promise<SgdbGameMatch[]> {
@@ -558,6 +638,18 @@ export async function updateGameDetails(
 
   const idx = previewGamesState.findIndex((g) => g.id === payload.id);
   if (idx === -1) throw new Error("Gioco non trovato.");
+  const nextNotes =
+    payload.notes === undefined
+      ? previewGamesState[idx].notes
+      : payload.notes && payload.notes.trim()
+        ? payload.notes.trim().slice(0, 8000)
+        : null;
+  const nextLaunchArgs =
+    payload.launchArgs === undefined
+      ? previewGamesState[idx].launchArgs
+      : payload.launchArgs && payload.launchArgs.trim()
+        ? payload.launchArgs.trim().slice(0, 400)
+        : null;
   const updated: DetectedGame = {
     ...previewGamesState[idx],
     title: payload.title.trim() || previewGamesState[idx].title,
@@ -565,10 +657,29 @@ export async function updateGameDetails(
     shortDescription: payload.shortDescription,
     genres: payload.genres,
     isFavorite: payload.isFavorite ?? previewGamesState[idx].isFavorite,
+    notes: nextNotes,
+    launchArgs: nextLaunchArgs,
     customOverride: true,
     titleProvisional: false,
     updatedAt: Date.now(),
   };
+  previewGamesState[idx] = updated;
+  return updated;
+}
+
+/** Saves or clears personal notes on a game's sheet without freezing automatic sync. */
+export async function setGameNotes(
+  gameId: string,
+  notes: string | null
+): Promise<DetectedGame> {
+  if (isTauri()) {
+    return invoke<DetectedGame>("set_game_notes", { gameId, notes });
+  }
+
+  const idx = previewGamesState.findIndex((g) => g.id === gameId);
+  if (idx === -1) throw new Error("Gioco non trovato.");
+  const cleaned = notes && notes.trim() ? notes.trim().slice(0, 8000) : null;
+  const updated: DetectedGame = { ...previewGamesState[idx], notes: cleaned };
   previewGamesState[idx] = updated;
   return updated;
 }
@@ -970,6 +1081,8 @@ export async function pickCoverImageFile(): Promise<string | null> {
 
 /* ------------------------------------------------------------------ deals */
 
+const dealsInFlight = new Map<string, Promise<DealsReport>>();
+
 /**
  * Current discounts on Steam, Epic and GOG. `country` (ISO code) selects regional prices;
  * the backend reuses its last answer for half an hour unless `forceRefresh`.
@@ -978,10 +1091,23 @@ export async function fetchDeals(
   country: string,
   forceRefresh = false
 ): Promise<DealsReport> {
-  if (isTauri()) {
-    return invoke<DealsReport>("fetch_deals", { country, forceRefresh });
+  if (!isTauri()) {
+    return { deals: PREVIEW_MOCK_DEALS, failedStores: [], fetchedAt: Date.now() };
   }
-  return { deals: PREVIEW_MOCK_DEALS, failedStores: [], fetchedAt: Date.now() };
+  const key = country.trim().toUpperCase();
+  if (!forceRefresh) {
+    const pending = dealsInFlight.get(key);
+    if (pending) return pending;
+  }
+  const request = invoke<DealsReport>("fetch_deals", { country, forceRefresh }).finally(() => {
+    if (dealsInFlight.get(key) === request) {
+      dealsInFlight.delete(key);
+    }
+  });
+  if (!forceRefresh) {
+    dealsInFlight.set(key, request);
+  }
+  return request;
 }
 
 /** Opens a deal's store page in the default browser. */
@@ -1080,14 +1206,55 @@ export async function importThemeFromFile(): Promise<Theme | null> {
   return invoke<Theme>("import_theme", { path: selected });
 }
 
+function downloadJsonInBrowser(filename: string, data: unknown): void {
+  const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], {
+    type: "application/json;charset=utf-8",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function pickJsonTextInBrowser(): Promise<string | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".json,application/json";
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (!file) {
+        resolve(null);
+        return;
+      }
+      file
+        .text()
+        .then(resolve)
+        .catch(() => resolve(null));
+    };
+    input.click();
+  });
+}
+
 /** Lets the user choose where to write `theme`. `false` if the dialog was cancelled. */
 export async function exportThemeToFile(theme: Theme): Promise<boolean> {
-  if (!isTauri()) return false;
   const fileName =
     theme.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "") || "theme";
+  if (!isTauri()) {
+    const { id: _id, ...portable } = theme;
+    downloadJsonInBrowser(`${fileName}.kanso-theme.json`, {
+      kansoTheme: THEME_FORMAT_VERSION,
+      ...portable,
+    });
+    return true;
+  }
   const path = await save({
     defaultPath: `${fileName}.kanso-theme.json`,
     filters: [{ name: "Kanso theme", extensions: ["json"] }],
@@ -1101,6 +1268,138 @@ export async function openThemesFolder(): Promise<void> {
   if (isTauri()) {
     await invoke<void>("open_themes_folder");
   }
+}
+
+/* ----------------------------------------------------- backup & collections */
+
+export async function exportBackupToFile(): Promise<BackupSummary | null> {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const defaultName = `kanso-backup-${stamp}.kanso-backup.json`;
+  if (!isTauri()) {
+    const cfg = await getSettings();
+    const redacted: AppConfig = { ...cfg, steamgriddbApiKey: "" };
+    const themes = readPreviewThemes().map(({ id: _id, ...rest }) => ({
+      kansoTheme: THEME_FORMAT_VERSION,
+      ...rest,
+    }));
+    const sessions = previewSessions(previewGamesState);
+    downloadJsonInBrowser(defaultName, {
+      kansoBackup: 1,
+      createdAt: Date.now(),
+      appVersion: APP_VERSION,
+      config: redacted,
+      games: previewGamesState,
+      playSessions: sessions,
+      themes,
+    });
+    return {
+      gamesCount: previewGamesState.length,
+      sessionsCount: sessions.length,
+      themesCount: themes.length,
+      collectionsCount: redacted.collections.length,
+    };
+  }
+  const path = await save({
+    defaultPath: defaultName,
+    filters: [{ name: "Kanso backup", extensions: ["json"] }],
+  });
+  if (!path) return null;
+  return invoke<BackupSummary>("export_backup", { path });
+}
+
+export async function importBackupFromFile(): Promise<BackupImportReport | null> {
+  if (!isTauri()) {
+    const text = await pickJsonTextInBrowser();
+    if (!text) return null;
+    const parsed = JSON.parse(text) as {
+      kansoBackup?: number;
+      config?: Partial<AppConfig>;
+      games?: DetectedGame[];
+      themes?: ThemeInput[];
+    };
+    if (!parsed || parsed.kansoBackup !== 1) {
+      throw new Error("Invalid backup file");
+    }
+    const local = await getSettings();
+    const merged = await saveSettings({
+      ...DEFAULT_CONFIG,
+      ...parsed.config,
+      steamgriddbApiKey: local.steamgriddbApiKey || parsed.config?.steamgriddbApiKey || "",
+      collections: withCollections([
+        ...(parsed.config?.collections ?? []),
+        ...local.collections,
+      ]),
+    } as AppConfig);
+    let themesImported = 0;
+    if (Array.isArray(parsed.themes)) {
+      for (const th of parsed.themes) {
+        if (th && typeof th.name === "string" && th.colors) {
+          await saveTheme(withThemeDefaults(th), null);
+          themesImported += 1;
+        }
+      }
+    }
+    return {
+      gamesImported: Array.isArray(parsed.games) ? parsed.games.length : 0,
+      sessionsImported: 0,
+      themesImported,
+      collectionsImported: merged.collections.length,
+      config: merged,
+    };
+  }
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    filters: [{ name: "Kanso backup", extensions: ["json"] }],
+  });
+  if (typeof selected !== "string" || !selected.trim()) return null;
+  return invoke<BackupImportReport>("import_backup", { path: selected });
+}
+
+export async function exportCollectionsToFile(
+  collections: CustomCollection[]
+): Promise<boolean> {
+  const clean = withCollections(collections);
+  if (!isTauri()) {
+    downloadJsonInBrowser("collections.kanso-collections.json", {
+      kansoCollections: 1,
+      collections: clean,
+    });
+    return true;
+  }
+  const path = await save({
+    defaultPath: "collections.kanso-collections.json",
+    filters: [{ name: "Kanso collections", extensions: ["json"] }],
+  });
+  if (!path) return false;
+  await invoke<number>("export_collections", { path, collections: clean });
+  return true;
+}
+
+export async function importCollectionsFromFile(): Promise<AppConfig | null> {
+  if (!isTauri()) {
+    const text = await pickJsonTextInBrowser();
+    if (!text) return null;
+    const raw = JSON.parse(text) as unknown;
+    const list = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === "object" && Array.isArray((raw as { collections?: unknown }).collections)
+        ? (raw as { collections: unknown[] }).collections
+        : null;
+    if (!list) throw new Error("Invalid collections JSON");
+    const cfg = await getSettings();
+    return saveSettings({
+      ...cfg,
+      collections: withCollections([...list, ...cfg.collections]),
+    });
+  }
+  const selected = await open({
+    directory: false,
+    multiple: false,
+    filters: [{ name: "Kanso collections", extensions: ["json"] }],
+  });
+  if (typeof selected !== "string" || !selected.trim()) return null;
+  return invoke<AppConfig>("import_collections", { path: selected });
 }
 
 /* ----------------------------------------------------------------- window */
@@ -1378,11 +1677,21 @@ export async function watchRunningGames(
   onChange: (gameIds: string[]) => void
 ): Promise<() => void> {
   if (!isTauri()) return () => {};
-  const unlisten = await listen<string[]>("playtime:running", (ev) => onChange(ev.payload));
+  let eventSeen = false;
+  let disposed = false;
+  const unlisten = await listen<string[]>("playtime:running", (ev) => {
+    eventSeen = true;
+    if (!disposed) onChange(ev.payload);
+  });
   invoke<string[]>("get_running_games")
-    .then(onChange)
+    .then((ids) => {
+      if (!eventSeen && !disposed) onChange(ids);
+    })
     .catch(() => {});
-  return unlisten;
+  return () => {
+    disposed = true;
+    unlisten();
+  };
 }
 
 /* ---------------------------------------------------------------- plugins */
@@ -1419,11 +1728,13 @@ export async function pickPluginToInstall(): Promise<
 
 /** Installs the plugin at `path` and switches it on. Resolves to the settings as saved. */
 export async function installPlugin(path: string): Promise<AppConfig> {
+  if (!isTauri()) return getSettings();
   return invoke<AppConfig>("install_plugin", { path });
 }
 
 /** Removes a plugin the user installed. Resolves to the settings as saved. */
 export async function removePlugin(id: string): Promise<AppConfig> {
+  if (!isTauri()) return getSettings();
   return invoke<AppConfig>("remove_plugin", { id });
 }
 

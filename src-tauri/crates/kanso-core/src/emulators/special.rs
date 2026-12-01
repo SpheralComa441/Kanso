@@ -81,8 +81,16 @@ pub fn retroarch_games(exe_dir: &Path) -> (Vec<PlaylistGame>, usize) {
                 continue;
             };
             // "archive.zip#game.sfc": the file to look for is the archive
-            let file = retroarch_path(content.split('#').next().unwrap_or(content), exe_dir);
-            if !file.is_file() || !seen.insert(content.to_lowercase()) {
+            let (raw_file, inner) = match content.split_once('#') {
+                Some((archive, entry)) => (archive, Some(entry)),
+                None => (content, None),
+            };
+            let file = retroarch_path(raw_file, exe_dir);
+            let resolved_content = match inner {
+                Some(entry) => format!("{}#{entry}", file.to_string_lossy()),
+                None => file.to_string_lossy().into_owned(),
+            };
+            if !file.is_file() || !seen.insert(resolved_content.to_lowercase()) {
                 continue;
             }
             let Some(core) = known(item.get("core_path").and_then(Value::as_str)).or_else(|| default_core.clone()) else {
@@ -97,7 +105,7 @@ pub fn retroarch_games(exe_dir: &Path) -> (Vec<PlaylistGame>, usize) {
             let label = item.get("label").and_then(Value::as_str).map(str::trim).unwrap_or_default();
             let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
             games.push(PlaylistGame {
-                content: content.to_string(),
+                content: resolved_content,
                 title: rom_title(if label.is_empty() { stem } else { label }),
                 core,
             });
@@ -111,10 +119,17 @@ pub fn retroarch_games(exe_dir: &Path) -> (Vec<PlaylistGame>, usize) {
 
 /// The core RetroArch's playlists name for `content`, looked up again when the game starts.
 pub fn retroarch_core_for(exe_dir: &Path, content: &str) -> Option<PathBuf> {
+    let resolved = match content.split_once('#') {
+        Some((archive, entry)) => format!("{}#{entry}", retroarch_path(archive, exe_dir).to_string_lossy()),
+        None => retroarch_path(content, exe_dir).to_string_lossy().into_owned(),
+    };
     retroarch_games(exe_dir)
         .0
         .into_iter()
-        .find(|game| game.content.eq_ignore_ascii_case(content))
+        .find(|game| {
+            game.content.eq_ignore_ascii_case(content)
+                || game.content.eq_ignore_ascii_case(&resolved)
+        })
         .map(|game| game.core)
 }
 
@@ -439,5 +454,25 @@ pub(crate) mod tests {
         assert_eq!(elsewhere.len(), 1);
         assert_eq!(elsewhere[0].title, "Sonic The Hedgehog", "no label: the file's name, cleaned");
         assert_eq!(retroarch_games(&s.root.join("nowhere")), (Vec::new(), 0));
+
+        // Portable RetroArch playlists write :\Roms\... relative to the RetroArch folder
+        let portable_rom = s.file("RetroArch/downloads/Chrono Trigger (USA).sfc", "x");
+        let portable_rel = if cfg!(windows) {
+            r":\downloads\Chrono Trigger (USA).sfc"
+        } else {
+            ":/downloads/Chrono Trigger (USA).sfc"
+        };
+        s.file(
+            "Elsewhere/lists/portable.lpl",
+            &format!(
+                r#"{{"default_core_path":{},"items":[{{"path":{},"label":"Chrono Trigger (USA)"}}]}}"#,
+                quote(&snes),
+                serde_json::to_string(portable_rel).unwrap()
+            ),
+        );
+        let (with_portable, _) = retroarch_games(&exe_dir);
+        let chrono = with_portable.iter().find(|g| g.title == "Chrono Trigger").expect("portable ROM");
+        assert_eq!(Path::new(&chrono.content), portable_rom.as_path());
+        assert_eq!(retroarch_core_for(&exe_dir, &chrono.content).as_deref(), Some(snes.as_path()));
     }
 }

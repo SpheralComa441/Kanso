@@ -2367,7 +2367,16 @@ impl MetadataClient {
             // niche games) and the only source when no API key is configured. The vertical
             // library capsule is preferred; the landscape header is better than no cover.
             if cover_is_missing(game) {
-                if let Some(appid) = steam_appid.as_deref() {
+                let art_appid = steam_appid.clone().or_else(|| {
+                    if game.cover_path.is_none() {
+                        self.store_app_of(&mut store_app, &game.clean_title)
+                            .ok()
+                            .flatten()
+                    } else {
+                        None
+                    }
+                });
+                if let Some(appid) = art_appid.as_deref() {
                     if let Some(saved_path) =
                         self.download_steam_artwork(appid, &game.id, covers_dir, &mut outcome.warning)
                     {
@@ -2448,7 +2457,7 @@ impl MetadataClient {
         let saved_cover =
             self.download_cover_for_sgdb_id(api_key, sgdb_game_id, &game.id, covers_dir)?;
 
-        if let Some(path) = saved_cover {
+        if let Some(path) = saved_cover.as_ref() {
             game.cover_path = Some(path.to_string_lossy().to_string());
         }
 
@@ -2470,11 +2479,25 @@ impl MetadataClient {
             .or_else(|| self.fetch_steam_store_metadata(steam_lookup_id, &game.clean_title));
 
         if let Some(meta) = store_meta {
+            if saved_cover.is_none() {
+                if let Some(fallback_cover) =
+                    self.download_steam_artwork(&meta.steam_appid, &game.id, covers_dir, &mut None)
+                {
+                    game.cover_path = Some(fallback_cover.to_string_lossy().to_string());
+                }
+            }
+            if game.platform != GamePlatform::Steam {
+                game.steam_store_appid = Some(meta.steam_appid);
+            }
             if meta.short_description.is_some() {
                 game.short_description = meta.short_description;
             }
             if !meta.genres.is_empty() {
                 game.genres = meta.genres;
+                if !game.custom_genres.is_empty() {
+                    game.custom_genres =
+                        dedup_custom_genres_against(&game.custom_genres, &game.genres);
+                }
             }
             game.metadata_lang = Some(self.lang.code().to_string());
         }
@@ -2683,10 +2706,16 @@ fn percent_encode_path_segment(input: &str) -> String {
 fn decode_basic_html_entities(s: &str) -> String {
     s.replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&#X27;", "'")
         .replace("&apos;", "'")
-        .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace("&reg;", "®")
+        .replace("&trade;", "™")
+        .replace("&copy;", "©")
+        .replace("&amp;", "&")
 }
 
 #[cfg(test)]

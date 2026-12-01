@@ -11,8 +11,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, State};
 
-/// The emulators the last scan found. Empty until the first scan of this run.
-pub(crate) type SharedEmulators = Arc<Mutex<Vec<Emulator>>>;
+/// The emulators the last scan found (`None` until the first scan or check of this run).
+pub(crate) type SharedEmulators = Arc<Mutex<Option<Vec<Emulator>>>>;
 
 /// Emulated games started from Kanso: executable of the emulator → (game, when). The play
 /// time tracker credits the game for as long as that emulator keeps running.
@@ -26,17 +26,40 @@ pub(crate) fn remembered_file(app: &AppHandle) -> Option<PathBuf> {
 
 /// What the last scan found, or, before any scan, what can be told without one.
 fn known_emulators(app: &AppHandle, state: &AppState) -> Vec<Emulator> {
-    let cached = state.emulators.lock().map(|list| list.clone()).unwrap_or_default();
-    if cached.is_empty() {
-        find_emulators(&load_config(app), remembered_file(app).as_deref())
-    } else {
-        cached
+    if let Some(cached) = state.emulators.lock().ok().and_then(|slot| slot.clone()) {
+        return cached;
     }
+    let found = find_emulators(&load_config(app), remembered_file(app).as_deref());
+    if let Ok(mut slot) = state.emulators.lock() {
+        if slot.is_none() {
+            *slot = Some(found.clone());
+        }
+    }
+    found
 }
 
 #[tauri::command]
-pub(crate) fn list_emulators(app: AppHandle, state: State<'_, AppState>) -> Vec<EmulatorInfo> {
-    known_emulators(&app, &state).iter().map(Emulator::info).collect()
+pub(crate) async fn list_emulators(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<EmulatorInfo>, String> {
+    if let Some(cached) = state.emulators.lock().ok().and_then(|slot| slot.clone()) {
+        return Ok(cached.iter().map(Emulator::info).collect());
+    }
+    let shared = Arc::clone(&state.emulators);
+    let config = load_config(&app);
+    let file = remembered_file(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = find_emulators(&config, file.as_deref());
+        if let Ok(mut slot) = shared.lock() {
+            if slot.is_none() {
+                *slot = Some(found.clone());
+            }
+        }
+        found.iter().map(Emulator::info).collect::<Vec<EmulatorInfo>>()
+    })
+    .await
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
 }
 
 /// What Kanso knows the executable as; `null` for a program it does not know.
@@ -49,9 +72,12 @@ fn spawn(command: &LaunchCommand) -> Result<(), String> {
     if !command.program.is_file() {
         return Err(format!("{}: {}", T::ExeNotFound.s(), command.program.display()));
     }
-    Command::new(&command.program)
-        .args(&command.args)
-        .current_dir(&command.working_dir)
+    let mut process = Command::new(&command.program);
+    process.args(&command.args);
+    if !command.working_dir.as_os_str().is_empty() {
+        process.current_dir(&command.working_dir);
+    }
+    process
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("{} \"{}\": {e}", T::LaunchFailed.s(), command.program.display()))

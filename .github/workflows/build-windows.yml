@@ -43,7 +43,23 @@ jobs:
           workspaces: "./src-tauri -> target"
 
       - name: Install frontend dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify manifest versions match across package.json, tauri.conf.json & Cargo.toml
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8")).version;
+            const appCargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+            const coreCargo = fs.readFileSync("src-tauri/crates/kanso-core/Cargo.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+            const versions = { pkg, tauri, appCargo, coreCargo };
+            if (new Set(Object.values(versions)).size !== 1) {
+              console.error("Version mismatch across manifests:", versions);
+              process.exit(1);
+            }
+          '
 
       - name: Verify TypeScript & frontend bundle
         run: npm run build
@@ -73,6 +89,8 @@ jobs:
 
       - name: Setup Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -80,13 +98,16 @@ jobs:
           workspaces: "./src-tauri -> target"
 
       - name: Install frontend dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
-      - name: Run core unit tests on Windows
-        run: cargo test -p kanso-core --manifest-path src-tauri/Cargo.toml
+      - name: Run workspace unit tests on Windows (kanso-core & src-tauri)
+        run: cargo test --workspace --manifest-path src-tauri/Cargo.toml
+
+      - name: Lint workspace on Windows
+        run: cargo clippy --workspace --all-targets --manifest-path src-tauri/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
 
       - name: Build Tauri Windows installers (.exe & .msi)
-        run: npx tauri build
+        run: npx tauri build -- --locked
 
       - name: Upload Windows (.exe / .msi) Artifacts
         uses: actions/upload-artifact@v4

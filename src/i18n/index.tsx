@@ -133,8 +133,9 @@ export function createI18n(lang: LanguageCode): I18n {
     },
     shortDate: (timestampMs) => dayMonth.format(new Date(timestampMs)),
     duration: (totalMinutes) => {
-      const hours = Math.floor(totalMinutes / 60);
-      const minutes = Math.round(totalMinutes % 60);
+      const rounded = Math.max(0, Math.round(totalMinutes));
+      const hours = Math.floor(rounded / 60);
+      const minutes = rounded % 60;
       const parts = [
         hours > 0 ? t("time.hours", { count: new Intl.NumberFormat(lang).format(hours) }) : "",
         minutes > 0 || hours === 0 ? t("time.minutes", { count: minutes }) : "",

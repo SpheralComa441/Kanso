@@ -90,11 +90,26 @@ pub fn scan_ea_from_entries(uninstall_entries: &[RegistryEntry]) -> SourceScanOu
     output
 }
 
+fn read_installer_xml_text(install_dir: &Path) -> Option<String> {
+    let bytes = fs::read(install_dir.join("__Installer").join("installerdata.xml")).ok()?;
+    if let Some(utf16) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = utf16
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
+        return String::from_utf16(&units).ok();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    Some(text.trim_start_matches('\u{feff}').to_string())
+}
+
 /// Reads the game's real launcher from `__Installer\installerdata.xml`, where the EA installer
 /// records it as `<filePath>[HKEY_LOCAL_MACHINE\...\Install Dir]Game.exe</filePath>`.
 /// Trial launchers are ignored. Returns `None` when the file is missing or names no existing exe.
 fn launcher_from_installer_data(install_dir: &Path) -> Option<PathBuf> {
-    let xml = fs::read_to_string(install_dir.join("__Installer").join("installerdata.xml")).ok()?;
+    let xml = read_installer_xml_text(install_dir)?;
     parse_installer_data_launchers(&xml)
         .into_iter()
         .map(|relative| install_dir.join(relative))
@@ -252,7 +267,7 @@ mod tests {
 /// The version of an EA game, from the installer data EA leaves in the game's folder
 /// (`__Installer/installerdata.xml`, `<gameVersion version="…"/>`).
 fn installed_version(install_dir: &Path) -> Option<String> {
-    let xml = std::fs::read_to_string(install_dir.join("__Installer").join("installerdata.xml")).ok()?;
+    let xml = read_installer_xml_text(install_dir)?;
     version_in_installer_data(&xml)
 }
 

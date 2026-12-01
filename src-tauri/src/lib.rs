@@ -15,9 +15,12 @@ use kanso_core::theme::{
     delete_user_theme, export_theme_file, import_theme_file, list_user_themes, save_user_theme,
 };
 use kanso_core::{
-    current_language, is_absent_cover_due, is_metadata_sync_due, now_timestamp_ms, scan_library,
-    set_language, AppConfig, DealStore, DealsClient, DealsReport, DetectedGame, GameManualUpdate, GamePlatform, GameStatus,
-    Lang, LibraryDb, LibraryStore, MetadataClient, ScanReport, SgdbGameMatch, Theme, T,
+    current_language, export_backup_file, export_collections_file, import_backup_file,
+    import_collections_file, is_absent_cover_due, is_metadata_sync_due, now_timestamp_ms,
+    sanitize_collections, scan_library, set_language, split_launch_args, AppConfig,
+    BackupImportReport, BackupSummary, DealStore, DealsClient, DealsReport, DetectedGame,
+    GameManualUpdate, GamePlatform, GameStatus, Lang, LibraryDb, LibraryStore, MetadataClient,
+    ScanReport, SgdbGameMatch, Theme, T,
 };
 use serde::Serialize;
 use std::fs;
@@ -167,6 +170,11 @@ fn save_settings(
     if saved.game_pass_catalog != listed_catalog {
         gamepass::apply_setting(&app, &state.db, saved.game_pass_catalog);
     }
+    if saved.emulators != before.emulators {
+        if let Ok(mut known) = state.emulators.lock() {
+            *known = None;
+        }
+    }
     // A plugin may have been switched on, or its settings changed
     state.plugins.wake_background_fill();
     if saved.plugins != before.plugins {
@@ -204,20 +212,24 @@ async fn scan_games(
         .unwrap_or_default();
 
     let emulators = Arc::clone(&state.emulators);
+    let dlss_cache = Arc::clone(&state.dlss_cache);
     let emulators_file = emulators::remembered_file(&app);
 
     tauri::async_runtime::spawn_blocking(move || {
         let (raw_report, found_emulators) =
             scan_library(&config, emulators_file.as_deref(), thorough.unwrap_or(false));
         if let Ok(mut known) = emulators.lock() {
-            *known = found_emulators;
+            *known = Some(found_emulators);
+        }
+        if let Ok(mut dlss) = dlss_cache.lock() {
+            dlss.games = None;
         }
 
         let mut db = lock_db(&db);
         let mut store = LibraryStore::load(&db)?;
         let before = store.games.clone();
-        let mut merged = store.merge_with_scan(raw_report);
-        store.save_all(&mut db)?;
+        let (mut merged, renames) = store.merge_with_scan_tracking_renames(raw_report);
+        db.replace_all_games_with_renames(&store.games, &renames)?;
         if !kanso_core::owned::translate_cached_genres(
             &mut db,
             config.lang().unwrap_or(FALLBACK_LANGUAGE),
@@ -511,69 +523,84 @@ fn find_covers_for_absent_games(
 /// while its store cannot be reached; what is left is picked up by the next call.
 #[tauri::command]
 async fn complete_library(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
+    struct RunningGuard(Arc<AtomicBool>);
+    impl Drop for RunningGuard {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+
+    let covers_dir = resolve_covers_dir(&app)?;
     let running = Arc::clone(&state.completing_library);
     let again = Arc::clone(&state.complete_library_again);
     if running.swap(true, Ordering::SeqCst) {
         again.store(true, Ordering::SeqCst);
         return Ok(());
     }
-    let covers_dir = resolve_covers_dir(&app)?;
     let db = Arc::clone(&state.db);
     let sync_generation = Arc::clone(&state.sync_generation);
 
-    let outcome = tauri::async_runtime::spawn_blocking(move || loop {
-        // Read at each pass: a pass asked for while another runs follows a change of settings
-        let my_gen = sync_generation.load(Ordering::SeqCst);
-        let is_stale = || sync_generation.load(Ordering::SeqCst) != my_gen;
-        let config = load_config(&app);
-        accounts::sync_store_accounts(&app, &db, &|added| {
-            let _ = app.emit(GAMES_UPDATED_EVENT, added);
-        });
-        // The Game Pass catalog, where the user asked for it: public, read once a day
-        if !is_stale() && config.game_pass_catalog {
-            gamepass::sync_catalog(&app, &db, config.lang().unwrap_or(FALLBACK_LANGUAGE));
-        }
-
-        let client =
-            MetadataClient::new().with_language(config.lang().unwrap_or(FALLBACK_LANGUAGE));
-        // Before the long matching below: the games a store listed without any cover
-        // (Battle.net gives none) are few, and are what the eye falls on first
-        find_covers_for_absent_games(&app, &db, &client, &config, &covers_dir, &is_stale);
-        let mut restarted_for_change = false;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = Some(RunningGuard(Arc::clone(&running)));
         loop {
-            if is_stale() {
-                restarted_for_change = true;
-                break;
+            // Read at each pass: a pass asked for while another runs follows a change of settings
+            let my_gen = sync_generation.load(Ordering::SeqCst);
+            let is_stale = || sync_generation.load(Ordering::SeqCst) != my_gen;
+            let config = load_config(&app);
+            accounts::sync_store_accounts(&app, &db, &|added| {
+                let _ = app.emit(GAMES_UPDATED_EVENT, added);
+            });
+            // The Game Pass catalog, where the user asked for it: public, read once a day
+            if !is_stale() && config.game_pass_catalog {
+                gamepass::sync_catalog(&app, &db, config.lang().unwrap_or(FALLBACK_LANGUAGE));
             }
-            let step = kanso_core::owned::match_absent_games_step_cancellable(
-                &db,
-                &client,
-                STORE_SEARCH_PAUSE,
-                now_timestamp_ms(),
-                is_stale,
-            );
-            if !step.changed.is_empty() && !is_stale() {
-                let _ = app.emit(GAMES_UPDATED_EVENT, &step.changed);
-            }
-            if is_stale() {
-                restarted_for_change = true;
-                break;
-            }
-            if step.unreachable || step.remaining == 0 {
-                break;
-            }
-            std::thread::sleep(STORE_SEARCH_PAUSE);
-        }
 
-        if !restarted_for_change && !again.swap(false, Ordering::SeqCst) {
+            let client =
+                MetadataClient::new().with_language(config.lang().unwrap_or(FALLBACK_LANGUAGE));
+            // Before the long matching below: the games a store listed without any cover
+            // (Battle.net gives none) are few, and are what the eye falls on first
+            find_covers_for_absent_games(&app, &db, &client, &config, &covers_dir, &is_stale);
+            let mut restarted_for_change = false;
+            loop {
+                if is_stale() {
+                    restarted_for_change = true;
+                    break;
+                }
+                let step = kanso_core::owned::match_absent_games_step_cancellable(
+                    &db,
+                    &client,
+                    STORE_SEARCH_PAUSE,
+                    now_timestamp_ms(),
+                    is_stale,
+                );
+                if !step.changed.is_empty() && !is_stale() {
+                    let _ = app.emit(GAMES_UPDATED_EVENT, &step.changed);
+                }
+                if is_stale() {
+                    restarted_for_change = true;
+                    break;
+                }
+                if step.unreachable || step.remaining == 0 {
+                    break;
+                }
+                std::thread::sleep(STORE_SEARCH_PAUSE);
+            }
+
+            if restarted_for_change || again.swap(false, Ordering::SeqCst) {
+                continue;
+            }
+            drop(guard.take());
+            if again.swap(false, Ordering::SeqCst) && !running.swap(true, Ordering::SeqCst) {
+                guard = Some(RunningGuard(Arc::clone(&running)));
+                continue;
+            }
             break;
         }
     })
-    .await;
-    running.store(false, Ordering::SeqCst);
-    outcome.map_err(|e| format!("{}: {e}", T::SyncFailed.s()))
+    .await
+    .map_err(|e| format!("{}: {e}", T::SyncFailed.s()))
 }
 
 #[tauri::command]
@@ -677,16 +704,39 @@ fn update_game_details(
 }
 
 #[tauri::command]
-fn set_game_local_cover(
+async fn set_game_local_cover(
     app: AppHandle,
     state: State<'_, AppState>,
     game_id: String,
     image_path: String,
 ) -> Result<DetectedGame, String> {
     let covers_dir = resolve_covers_dir(&app)?;
-    update_stored_game(&app, &state, &game_id, |store| {
-        store.set_local_cover_file(&game_id, Path::new(&image_path), &covers_dir)
+    let db = Arc::clone(&state.db);
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut temp_store = {
+            let db_guard = lock_db(&db);
+            load_single_game_store(&db_guard, &game_id)?
+        };
+        let prepared = temp_store.set_local_cover_file(&game_id, Path::new(&image_path), &covers_dir)?;
+        let updated = {
+            let db_guard = lock_db(&db);
+            let mut latest = load_single_game_store(&db_guard, &game_id)?;
+            if let Some(slot) = latest.get_game_mut(&game_id) {
+                slot.cover_path = prepared.cover_path;
+                slot.custom_override = true;
+                slot.metadata_synced = true;
+                slot.updated_at = prepared.updated_at;
+            }
+            let final_game = latest.games.into_iter().next().ok_or_else(|| game_not_found(&game_id))?;
+            db_guard.upsert_game(&final_game)?;
+            final_game
+        };
+        let _ = app_handle.emit(GAME_UPDATED_EVENT, updated.clone());
+        Ok(updated)
     })
+    .await
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?
 }
 
 #[tauri::command]
@@ -743,6 +793,19 @@ fn set_game_genres(
 ) -> Result<DetectedGame, String> {
     update_stored_game(&app, &state, &game_id, |store| {
         store.set_custom_genres_in_lang(&game_id, &genres, current_language())
+    })
+}
+
+/// Sets or clears personal notes written on a game's sheet without freezing automatic sync.
+#[tauri::command]
+fn set_game_notes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    game_id: String,
+    notes: Option<String>,
+) -> Result<DetectedGame, String> {
+    update_stored_game(&app, &state, &game_id, |store| {
+        store.set_notes(&game_id, notes.as_deref())
     })
 }
 
@@ -864,7 +927,11 @@ fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             TRAY_MENU_SHOW_ID => show_main_window(app),
-            TRAY_MENU_QUIT_ID => app.exit(0),
+            TRAY_MENU_QUIT_ID => {
+                accounts::cancel_store_sign_in_browser();
+                signin_window::close_all(app);
+                app.exit(0);
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -1002,6 +1069,96 @@ fn export_theme(theme: Theme, path: String) -> Result<(), String> {
     export_theme_file(&theme, Path::new(&path))
 }
 
+/// Exports a portable, secret-free `.kanso-backup.json` snapshot of settings, smart collections,
+/// library curations, play sessions and installed user themes.
+#[tauri::command]
+async fn export_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<BackupSummary, String> {
+    let config = load_config(&app);
+    let themes_dir = resolve_themes_dir(&app)?;
+    let app_version = app.package_info().version.to_string();
+    let secret_keys = state.plugins.secret_setting_keys();
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || {
+        let db_guard = lock_db(&db);
+        export_backup_file(
+            Path::new(&path),
+            &app_version,
+            &config,
+            &db_guard,
+            &themes_dir,
+            &secret_keys,
+        )
+    })
+    .await
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?
+}
+
+/// Imports a `.kanso-backup.json` snapshot, preserving local API keys and custom folders while
+/// restoring themes, smart collections, library curations and deduplicated play sessions.
+#[tauri::command]
+async fn import_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<BackupImportReport, String> {
+    let config_path = resolve_config_path(&app)?;
+    let themes_dir = resolve_themes_dir(&app)?;
+    let active_lang = current_language();
+    let db = Arc::clone(&state.db);
+    let sync_generation = Arc::clone(&state.sync_generation);
+    let app_handle = app.clone();
+    let (import_report, all_games) = tauri::async_runtime::spawn_blocking(move || {
+        let mut db_guard = lock_db(&db);
+        sync_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let report = import_backup_file(
+            Path::new(&path),
+            &config_path,
+            &mut db_guard,
+            &themes_dir,
+            active_lang,
+        )?;
+        let all_games = db_guard.load_games().unwrap_or_default();
+        Ok::<(BackupImportReport, Vec<DetectedGame>), String>((report, all_games))
+    })
+    .await
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))??;
+
+    let saved_lang = import_report.config.lang().unwrap_or(FALLBACK_LANGUAGE);
+    apply_language(&app_handle, saved_lang);
+    state.plugins.wake_background_fill();
+    if !all_games.is_empty() {
+        let _ = app_handle.emit(GAMES_UPDATED_EVENT, &all_games);
+    }
+    Ok(import_report)
+}
+
+#[tauri::command]
+fn export_collections(
+    app: AppHandle,
+    path: String,
+    collections: Option<Vec<kanso_core::CustomCollection>>,
+) -> Result<usize, String> {
+    let list = collections
+        .map(sanitize_collections)
+        .unwrap_or_else(|| load_config(&app).collections);
+    export_collections_file(&list, Path::new(&path))
+}
+
+#[tauri::command]
+fn import_collections(app: AppHandle, path: String) -> Result<AppConfig, String> {
+    let config_path = resolve_config_path(&app)?;
+    let imported = import_collections_file(Path::new(&path))?;
+    let mut config = load_config(&app);
+    let mut combined = imported;
+    combined.extend(config.collections);
+    config.collections = sanitize_collections(combined);
+    config.save_to_file(&config_path)
+}
+
 /// Opens the themes folder in the file manager, so theme files can simply be dropped in.
 #[tauri::command]
 fn open_themes_folder(app: AppHandle) -> Result<(), String> {
@@ -1037,18 +1194,45 @@ fn open_game_folder(app: AppHandle, state: State<'_, AppState>, game_id: String)
 }
 
 fn launch_game_inner(app: &AppHandle, game: &DetectedGame) -> Result<(), String> {
+    let exe = game
+        .executable_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
+    let launch_args = game
+        .launch_args
+        .as_deref()
+        .map(split_launch_args)
+        .unwrap_or_default();
+
+    // Honor a custom `.exe` chosen by the user, custom launch arguments when an executable is
+    // known, and run installed Xbox / Battle.net binaries directly (where `launch_uri` is kept
+    // as the store/client product page for reinstallation).
+    let prefer_exe = game.custom_override
+        || !launch_args.is_empty()
+        || matches!(
+            game.platform,
+            kanso_core::GamePlatform::Xbox | kanso_core::GamePlatform::BattleNet
+        );
+    if prefer_exe {
+        if let Some(exe_path) = exe {
+            if Path::new(exe_path).is_file() {
+                return spawn_executable(exe_path, &launch_args);
+            }
+            if game.custom_override {
+                return Err(format!("{}: {exe_path}", T::ExeNotFound.s()));
+            }
+        }
+    }
+
     // Prefer protocol URI when available (Steam `steam://rungameid/{appid}`, Epic launcher URI)
-    if let Some(uri) = game.launch_uri.as_deref().filter(|u| !u.trim().is_empty()) {
+    if let Some(uri) = game.launch_uri.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
         match app.opener().open_url(uri, None::<&str>) {
             Ok(()) => return Ok(()),
             Err(uri_err) => {
-                if let Some(exe) = game
-                    .executable_path
-                    .as_deref()
-                    .filter(|p| !p.trim().is_empty())
-                {
-                    if Path::new(exe).is_file() {
-                        return spawn_executable(exe);
+                if let Some(exe_path) = exe {
+                    if Path::new(exe_path).is_file() {
+                        return spawn_executable(exe_path, &launch_args);
                     }
                 }
                 return Err(format!(
@@ -1060,26 +1244,27 @@ fn launch_game_inner(app: &AppHandle, game: &DetectedGame) -> Result<(), String>
         }
     }
 
-    if let Some(exe) = game
-        .executable_path
-        .as_deref()
-        .filter(|p| !p.trim().is_empty())
-    {
-        return spawn_executable(exe);
+    if let Some(exe_path) = exe {
+        return spawn_executable(exe_path, &launch_args);
     }
 
     Err(format!("{} \"{}\".", T::NoLaunchTarget.s(), game.title))
 }
 
-fn spawn_executable(exe_path: &str) -> Result<(), String> {
+fn spawn_executable(exe_path: &str, args: &[String]) -> Result<(), String> {
     let path = Path::new(exe_path);
     if !path.is_file() {
         return Err(format!("{}: {}", T::ExeNotFound.s(), path.display()));
     }
 
     let mut cmd = Command::new(path);
+    if !args.is_empty() {
+        cmd.args(args);
+    }
     if let Some(parent) = path.parent() {
-        cmd.current_dir(parent);
+        if !parent.as_os_str().is_empty() {
+            cmd.current_dir(parent);
+        }
     }
 
     cmd.spawn()
@@ -1169,6 +1354,7 @@ pub fn run() {
         // running once its own window is gone
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                accounts::cancel_store_sign_in_browser();
                 signin_window::close_all(window.app_handle());
             }
         })
@@ -1203,9 +1389,14 @@ pub fn run() {
             save_theme,
             delete_theme,
             export_theme,
+            export_backup,
+            import_backup,
+            export_collections,
+            import_collections,
             open_themes_folder,
             set_game_status,
             set_game_genres,
+            set_game_notes,
             open_game_folder,
             dlss::game_dlss,
             dlss::dlss_status,

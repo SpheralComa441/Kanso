@@ -31,9 +31,9 @@
   /* Page navigation tabs: defaults match Kanso's soft wave frame; themes override in `nav` */
   --tab-frame-color: var(--nav-page-color);
   --tab-frame-accent: var(--accent-color);
-  --tab-color: color-mix(in srgb, var(--tab-frame-color) 32%, var(--text-faint));
-  --tab-hover-color: var(--tab-frame-color);
-  --tab-active-color: color-mix(in srgb, var(--tab-frame-color) 52%, var(--text-muted));
+  --tab-color: color-mix(in srgb, var(--nav-page-color) 32%, var(--text-faint));
+  --tab-hover-color: var(--nav-page-color);
+  --tab-active-color: color-mix(in srgb, var(--nav-page-color) 52%, var(--text-muted));
   --tab-active-bg: color-mix(in srgb, var(--tab-frame-color) 7%, var(--bg-surface));
   --tab-radius: var(--radius-control);
   --tab-border-width: 1.5px;
@@ -109,12 +109,14 @@
 :root[data-scheme="light"] .text-sky-300 { color: #0369a1; }
 :root[data-scheme="light"] .text-blue-300 { color: #1d4ed8; }
 :root[data-scheme="light"] .text-indigo-300 { color: #4338ca; }
+:root[data-scheme="light"] .text-violet-300 { color: #6d28d9; }
 :root[data-scheme="light"] .text-fuchsia-300 { color: #a21caf; }
 :root[data-scheme="light"] .text-rose-300 { color: #be123c; }
 :root[data-scheme="light"] .text-green-300 { color: #15803d; }
 :root[data-scheme="light"] .text-emerald-300,
 :root[data-scheme="light"] .text-emerald-200 { color: #047857; }
 :root[data-scheme="light"] .text-amber-200 { color: #92400e; }
+:root[data-scheme="light"] .text-amber-300,
 :root[data-scheme="light"] .text-amber-400 { color: #b45309; }
 :root[data-scheme="light"] .text-red-200,
 :root[data-scheme="light"] .text-red-300 { color: #b91c1c; }

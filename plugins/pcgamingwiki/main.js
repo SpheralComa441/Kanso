@@ -55,8 +55,12 @@ function titleFromSteam(appId) {
   const reply = kanso.http.get(SITE + "/api/appid.php?appid=" + encodeURIComponent(appId));
   const target = /\/wiki\/([^?#]+)/.exec(reply.headers.location || "");
   if (reply.status < 300 || reply.status >= 400 || !target) return null;
-  const title = decodeURIComponent(target[1]).replace(/_/g, " ");
-  return /^(special|home)\b/i.test(title) ? null : title;
+  let decoded = target[1];
+  try {
+    decoded = decodeURIComponent(target[1]);
+  } catch (_) {}
+  const title = decoded.replace(/_/g, " ").trim();
+  return /^(?:home$|special:)/i.test(title) ? null : title;
 }
 
 // Source text of the page with this title; null when the wiki has no such page.
@@ -68,26 +72,75 @@ function pageSource(title) {
   return { title: page.title || title, text: String(slot.content || slot["*"] || "") };
 }
 
+// Finds the body of the first {{Template ...}} block using brace-depth counting so nested
+// templates (like {{term|pillarboxed}}) inside notes never cut the outer template short.
+function extractTemplateBody(text, template) {
+  const start = new RegExp("\\{\\{\\s*" + template + "\\s*[\\n|]", "i").exec(text);
+  if (!start) return null;
+  const bodyStart = start.index + 2;
+  let depth = 1;
+  let i = bodyStart;
+  const limit = Math.min(text.length, bodyStart + 12000);
+  while (i < limit - 1) {
+    const pair = text.slice(i, i + 2);
+    if (pair === "{{") {
+      depth++;
+      i += 2;
+      continue;
+    }
+    if (pair === "}}") {
+      depth--;
+      if (depth === 0) return text.slice(bodyStart, i);
+      i += 2;
+      continue;
+    }
+    i++;
+  }
+  return text.slice(bodyStart, limit);
+}
+
 // "name = value" pairs of the first {{Template ...}} block of the page.
 function templateParams(text, template) {
-  const start = new RegExp("\\{\\{\\s*" + template + "\\s*[\\n|]", "i").exec(text);
-  if (!start) return {};
-  const rest = text.slice(start.index + 2);
-  // Usually one parameter per line and the closing braces on their own line
-  const end = /\n\}\}/.exec(rest) || /\}\}/.exec(rest);
-  const block = end ? rest.slice(0, end.index) : rest.slice(0, 6000);
-  const params = {};
-  const pair = /\|\s*([^=\n|{}\[\]]+?)\s*=[ \t]*([^\n|{}\[\]]*)/g;
-  let match;
-  while ((match = pair.exec(block)) !== null) {
-    const name = match[1].toLowerCase();
-    if (!(name in params)) params[name] = match[2].trim().toLowerCase();
+  const rawBlock = extractTemplateBody(text, template);
+  if (!rawBlock) return {};
+  const cleaned = rawBlock
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<ref\b[^>]*>[\s\S]*?<\/ref>/gi, "")
+    .replace(/<ref\b[^>]*\/\s*>/gi, "");
+  const params = Object.create(null);
+  let depth = 0;
+  let segmentStart = -1;
+  const pushSegment = (segment) => {
+    const eq = segment.indexOf("=");
+    if (eq <= 0) return;
+    const name = segment.slice(0, eq).trim().toLowerCase();
+    const val = segment.slice(eq + 1).trim().toLowerCase();
+    if (name && !(name in params)) params[name] = val;
+  };
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    const two = cleaned.slice(i, i + 2);
+    if (two === "{{" || two === "[[") {
+      depth++;
+      i++;
+      continue;
+    }
+    if ((two === "}}" || two === "]]") && depth > 0) {
+      depth--;
+      i++;
+      continue;
+    }
+    if (ch === "|" && depth === 0) {
+      if (segmentStart !== -1) pushSegment(cleaned.slice(segmentStart, i));
+      segmentStart = i + 1;
+    }
   }
+  if (segmentStart !== -1) pushSegment(cleaned.slice(segmentStart));
   return params;
 }
 
 function facts(text) {
-  const cache = {};
+  const cache = Object.create(null);
   return FACTS.map((fact) => {
     const params = cache[fact.template] || (cache[fact.template] = templateParams(text, fact.template));
     const value = VALUES[params[fact.param]];

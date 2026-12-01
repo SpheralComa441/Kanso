@@ -51,6 +51,18 @@ jobs:
             exit 1
           fi
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const tauri = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8")).version;
+            const appCargo = fs.readFileSync("src-tauri/Cargo.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+            const coreCargo = fs.readFileSync("src-tauri/crates/kanso-core/Cargo.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+            const versions = { pkg, tauri, appCargo, coreCargo };
+            if (new Set(Object.values(versions)).size !== 1) {
+              console.error("::error::Version mismatch across manifests:", versions);
+              process.exit(1);
+            }
+          '
           tag="v$version"
           state=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           if [ "$state" = "false" ]; then
@@ -62,13 +74,16 @@ jobs:
           echo "previous_draft=$state" >> "$GITHUB_OUTPUT"
 
       - name: Install frontend dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
-      - name: Run core unit tests on Windows
-        run: cargo test -p kanso-core --manifest-path src-tauri/Cargo.toml
+      - name: Run workspace unit tests on Windows
+        run: cargo test --workspace --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri Windows installers (.exe & .msi)
-        run: npx tauri build
+        shell: bash
+        run: |
+          rm -rf src-tauri/target/release/bundle
+          npx tauri build -- --locked
 
       - name: Collect the installers and their SHA-256 sums
         shell: bash
@@ -87,6 +102,10 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           awk -v heading="## $VERSION" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for ## $VERSION."
+            exit 1
+          fi
           cat >> notes.md <<'EOF'
 
           ### Installing

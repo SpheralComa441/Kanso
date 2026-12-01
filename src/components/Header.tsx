@@ -63,6 +63,8 @@ interface HeaderProps {
   /** Commands of the enabled plugins; the menu is hidden when there are none. */
   pluginCommands: PluginCommandEntry[];
   onRunPluginCommand: (command: PluginCommandEntry) => void;
+  /** Opens the Ctrl+K quick command palette. */
+  onOpenPalette: () => void;
 }
 
 interface PluginMenuProps {
@@ -82,13 +84,16 @@ function PluginMenu({ commands, onRun }: PluginMenuProps) {
       if (!rootRef.current?.contains(e.target as Node)) setIsOpen(false);
     };
     const closeOnEscape = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsOpen(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setIsOpen(false);
+      }
     };
     window.addEventListener("pointerdown", closeOnOutside);
-    window.addEventListener("keydown", closeOnEscape);
+    window.addEventListener("keydown", closeOnEscape, true);
     return () => {
       window.removeEventListener("pointerdown", closeOnOutside);
-      window.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("keydown", closeOnEscape, true);
     };
   }, [isOpen]);
 
@@ -245,6 +250,7 @@ export function Header({
   onOpenUpdate,
   pluginCommands,
   onRunPluginCommand,
+  onOpenPalette,
 }: HeaderProps) {
   const { t } = useI18n();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -309,8 +315,22 @@ export function Header({
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder={t("header.searchPlaceholder")}
-            className="w-full rounded-lg border border-oled-border bg-oled-surface py-1.5 pl-9 pr-3 text-sm text-zinc-100 placeholder-zinc-500 transition-colors focus:border-accent/60 focus:outline-none"
+            className={`w-full rounded-lg border border-oled-border bg-oled-surface py-1.5 pl-9 ${
+              searchQuery ? "pr-3" : "pr-16"
+            } text-sm text-zinc-100 placeholder-zinc-500 transition-colors focus:border-accent/60 focus:outline-none`}
           />
+          {!searchQuery && (
+            <button
+              id="open-command-palette-button"
+              type="button"
+              onClick={onOpenPalette}
+              title={t("palette.openHint")}
+              aria-label={t("palette.openHint")}
+              className="absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-1 rounded border border-oled-border bg-oled-elevated/80 px-1.5 py-0.5 font-mono text-2xs text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100 sm:inline-flex"
+            >
+              <span>Ctrl K</span>
+            </button>
+          )}
         </div>
 
         {/* Actions */}

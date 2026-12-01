@@ -239,6 +239,12 @@ pub struct DetectedGame {
     /// family sharing.
     #[serde(default)]
     pub is_family_shared: bool,
+    /// Personal notes written by the user on the game's sheet (Markdown-friendly plain text).
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// Optional command-line arguments passed when Kanso spawns the game's executable directly.
+    #[serde(default)]
+    pub launch_args: Option<String>,
     /// Last metadata/cover update timestamp in ms (also used for UI image cache busting).
     #[serde(default)]
     pub updated_at: u64,
@@ -291,6 +297,8 @@ impl DetectedGame {
             custom_genres: Vec::new(),
             version: None,
             is_family_shared: false,
+            notes: None,
+            launch_args: None,
             updated_at: now_timestamp_ms(),
         }
     }
@@ -405,6 +413,108 @@ pub struct GameManualUpdate {
     pub short_description: Option<String>,
     pub genres: Vec<String>,
     pub is_favorite: Option<bool>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub launch_args: Option<String>,
+}
+
+/// Longest personal note stored for a single game (in Unicode scalar values).
+pub const MAX_GAME_NOTES_CHARS: usize = 8_000;
+/// Longest custom command-line argument string stored for a single game.
+pub const MAX_LAUNCH_ARGS_CHARS: usize = 400;
+/// Maximum number of individual arguments produced by [`split_launch_args`].
+pub const MAX_LAUNCH_ARGS_COUNT: usize = 32;
+
+/// Normalizes personal notes written on a game's sheet: keeps line breaks and tabs, strips
+/// other control characters, trims outer whitespace and caps length.
+pub fn sanitize_game_notes(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let cleaned: String = normalized
+        .trim()
+        .chars()
+        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+        .take(MAX_GAME_NOTES_CHARS)
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Normalizes a game's custom launch argument string: single-line, no control characters,
+/// capped at [`MAX_LAUNCH_ARGS_CHARS`].
+pub fn sanitize_launch_args(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_LAUNCH_ARGS_CHARS)
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Splits a custom launch argument string into discrete argv items for `std::process::Command`
+/// without ever invoking a shell. Supports `"..."` (with `\"` and `\\` escapes) and `'...'`.
+pub fn split_launch_args(raw: &str) -> Vec<String> {
+    let Some(clean) = sanitize_launch_args(Some(raw)) else {
+        return Vec::new();
+    };
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = clean.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some('"') => {
+                if ch == '\\' {
+                    if let Some(&next @ ('"' | '\\')) = chars.peek() {
+                        current.push(next);
+                        chars.next();
+                    } else {
+                        current.push('\\');
+                    }
+                } else if ch == '"' {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            Some(_) => unreachable!(),
+            None => {
+                if ch.is_whitespace() {
+                    if in_token {
+                        args.push(std::mem::take(&mut current));
+                        in_token = false;
+                        if args.len() >= MAX_LAUNCH_ARGS_COUNT {
+                            return args;
+                        }
+                    }
+                } else if ch == '"' || ch == '\'' {
+                    in_token = true;
+                    quote = Some(ch);
+                } else {
+                    in_token = true;
+                    current.push(ch);
+                }
+            }
+        }
+    }
+
+    if in_token && args.len() < MAX_LAUNCH_ARGS_COUNT {
+        args.push(current);
+    }
+    args
 }
 
 /// Aggregated result of a full library scan across every supported store and the custom folders.
@@ -421,4 +531,40 @@ pub struct ScanReport {
 pub struct SourceScanOutput {
     pub games: Vec<DetectedGame>,
     pub warnings: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_quoted_and_escaped_launch_arguments_without_shell_expansion() {
+        assert!(split_launch_args("   \n\t ").is_empty());
+        assert_eq!(
+            split_launch_args(r#"-dx12 -windowed --mod-dir "D:\My Mods\Pack 1" 'single arg' --name="A \"B\" C""#),
+            vec![
+                "-dx12",
+                "-windowed",
+                "--mod-dir",
+                r"D:\My Mods\Pack 1",
+                "single arg",
+                r#"--name=A "B" C"#,
+            ]
+        );
+        // Shell metacharacters stay literal argv tokens rather than executing commands
+        assert_eq!(
+            split_launch_args("-novid && calc.exe | echo $PATH"),
+            vec!["-novid", "&&", "calc.exe", "|", "echo", "$PATH"]
+        );
+    }
+
+    #[test]
+    fn sanitizes_notes_preserving_newlines_and_stripping_control_chars() {
+        assert_eq!(sanitize_game_notes(None), None);
+        assert_eq!(sanitize_game_notes(Some("   \n\r\n  ")), None);
+        assert_eq!(
+            sanitize_game_notes(Some("  # Build\r\n- Spada\u{0007} +10\r\n- Scudo  ")),
+            Some("# Build\n- Spada +10\n- Scudo".to_string())
+        );
+    }
 }

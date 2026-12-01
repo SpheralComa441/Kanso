@@ -24,7 +24,8 @@ use crate::browser_signin::{Listener, Wait};
 use crate::signin_window::{self, Outcome};
 use crate::{resolve_app_data_dir, AppState, SharedDb, GAMES_REMOVED_EVENT, GAMES_UPDATED_EVENT};
 use kanso_core::accounts::{
-    authorization_code_in, AccountStore, StoreAccount, StoreError, SESSION_IN_WINDOW_PROFILE,
+    authorization_code_in, AccountStore, AccountSummary, StoreAccount, StoreError,
+    SESSION_IN_WINDOW_PROFILE,
 };
 use kanso_core::battlenet_account::{self, BattleNetFlow};
 use kanso_core::ea_account::{EaApi, EaFlow};
@@ -121,16 +122,20 @@ fn account_store(app: &AppHandle) -> Result<AccountStore, String> {
     Ok(AccountStore::new(&resolve_app_data_dir(app)?))
 }
 
-fn info_of(accounts: &AccountStore, store: &Store) -> StoreAccountInfo {
-    let summary = accounts.summaries().into_iter().find(|summary| summary.platform == store.platform);
+fn info_of_from(summaries: &[AccountSummary], store: &Store) -> StoreAccountInfo {
+    let summary = summaries.iter().find(|summary| summary.platform == store.platform);
     StoreAccountInfo {
         platform: store.platform.to_string(),
         method: store.method,
         connected: summary.is_some(),
-        needs_sign_in: summary.as_ref().is_some_and(|summary| summary.needs_sign_in),
-        library: summary.as_ref().and_then(|_| library_notes().as_ref()?.get(store.platform).cloned()),
-        display_name: summary.map(|summary| summary.display_name).filter(|name| !name.is_empty()),
+        needs_sign_in: summary.is_some_and(|summary| summary.needs_sign_in),
+        library: summary.and_then(|_| library_notes().as_ref()?.get(store.platform).cloned()),
+        display_name: summary.map(|summary| summary.display_name.clone()).filter(|name| !name.is_empty()),
     }
+}
+
+fn info_of(accounts: &AccountStore, store: &Store) -> StoreAccountInfo {
+    info_of_from(&accounts.summaries(), store)
 }
 
 /// What the last reading of each account's library found (see [`StoreAccountInfo::library`]).
@@ -300,7 +305,8 @@ fn read_recently(store: &Store) -> bool {
 #[tauri::command]
 pub(crate) fn list_store_accounts(app: AppHandle) -> Result<Vec<StoreAccountInfo>, String> {
     let accounts = account_store(&app)?;
-    Ok(STORES.iter().map(|store| info_of(&accounts, store)).collect())
+    let summaries = accounts.summaries();
+    Ok(STORES.iter().map(|store| info_of_from(&summaries, store)).collect())
 }
 
 /// Opens the store's own sign-in page in the browser. The address is built here, never taken
@@ -359,6 +365,14 @@ static BROWSER_SIGN_IN_RUNNING: AtomicBool = AtomicBool::new(false);
 /// Set by the interface when the user gives up on the sign-in under way.
 static BROWSER_SIGN_IN_CANCELLED: AtomicBool = AtomicBool::new(false);
 
+struct BrowserSignInGuard;
+
+impl Drop for BrowserSignInGuard {
+    fn drop(&mut self) {
+        BROWSER_SIGN_IN_RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Opens Microsoft's own sign-in page in the user's browser and waits for Microsoft to send
 /// the browser back to Kanso, on this PC, with the authorization code (or for the user to
 /// give up). The password is typed on Microsoft's page, in the user's browser: it never
@@ -369,13 +383,15 @@ pub(crate) async fn store_sign_in_browser(app: AppHandle, platform: String) -> R
     if BROWSER_SIGN_IN_RUNNING.swap(true, Ordering::SeqCst) {
         return Err(T::SignInWindowBusy.s().to_string());
     }
+    let guard = BrowserSignInGuard;
     BROWSER_SIGN_IN_CANCELLED.store(false, Ordering::SeqCst);
     let background = app.clone();
-    let outcome = tauri::async_runtime::spawn_blocking(move || sign_in_with_browser(&background, store))
-        .await
-        .map_err(|e| format!("{}: {e}", T::SignInFailed.s()));
-    BROWSER_SIGN_IN_RUNNING.store(false, Ordering::SeqCst);
-    outcome?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        sign_in_with_browser(&background, store)
+    })
+    .await
+    .map_err(|e| format!("{}: {e}", T::SignInFailed.s()))?
 }
 
 /// The user gave up on the sign-in they started in the browser: Kanso stops listening.
@@ -411,6 +427,9 @@ fn sign_in_with_browser(app: &AppHandle, store: &'static Store) -> Result<Window
     // Signing in to Xbox Live is part of the sign-in: an account Xbox Live refuses (no Xbox
     // profile) has no library to read
     let identity = api.identity(&session).map_err(code_failure)?;
+    if BROWSER_SIGN_IN_CANCELLED.load(Ordering::SeqCst) {
+        return Ok(WindowSignIn { signed_in: false, account: info_of(&accounts, store), note: None });
+    }
     accounts.save(
         store.platform,
         &StoreAccount {
@@ -525,10 +544,14 @@ pub(crate) fn store_sign_out(app: AppHandle, platform: String) -> Result<(), Str
         .ok_or_else(|| T::StoreNotSupported.s().to_string())?;
     let data_dir = resolve_app_data_dir(&app)?;
     AccountStore::new(&data_dir).remove(store.platform)?;
-    if store.method == Method::Window {
-        signin_window::close(&app, store.slug);
-        signin_window::remove_profile(&data_dir, store.slug);
-        window_syncs().get_or_insert_with(HashMap::new).remove(store.slug);
+    match store.method {
+        Method::Window => {
+            signin_window::close(&app, store.slug);
+            signin_window::remove_profile(&data_dir, store.slug);
+            window_syncs().get_or_insert_with(HashMap::new).remove(store.slug);
+        }
+        Method::Browser => cancel_store_sign_in_browser(),
+        Method::Code => {}
     }
     library_notes().get_or_insert_with(HashMap::new).remove(store.platform);
     let _ = app.emit(ACCOUNTS_CHANGED_EVENT, ());
@@ -568,6 +591,7 @@ pub(crate) fn sync_store_accounts(app: &AppHandle, db: &SharedDb, on_added: &dyn
         return;
     };
     let accounts = AccountStore::new(&data_dir);
+    let notes_before = library_notes().clone();
     for store in STORES {
         let outcome = match store.platform {
             EPIC => sync_epic_account(&accounts, db, on_added),
@@ -585,6 +609,9 @@ pub(crate) fn sync_store_accounts(app: &AppHandle, db: &SharedDb, on_added: &dyn
             Err(StoreError::Unreachable) => {}
             Err(StoreError::Unexpected(detail)) => eprintln!("Kanso: {}: {detail}", store.name),
         }
+    }
+    if *library_notes() != notes_before {
+        let _ = app.emit(ACCOUNTS_CHANGED_EVENT, ());
     }
 }
 
@@ -611,7 +638,7 @@ fn sync_epic_account(
         refresh_token: session.refresh_token.clone(),
         connected_at: account.connected_at,
     };
-    if accounts.save(EPIC, &renewed).is_err() {
+    if !matches!(accounts.save_if_same_session(EPIC, account.connected_at, &renewed), Ok(true)) {
         return Ok(());
     }
 
@@ -629,6 +656,15 @@ fn sync_epic_account(
             on_added(&step.added);
         }
         if step.remaining == 0 {
+            if let Some(store) = STORES.iter().find(|store| store.platform == EPIC) {
+                let epic_games = crate::lock_db(db)
+                    .load_games()
+                    .unwrap_or_default()
+                    .iter()
+                    .filter(|game| game.platform.as_str() == EPIC)
+                    .count();
+                note_library(store, epic_games);
+            }
             return Ok(());
         }
         std::thread::sleep(CATALOG_PAUSE);
@@ -645,9 +681,10 @@ fn sync_gog_account(
         return Ok(());
     };
     let api = GogApi::new();
+    let connected_at = account.connected_at;
     let session = api.refresh(&account.refresh_token)?;
     let renewed = StoreAccount { refresh_token: session.refresh_token.clone(), ..account };
-    if accounts.save(GOG, &renewed).is_err() {
+    if !matches!(accounts.save_if_same_session(GOG, connected_at, &renewed), Ok(true)) {
         return Ok(());
     }
 
@@ -670,10 +707,11 @@ fn sync_xbox_account(
         return Ok(());
     };
     let api = xbox_api();
+    let connected_at = account.connected_at;
     let session = api.refresh(&account.refresh_token)?;
     // Renewing may replace the token: the new one has to be kept before anything else
     let renewed = StoreAccount { refresh_token: session.refresh_token.clone(), ..account };
-    if accounts.save(XBOX, &renewed).is_err() {
+    if !matches!(accounts.save_if_same_session(XBOX, connected_at, &renewed), Ok(true)) {
         return Ok(());
     }
 
@@ -699,11 +737,12 @@ fn sync_ubisoft_account(
     let kept = UbisoftSession::from_kept(&account.refresh_token)
         .ok_or_else(|| StoreError::Refused("the saved session cannot be read".into()))?;
     let api = ubisoft_api();
+    let connected_at = account.connected_at;
     let session = if kept.renewable() {
         let session = api.renew(&kept)?;
         // Renewing replaced the ticket: the new one has to be kept before anything else
         let renewed = StoreAccount { refresh_token: session.to_kept(), ..account };
-        if accounts.save(UBISOFT, &renewed).is_err() {
+        if !matches!(accounts.save_if_same_session(UBISOFT, connected_at, &renewed), Ok(true)) {
             return Ok(());
         }
         session

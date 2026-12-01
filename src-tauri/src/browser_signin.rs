@@ -43,9 +43,22 @@ pub(crate) struct Listener {
 impl Listener {
     /// Listens on `port`, on this PC only. `None`: another program holds the port.
     pub(crate) fn on(port: u16) -> Option<Self> {
-        // `localhost` is the one or the other, as the browser pleases
+        // `localhost` resolves to IPv6 or IPv4 as the browser pleases: if another process holds
+        // `[::1]:port`, treat the port as busy rather than letting the browser talk to it.
         let v4 = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).ok()?;
-        let v6 = TcpListener::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, port))).ok();
+        let bound_port = v4.local_addr().ok()?.port();
+        let v6 = match TcpListener::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, bound_port))) {
+            Ok(listener) => Some(listener),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                return None;
+            }
+            Err(_) => None,
+        };
         let sockets: Vec<TcpListener> = std::iter::once(v4).chain(v6).collect();
         for socket in &sockets {
             socket.set_nonblocking(true).ok()?;
@@ -73,7 +86,7 @@ impl Listener {
             for socket in &self.sockets {
                 if let Ok((stream, _)) = socket.accept() {
                     if let Some(answer) = serve(stream, read) {
-                        self.linger(read);
+                        self.linger(read, cancel);
                         return Wait::Answered(answer);
                     }
                 }
@@ -85,9 +98,9 @@ impl Listener {
     /// Stays a moment longer after the answer: a browser that did not get the page the first
     /// time (it opens more than one connection, and may ask twice) asks again, and would
     /// otherwise find nobody and show an error over a sign-in that went through.
-    fn linger<T>(&self, read: Reader<'_, T>) {
+    fn linger<T>(&self, read: Reader<'_, T>, cancel: &AtomicBool) {
         let until = Instant::now() + LINGER;
-        while Instant::now() < until {
+        while Instant::now() < until && !cancel.load(Ordering::SeqCst) {
             for socket in &self.sockets {
                 if let Ok((stream, _)) = socket.accept() {
                     let _ = serve(stream, read);

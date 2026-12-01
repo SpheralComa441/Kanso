@@ -165,7 +165,20 @@ export function EmulatorsSettings({ settings, onChange, onError }: EmulatorsSett
                   {row.addedByUser && (
                     <button
                       type="button"
-                      onClick={() => onChange(settings.filter((s) => s.id !== row.id))}
+                      onClick={() => {
+                        const autoDetected = found.some(
+                          (emulator) => emulator.id === row.id && !emulator.addedByUser
+                        );
+                        if (
+                          autoDetected &&
+                          setting &&
+                          (setting.folders.length > 0 || setting.args.trim())
+                        ) {
+                          update(row.id, (s) => ({ ...s, exePath: "", name: "" }));
+                        } else {
+                          onChange(settings.filter((s) => s.id !== row.id));
+                        }
+                      }}
                       aria-label={t("settings.emulatorRemove", { name: row.name })}
                       title={t("settings.emulatorRemove", { name: row.name })}
                       className="shrink-0 rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-300"
@@ -192,6 +205,7 @@ export function EmulatorsSettings({ settings, onChange, onError }: EmulatorsSett
                       <label className="space-y-1 text-2xs text-zinc-400">
                         <span>{t("settings.emulatorExtensions")}</span>
                         <input
+                          key={row.id}
                           data-emulator-extensions={row.id}
                           defaultValue={(setting?.extensions ?? []).join(", ")}
                           placeholder={t("settings.emulatorExtensionsHint")}

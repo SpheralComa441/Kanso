@@ -73,6 +73,10 @@ export interface DetectedGame {
   version: string | null;
   /** A Steam game on this PC that belongs to someone else's account (family sharing). */
   isFamilyShared: boolean;
+  /** Personal notes written on the game's sheet (Markdown-friendly plain text). */
+  notes: string | null;
+  /** Optional command-line arguments passed when Kanso spawns the game's executable directly. */
+  launchArgs: string | null;
   updatedAt: number;
 }
 
@@ -246,6 +250,39 @@ export interface GameManualUpdate {
   shortDescription: string | null;
   genres: string[];
   isFavorite?: boolean;
+  notes?: string | null;
+  launchArgs?: string | null;
+}
+
+/** Sort order for the library grid and smart collections. */
+export type LibrarySort = "title" | "recent" | "playtime" | "launches" | "achievements";
+
+/** A saved smart collection (dynamic filter + optional sort) stored in `config.json`. */
+export interface CustomCollection {
+  id: string;
+  name: string;
+  collection: "all" | "favorites" | "recent" | "notInstalled" | "hidden";
+  platform: string | null;
+  genre: string | null;
+  tag: string | null;
+  status: string | null;
+  query: string;
+  sort: LibrarySort | null;
+}
+
+export interface BackupSummary {
+  gamesCount: number;
+  sessionsCount: number;
+  themesCount: number;
+  collectionsCount: number;
+}
+
+export interface BackupImportReport {
+  gamesImported: number;
+  sessionsImported: number;
+  themesImported: number;
+  collectionsImported: number;
+  config: AppConfig;
 }
 
 export interface ScanReport {
@@ -308,6 +345,10 @@ export interface AppConfig {
   checkForUpdates: boolean;
   /** A release version (`X.Y.Z`) the user chose to skip until a newer one comes out. */
   skippedUpdateVersion: string | null;
+  /** Saved smart collections (dynamic filters + optional sort) shown in the side panel. */
+  collections: CustomCollection[];
+  /** Whether connected gamepads/controllers can navigate the launcher UI. */
+  gamepadNavigation: boolean;
 }
 
 /** Which Windows installer package an update uses, matching how Kanso was installed. */
@@ -666,6 +707,12 @@ export interface ThemeCategories {
   platforms: boolean;
 }
 
+/** How a theme configures the library's default sort order and sort selector. */
+export interface ThemeLibrary {
+  defaultSort: LibrarySort;
+  showSort: boolean;
+}
+
 /** A tab of the Store page. */
 export type StoreTab = "all" | "picks" | "liked" | DealStore;
 
@@ -822,6 +869,7 @@ export interface Theme {
   home: ThemeHome;
   nav: ThemeNav;
   categories: ThemeCategories;
+  library: ThemeLibrary;
   store: ThemeStore;
   news: ThemeNews;
   fontFiles: ThemeFontFile[];

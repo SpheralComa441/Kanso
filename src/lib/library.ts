@@ -1,4 +1,10 @@
-import type { DetectedGame, GameStatus, GameSource } from "../types/game";
+import type {
+  CustomCollection,
+  DetectedGame,
+  GameSource,
+  GameStatus,
+  LibrarySort,
+} from "../types/game";
 import { PLATFORM_ORDER, sourceOf } from "./platforms";
 
 /**
@@ -261,6 +267,50 @@ export function countLibrary(
   return counts;
 }
 
+export const LIBRARY_SORTS: readonly LibrarySort[] = [
+  "title",
+  "recent",
+  "playtime",
+  "launches",
+  "achievements",
+];
+
+/**
+ * Cross-language canonical genre alias groups so saved Smart Collections keep matching games
+ * even after switching the launcher's UI language (`it` ↔ `en` ↔ `es` ↔ `ru`).
+ */
+const GENRE_ALIAS_GROUPS: readonly (readonly string[])[] = [
+  ["azione", "action", "acción", "accion", "экшен"],
+  ["avventura", "adventure", "aventura", "приключения"],
+  ["gdr", "rpg", "giochi di ruolo", "rol", "ролевые игры"],
+  ["strategia", "strategy", "estrategia", "стратегии"],
+  ["simulazione", "simulation", "simulación", "simulacion", "симуляторы"],
+  ["sport", "sports", "deportes", "спорт"],
+  ["corse", "racing", "carreras", "гонки"],
+  ["indie", "инди"],
+  ["rompicapo", "puzzle", "puzles", "головоломки"],
+  ["sparatutto", "shooter", "disparos", "шутеры"],
+  ["piattaforme", "platform", "platformer", "plataformas", "платформеры"],
+  ["picchiaduro", "fighting", "lucha", "файтинги"],
+  ["gestionale", "management", "gestión", "gestion"],
+];
+
+const GENRE_CANONICAL_MAP: ReadonlyMap<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (const group of GENRE_ALIAS_GROUPS) {
+    const canonical = group[0];
+    for (const alias of group) {
+      map.set(alias, canonical);
+    }
+  }
+  return map;
+})();
+
+export function canonicalGenreKey(raw: string): string {
+  const key = genreKey(raw);
+  return GENRE_CANONICAL_MAP.get(key) ?? key;
+}
+
 /**
  * The games the current view shows. `installedOnly` is the user's global switch: it leaves
  * out what is not on disk everywhere except in the collection made of exactly those games
@@ -270,11 +320,14 @@ export function applyLibraryFilters(
   games: DetectedGame[],
   filters: LibraryFilters,
   searchQuery: string,
-  installedOnly: boolean
+  installedOnly: boolean,
+  sort: LibrarySort = "title",
+  locale = "it"
 ): DetectedGame[] {
   const q = searchQuery.trim().toLowerCase();
   const wantHidden = filters.collection === "hidden";
   const scope = libraryScope(filters.collection, installedOnly);
+  const wantGenreCanon = filters.genre ? canonicalGenreKey(filters.genre) : null;
 
   const matching = games.filter((g) => {
     if (g.isHidden !== wantHidden) return false;
@@ -284,8 +337,10 @@ export function applyLibraryFilters(
     if (filters.platform && sourceOf(g) !== filters.platform) return false;
     if (filters.status && g.status !== filters.status) return false;
     if (
-      filters.genre &&
-      !g.genres.some((genre) => genreKey(genre) === filters.genre)
+      wantGenreCanon &&
+      !g.genres.some(
+        (genre) => genreKey(genre) === filters.genre || canonicalGenreKey(genre) === wantGenreCanon
+      )
     ) {
       return false;
     }
@@ -297,23 +352,116 @@ export function applyLibraryFilters(
       g.title.toLowerCase().includes(q) ||
       g.cleanTitle.toLowerCase().includes(q) ||
       g.genres.some((genre) => genre.toLowerCase().includes(q)) ||
-      g.tags.some((tag) => tag.toLowerCase().includes(q))
+      g.tags.some((tag) => tag.toLowerCase().includes(q)) ||
+      (g.notes !== null && g.notes.toLowerCase().includes(q))
     );
   });
 
-  if (filters.collection === "recent") {
-    // Most recently played first
-    matching.sort((a, b) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0));
+  // In the "recent" slice, default to recent order unless the user chose another explicit sort
+  const effectiveSort: LibrarySort =
+    filters.collection === "recent" && sort === "title" ? "recent" : sort;
+  return sortGames(matching, effectiveSort, locale);
+}
+
+export function sortGames(
+  games: DetectedGame[],
+  sort: LibrarySort,
+  locale = "it"
+): DetectedGame[] {
+  const byTitle = (a: DetectedGame, b: DetectedGame) =>
+    a.title.toLowerCase().localeCompare(b.title.toLowerCase(), locale) ||
+    a.id.localeCompare(b.id);
+
+  const copy = [...games];
+  switch (sort) {
+    case "recent":
+      return copy.sort((a, b) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0) || byTitle(a, b));
+    case "playtime":
+      return copy.sort(
+        (a, b) => (b.playtimeMinutes ?? -1) - (a.playtimeMinutes ?? -1) || byTitle(a, b)
+      );
+    case "launches":
+      return copy.sort(
+        (a, b) =>
+          b.playCount - a.playCount ||
+          (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0) ||
+          byTitle(a, b)
+      );
+    case "achievements":
+      return copy.sort((a, b) => {
+        const aUnl = a.achievementsUnlocked ?? -1;
+        const bUnl = b.achievementsUnlocked ?? -1;
+        if (bUnl !== aUnl) return bUnl - aUnl;
+        const aRatio = (a.achievementsTotal ?? 0) > 0 ? (a.achievementsUnlocked ?? 0) / a.achievementsTotal! : -1;
+        const bRatio = (b.achievementsTotal ?? 0) > 0 ? (b.achievementsUnlocked ?? 0) / b.achievementsTotal! : -1;
+        if (bRatio !== aRatio) return bRatio - aRatio;
+        return byTitle(a, b);
+      });
+    case "title":
+    default:
+      return copy.sort(byTitle);
   }
-  return matching;
 }
 
 export function sortGamesByTitle(games: DetectedGame[]): DetectedGame[] {
-  return [...games].sort(
-    (a, b) =>
-      a.title.toLowerCase().localeCompare(b.title.toLowerCase()) ||
-      a.id.localeCompare(b.id)
-  );
+  return sortGames(games, "title");
+}
+
+/** Converts a saved `CustomCollection` into `LibraryFilters` for the filter bar. */
+export function filtersFromCollection(col: CustomCollection): LibraryFilters {
+  const validStatus = GAME_STATUSES.includes(col.status as GameStatus)
+    ? (col.status as GameStatus)
+    : null;
+  return {
+    collection: col.collection,
+    platform: (col.platform as GameSource | null) ?? null,
+    genre: col.genre ? genreKey(col.genre) : null,
+    tag: col.tag ? genreKey(col.tag) : null,
+    status: validStatus,
+  };
+}
+
+/** Counts how many games currently match a saved Smart Collection. */
+export function countSmartCollection(
+  games: DetectedGame[],
+  emulatedGames: DetectedGame[],
+  allGames: DetectedGame[],
+  col: CustomCollection,
+  installedOnly: boolean
+): number {
+  const filters = filtersFromCollection(col);
+  const includesEmulated =
+    filters.platform === null &&
+    (filters.collection === "favorites" || filters.status !== null);
+  const pool =
+    filters.platform === "emulator"
+      ? emulatedGames
+      : includesEmulated
+        ? allGames
+        : games;
+  const matched = applyLibraryFilters(pool, filters, col.query, installedOnly, "title");
+  if (col.status === "none") {
+    return matched.filter((g) => g.status === null).length;
+  }
+  return matched.length;
+}
+
+/** Generates a clean slug id for a newly created Smart Collection. */
+export function slugifyCollectionId(name: string, existingIds: readonly string[]): string {
+  const base =
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 44) || "collection";
+  const safeBase = base === "constructor" ? "collection" : base;
+  if (!existingIds.includes(safeBase)) return safeBase;
+  let suffix = 2;
+  while (existingIds.includes(`${safeBase}-${suffix}`)) {
+    suffix += 1;
+  }
+  return `${safeBase}-${suffix}`;
 }
 
 /** Reads a small per-device UI preference; never throws (private mode, blocked storage). */

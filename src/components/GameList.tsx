@@ -309,12 +309,12 @@ export function GameList({
       ) : (
         <div className="overflow-hidden rounded-xl border border-oled-border bg-oled-surface/50">
           <ul
-            className="divide-y divide-oled-border"
             ref={windowed.containerRef as React.Ref<HTMLUListElement>}
             style={windowed.style}
             data-total={games.length}
           >
-            {games.slice(windowed.start, windowed.end).map((game) => {
+            {games.slice(windowed.start, windowed.end).map((game, offset) => {
+              const isLast = windowed.start + offset === games.length - 1;
               const platformMeta = PLATFORM_META[game.platform];
               const label = platformLabel(sourceOf(game), t);
               const isLaunching = launchingId === game.id;
@@ -325,7 +325,9 @@ export function GameList({
               return (
                 <li
                   key={game.id}
-                  className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-oled-elevated/60"
+                  className={`flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-oled-elevated/60 ${
+                    isLast ? "" : "border-b border-oled-border"
+                  }`}
                 >
                   <button
                     id={`open-detail-${game.id}`}

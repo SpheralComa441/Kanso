@@ -2,6 +2,33 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## 0.4.0
+
+- **Portable local backup (`.kanso-backup.json`).** *Settings → Library* can now export and import
+  settings, Smart Collections, favorites, statuses, custom genres, personal notes, launch
+  arguments, play sessions and installed user themes in a single JSON archive. API keys and plugin
+  secrets are stripped automatically, and importing merges data idempotently without overwriting
+  local credentials.
+- **Full live visual theme editor.** The side-panel theme editor now covers four live-preview tabs
+  (*Colors*, *Fonts*, *Tabs*, *Cards & layout*) for `nav`, `cards`, `layout`, `detail` and
+  `library` options, and lets you export any draft directly as a `.kanso-theme.json` file.
+- **Quick command palette (`Ctrl+K`) and gamepad navigation.** Press `Ctrl+K` (or click the
+  `Ctrl K` badge in the search bar) to search and launch games, open Smart Collections, jump
+  between pages, switch themes or run plugin commands. Connected controllers can navigate cards,
+  tabs and dialogs spatially with the D-pad or left stick (toggleable in *Settings → General* and
+  `config.json`).
+- **Library sorting and JSON Smart Collections.** Sort the library by title, recent activity,
+  playtime, launch count or achievements (with themeable defaults under `library.defaultSort` and
+  `library.showSort`), save any filtered view as a Smart Collection in the sidebar, and share
+  collections via `.kanso-collections.json`.
+- **Per-game personal notes and launch arguments.** Write Markdown notes directly on any game's
+  sheet without freezing automatic metadata sync, search notes from the header bar, and pass
+  quote-aware custom launch arguments straight to a game's executable without invoking a shell.
+- **Faster startup and security/reliability fixes.** On-demand code-splitting for secondary views
+  and dialogs, async cover decoding, isolated HTTP cookie jars, SSRF hardening for custom RSS
+  feeds, stricter CSP, atomic SQLite migrations/indexes, and scanner fixes across Steam, Epic, EA,
+  Xbox, standalone folders, RetroArch archives and bundled plugins.
+
 ## 0.3.3
 
 - **Customizable page navigation tabs.** *Home*, *Store*, *News*, *Statistics* and *Emulators*

@@ -24,10 +24,14 @@ const TEXT = {
   deal: { en: "Go to the offer", it: "Vai all'offerta", es: "Ir a la oferta", ru: "Перейти к предложению" },
 };
 
+const ZERO_DECIMAL = { JPY: 1, KRW: 1, CLP: 1, VND: 1, ISK: 1, TWD: 1, HUF: 1 };
+
 function money(price) {
-  if (!price || typeof price.amount !== "number") return null;
-  const amount = price.amount.toFixed(2);
-  return (kanso.locale === "en" ? amount : amount.replace(".", ",")) + " " + (price.currency || "");
+  if (!price || typeof price.amount !== "number" || !isFinite(price.amount)) return null;
+  const currency = String(price.currency || "").toUpperCase();
+  const decimals = ZERO_DECIMAL[currency] && Math.floor(price.amount) === price.amount ? 0 : 2;
+  const amount = price.amount.toFixed(decimals);
+  return (kanso.locale === "en" ? amount : amount.replace(".", ",")) + (currency ? " " + currency : "");
 }
 
 function describe(offer) {
@@ -60,16 +64,44 @@ function notice(text) {
   };
 }
 
-// IsThereAnyDeal's own id of the game, remembered once found.
+const MAX_REMEMBERED_IDS = 1500;
+
+function readIdMap() {
+  const raw = kanso.storage.get("ids", null);
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+}
+
+function saveIdEntry(map, localId, itadId) {
+  const next = {};
+  const keys = Object.keys(map);
+  const keepFrom = Math.max(0, keys.length - (MAX_REMEMBERED_IDS - 1));
+  for (let i = keepFrom; i < keys.length; i++) {
+    next[keys[i]] = map[keys[i]];
+  }
+  next[localId] = itadId;
+  kanso.storage.set("ids", next);
+}
+
+// IsThereAnyDeal's own id of the game, remembered once found in a single bounded map.
 function gameId(game, key) {
-  const saved = kanso.storage.get("id:" + game.id);
-  if (saved) return { id: saved };
-  const query = game.steamAppId ? "appid=" + encodeURIComponent(game.steamAppId) : "title=" + encodeURIComponent(game.cleanTitle || game.title);
-  const lookup = request("GET", "/games/lookup/v1?" + query, key);
-  if (lookup.denied) return lookup;
-  const found = lookup.data && lookup.data.found && lookup.data.game && lookup.data.game.id;
-  if (found) kanso.storage.set("id:" + game.id, found);
-  return { id: found || null };
+  const map = readIdMap();
+  if (Object.prototype.hasOwnProperty.call(map, game.id) && map[game.id]) {
+    return { id: map[game.id] };
+  }
+  const queries = [];
+  if (game.steamAppId) queries.push("appid=" + encodeURIComponent(game.steamAppId));
+  const title = (game.cleanTitle || game.title || "").trim();
+  if (title) queries.push("title=" + encodeURIComponent(title));
+  for (const query of queries) {
+    const lookup = request("GET", "/games/lookup/v1?" + query, key);
+    if (lookup.denied) return lookup;
+    const found = lookup.data && lookup.data.found && lookup.data.game && lookup.data.game.id;
+    if (found) {
+      saveIdEntry(map, game.id, found);
+      return { id: found };
+    }
+  }
+  return { id: null };
 }
 
 kanso.plugin({

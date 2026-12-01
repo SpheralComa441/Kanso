@@ -146,6 +146,12 @@ pub struct DownloadProgress {
 
 /// Validates that `url` points to a release page of this repository over HTTPS.
 pub fn is_allowed_release_url(url: &str) -> bool {
+    if url
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\'))
+    {
+        return false;
+    }
     let Ok(parsed) = Url::parse(url) else {
         return false;
     };
@@ -192,14 +198,15 @@ pub fn is_allowed_redirect_url(url: &str) -> bool {
         || (host.ends_with(".githubusercontent.com") && host.len() > ".githubusercontent.com".len())
 }
 
-/// Returns `true` for a plain release asset file name with no path separators or control chars.
+/// Returns `true` for a plain release asset file name with no path/drive separators, quotes, or control chars.
 fn is_safe_asset_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 160
-        && !name.contains('/')
-        && !name.contains('\\')
+        && !name.starts_with(['.', '-'])
         && !name.contains("..")
-        && !name.chars().any(char::is_control)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// Removes the manual-installation footer `.github/workflows/release.yml` appends to every
@@ -510,7 +517,7 @@ impl UpdateClient {
     }
 
     /// Resolves the expected SHA-256 sum for `release` from `SHA256SUMS.txt` and/or GitHub's
-    /// asset digest. If both exist, they must agree.
+    /// asset digest. If `SHA256SUMS.txt` exists it must list the asset; if both exist, they must agree.
     fn resolve_expected_sha256(&self, release: &CheckedRelease) -> Result<String, String> {
         let from_file = match release.checksums_url.as_deref() {
             Some(url) => {
@@ -525,7 +532,10 @@ impl UpdateClient {
                     .take(MAX_CHECKSUMS_BYTES)
                     .read_to_string(&mut text)
                     .map_err(|e| format!("{}: {e}", T::UpdateDownloadFailed.s()))?;
-                parse_sha256_sums(&text, &release.info.asset_name)
+                let Some(found) = parse_sha256_sums(&text, &release.info.asset_name) else {
+                    return Err(T::UpdateNoChecksum.s().to_string());
+                };
+                Some(found)
             }
             None => None,
         };
@@ -703,13 +713,14 @@ pub fn installer_launch_spec(kind: InstallerKind, installer_path: &Path) -> (OsS
         ),
         InstallerKind::Msi => {
             let msiexec = std::env::var_os("SYSTEMROOT")
+                .filter(|root| !root.is_empty())
                 .map(|root| {
                     let mut p = PathBuf::from(root);
                     p.push("System32");
                     p.push("msiexec.exe");
                     p.into_os_string()
                 })
-                .unwrap_or_else(|| OsString::from("msiexec.exe"));
+                .unwrap_or_else(|| OsString::from(r"C:\Windows\System32\msiexec.exe"));
             let mut params = OsString::from("/i \"");
             params.push(installer_path.as_os_str());
             params.push("\" /passive /promptrestart AUTOLAUNCHAPP=True");

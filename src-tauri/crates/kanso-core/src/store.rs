@@ -6,7 +6,8 @@ use crate::metadata::{
     sanitize_filename_id, title_key, translate_genre, translate_known_genres,
 };
 use crate::models::{
-    now_timestamp_ms, DetectedGame, GameManualUpdate, GamePlatform, GameStatus, ScanReport,
+    now_timestamp_ms, sanitize_game_notes, sanitize_launch_args, DetectedGame, GameManualUpdate,
+    GamePlatform, GameStatus, ScanReport,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -35,11 +36,49 @@ fn clean_genre_label(raw: &str, max_chars: Option<usize>) -> String {
 
 fn has_user_data(game: &DetectedGame) -> bool {
     game.is_favorite
+        || game.is_hidden
         || game.status.is_some()
         || !game.custom_genres.is_empty()
+        || game.notes.is_some()
+        || game.launch_args.is_some()
         || game.custom_override
         || game.play_count > 0
         || game.playtime_minutes.is_some_and(|minutes| minutes > 0)
+}
+
+fn is_kept_cover(path: &str) -> bool {
+    path.starts_with("https://") || Path::new(path).is_file()
+}
+
+fn is_numeric_app_id(raw: Option<&str>) -> bool {
+    raw.map(str::trim)
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn normalized_rom_key(path: Option<&str>) -> Option<String> {
+    let raw = path?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    Some(raw.replace('\\', "/").to_lowercase())
+}
+
+fn is_unc_path(path: &str) -> bool {
+    path.starts_with(r"\\") || path.starts_with("//")
+}
+
+const MAX_LOCAL_COVER_BYTES: u64 = 20 * 1024 * 1024;
+
+fn sniff_image_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
 }
 
 impl LibraryStore {
@@ -57,7 +96,17 @@ impl LibraryStore {
     }
 
     /// Merges freshly scanned games with cached metadata, covers, favorites, and user overrides.
-    pub fn merge_with_scan(&mut self, mut report: ScanReport) -> ScanReport {
+    pub fn merge_with_scan(&mut self, report: ScanReport) -> ScanReport {
+        self.merge_with_scan_tracking_renames(report).0
+    }
+
+    /// Same as [`Self::merge_with_scan`], also returning `(old_id, new_id)` pairs whenever an
+    /// installed game took over a previously uninstalled entry so play sessions and plugin cache
+    /// can move with it.
+    pub fn merge_with_scan_tracking_renames(
+        &mut self,
+        mut report: ScanReport,
+    ) -> (ScanReport, Vec<(String, String)>) {
         let existing_by_id: HashMap<String, DetectedGame> = self
             .games
             .iter()
@@ -71,7 +120,10 @@ impl LibraryStore {
                 scanned.cover_path = cached
                     .cover_path
                     .clone()
-                    .filter(|p| Path::new(p).is_file());
+                    .filter(|p| is_kept_cover(p));
+                if scanned.launch_uri.is_none() {
+                    scanned.launch_uri = cached.launch_uri.clone();
+                }
                 scanned.short_description = cached.short_description.clone();
                 scanned.genres = cached.genres.clone();
                 scanned.app_type = cached.app_type.clone();
@@ -80,11 +132,14 @@ impl LibraryStore {
                 scanned.metadata_synced = cached.metadata_synced;
                 scanned.metadata_attempted_at = cached.metadata_attempted_at;
                 // The scan brings what the game's client recorded (Steam); a launch from
-                // Kanso may be more recent than that
+                // Kanso may be more recent than that, and a secondary account with 0 minutes
+                // must never wipe hours already recorded.
                 scanned.last_played_at = scanned.last_played_at.max(cached.last_played_at);
-                scanned.playtime_minutes = scanned.playtime_minutes.or(cached.playtime_minutes);
+                scanned.playtime_minutes = scanned.playtime_minutes.max(cached.playtime_minutes);
                 scanned.status = cached.status;
                 scanned.custom_genres = cached.custom_genres.clone();
+                scanned.notes = cached.notes.clone();
+                scanned.launch_args = cached.launch_args.clone();
                 // Counts come from the Steam client's cache, which may be missing for a while
                 if scanned.achievements_total.is_none() {
                     scanned.achievements_unlocked = cached.achievements_unlocked;
@@ -108,7 +163,7 @@ impl LibraryStore {
                         scanned.clean_title = cached.clean_title.clone();
                         scanned.title_provisional = cached.title_provisional;
                     }
-                    if cached.executable_path.is_some() {
+                    if scanned.launch_uri.is_some() || cached.executable_path.is_some() {
                         scanned.executable_path = cached.executable_path.clone();
                     }
                 } else if scanned.title_provisional
@@ -126,7 +181,10 @@ impl LibraryStore {
                 // that name changes (Kanso learnt to read the game's title file, the file was
                 // renamed) the cover and description found under the old name belonged to
                 // another game: they are looked up again. A game the user edited is theirs.
-                if scanned.platform == GamePlatform::Emulator && !cached.custom_override && cached.title != scanned.title {
+                if scanned.platform == GamePlatform::Emulator
+                    && !cached.custom_override
+                    && cached.title != scanned.title
+                {
                     scanned.steamgriddb_id = None;
                     scanned.cover_path = None;
                     scanned.short_description = None;
@@ -169,30 +227,60 @@ impl LibraryStore {
 
         // A game found on disk may already be in the library as not installed under another
         // id: a store account or a client's records can know it by a different one than the
-        // scanner does. The entry on disk takes over what was the user's and the other goes,
-        // or the game would be listed twice.
+        // scanner does, or an emulated game's id can move when a custom emulator becomes a
+        // built-in one. Never merge Steam games or two distinct numeric store appids by
+        // cleaned title (where "BioShock Remastered" and "BioShock" share a clean_title).
         let mut taken_over: HashSet<String> = HashSet::new();
+        let mut renames: Vec<(String, String)> = Vec::new();
         for scanned in &mut report.games {
-            if matches!(scanned.platform, GamePlatform::Standalone | GamePlatform::Emulator)
-                || existing_by_id.contains_key(&scanned.id)
+            if matches!(
+                scanned.platform,
+                GamePlatform::Standalone | GamePlatform::Steam | GamePlatform::Plugin
+            ) || existing_by_id.contains_key(&scanned.id)
             {
                 continue;
             }
-            let title = title_key(&scanned.clean_title);
-            let twin = gone.iter().find(|absent| {
-                absent.platform == scanned.platform
-                    && !title.is_empty()
-                    && title_key(&absent.clean_title) == title
-                    && !taken_over.contains(&absent.id)
-            });
+            let twin = if scanned.platform == GamePlatform::Emulator {
+                let rom = normalized_rom_key(scanned.executable_path.as_deref());
+                gone.iter().find(|absent| {
+                    absent.platform == GamePlatform::Emulator
+                        && rom.is_some()
+                        && normalized_rom_key(absent.executable_path.as_deref()) == rom
+                        && !taken_over.contains(&absent.id)
+                })
+            } else {
+                let title = title_key(&scanned.clean_title);
+                let scanned_num = is_numeric_app_id(scanned.platform_app_id.as_deref());
+                gone.iter().find(|absent| {
+                    absent.platform == scanned.platform
+                        && !title.is_empty()
+                        && !(scanned_num
+                            && is_numeric_app_id(absent.platform_app_id.as_deref())
+                            && scanned.platform_app_id != absent.platform_app_id)
+                        && title_key(&absent.clean_title) == title
+                        && !taken_over.contains(&absent.id)
+                })
+            };
             if let Some(twin) = twin {
                 scanned.status = twin.status;
                 scanned.custom_genres = twin.custom_genres.clone();
+                scanned.notes = twin.notes.clone();
+                scanned.launch_args = twin.launch_args.clone();
                 scanned.is_favorite = twin.is_favorite;
                 scanned.is_hidden = twin.is_hidden;
                 scanned.playtime_minutes = scanned.playtime_minutes.max(twin.playtime_minutes);
                 scanned.last_played_at = scanned.last_played_at.max(twin.last_played_at);
                 scanned.play_count = twin.play_count;
+                if scanned.cover_path.is_none() {
+                    scanned.cover_path = twin.cover_path.clone().filter(|p| is_kept_cover(p));
+                }
+                if scanned.launch_uri.is_none() {
+                    scanned.launch_uri = twin.launch_uri.clone();
+                }
+                if scanned.achievements_total.is_none() {
+                    scanned.achievements_unlocked = twin.achievements_unlocked;
+                    scanned.achievements_total = twin.achievements_total;
+                }
                 scanned.short_description = twin.short_description.clone();
                 scanned.genres = twin.genres.clone();
                 scanned.metadata_lang = twin.metadata_lang.clone();
@@ -201,7 +289,16 @@ impl LibraryStore {
                 scanned.steam_store_appid = twin.steam_store_appid.clone();
                 scanned.steamgriddb_id = twin.steamgriddb_id;
                 scanned.app_type = twin.app_type.clone();
+                scanned.metadata_synced = twin.metadata_synced;
+                scanned.metadata_attempted_at = twin.metadata_attempted_at;
+                scanned.custom_override = twin.custom_override;
+                if twin.custom_override && !is_placeholder_title(&twin.title) {
+                    scanned.title = twin.title.clone();
+                    scanned.clean_title = twin.clean_title.clone();
+                    scanned.title_provisional = twin.title_provisional;
+                }
                 taken_over.insert(twin.id.clone());
+                renames.push((twin.id.clone(), scanned.id.clone()));
             }
         }
         let gone = gone.into_iter().filter(|absent| !taken_over.contains(&absent.id));
@@ -210,7 +307,7 @@ impl LibraryStore {
         sort_games_by_title(&mut report.games);
 
         self.games = report.games.clone();
-        report
+        (report, renames)
     }
 
     pub fn get_game_mut(&mut self, game_id: &str) -> Option<&mut DetectedGame> {
@@ -247,9 +344,16 @@ impl LibraryStore {
         enriched.last_played_at = existing.last_played_at;
         enriched.playtime_minutes = existing.playtime_minutes;
         enriched.status = existing.status;
+        enriched.notes = existing.notes.clone();
+        enriched.launch_args = existing.launch_args.clone();
         enriched.custom_genres =
             dedup_custom_genres_against(&existing.custom_genres, &enriched.genres);
         // What the scan read from disk, not something a lookup online knows
+        enriched.is_installed = existing.is_installed;
+        enriched.install_dir = existing.install_dir.clone();
+        enriched.platform_app_id = existing.platform_app_id.clone();
+        enriched.launch_uri = existing.launch_uri.clone();
+        enriched.executable_path = existing.executable_path.clone();
         enriched.version = existing.version.clone();
         enriched.is_family_shared = existing.is_family_shared;
         enriched.achievements_unlocked = existing.achievements_unlocked;
@@ -289,6 +393,16 @@ impl LibraryStore {
             return Err(format!("{}: {game_id}", T::GameNotFound.s()));
         };
         game.status = status;
+        Ok(game.clone())
+    }
+
+    /// Sets or clears personal notes written on a game's sheet without freezing automatic
+    /// metadata synchronization.
+    pub fn set_notes(&mut self, game_id: &str, notes: Option<&str>) -> Result<DetectedGame, String> {
+        let Some(game) = self.get_game_mut(game_id) else {
+            return Err(format!("{}: {game_id}", T::GameNotFound.s()));
+        };
+        game.notes = sanitize_game_notes(notes);
         Ok(game.clone())
     }
 
@@ -373,6 +487,17 @@ impl LibraryStore {
         payload: GameManualUpdate,
         lang: Option<Lang>,
     ) -> Result<DetectedGame, String> {
+        let cleaned_exe = match payload
+            .executable_path
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+        {
+            Some(path) if is_unc_path(&path) => {
+                return Err(format!("{}: {path}", T::ExeNotFound.s()));
+            }
+            other => other,
+        };
+
         let Some(game) = self.get_game_mut(&payload.id) else {
             return Err(format!("{}: {}", T::GameNotFound.s(), payload.id));
         };
@@ -385,15 +510,20 @@ impl LibraryStore {
             game.title_provisional = false;
         }
 
-        game.executable_path = payload
-            .executable_path
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty());
+        game.executable_path = cleaned_exe;
 
         game.short_description = payload
             .short_description
             .map(|d| d.trim().to_string())
             .filter(|d| !d.is_empty());
+
+        if let Some(raw_notes) = payload.notes.as_deref() {
+            game.notes = sanitize_game_notes(Some(raw_notes));
+        }
+
+        if let Some(raw_args) = payload.launch_args.as_deref() {
+            game.launch_args = sanitize_launch_args(Some(raw_args));
+        }
 
         let mut seen: HashSet<String> = HashSet::new();
         game.genres = payload
@@ -440,7 +570,8 @@ impl LibraryStore {
         source_image_path: &Path,
         covers_dir: &Path,
     ) -> Result<DetectedGame, String> {
-        if !source_image_path.is_file() {
+        let raw_source = source_image_path.to_string_lossy();
+        if is_unc_path(&raw_source) || !source_image_path.is_file() {
             return Err(format!(
                 "{}: {}",
                 T::ImageFileNotFound.s(),
@@ -448,12 +579,31 @@ impl LibraryStore {
             ));
         }
 
-        let ext = source_image_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .filter(|e| matches!(e.as_str(), "png" | "jpg" | "jpeg" | "webp"))
-            .unwrap_or_else(|| "png".to_string());
+        let meta = fs::metadata(source_image_path).map_err(|e| {
+            format!(
+                "{}: {} ({e})",
+                T::ImageFileNotFound.s(),
+                source_image_path.display()
+            )
+        })?;
+        if meta.len() == 0 || meta.len() > MAX_LOCAL_COVER_BYTES {
+            return Err(format!(
+                "{} ({})",
+                T::CoverSaveFailed.s(),
+                source_image_path.display()
+            ));
+        }
+
+        let bytes = fs::read(source_image_path).map_err(|e| {
+            format!("{} ({}): {e}", T::CoverSaveFailed.s(), source_image_path.display())
+        })?;
+        let Some(ext) = sniff_image_extension(&bytes) else {
+            return Err(format!(
+                "{} ({})",
+                T::CoverSaveFailed.s(),
+                source_image_path.display()
+            ));
+        };
 
         fs::create_dir_all(covers_dir).map_err(|e| {
             format!("{} {}: {e}", T::CannotCreateFolder.s(), covers_dir.display())
@@ -463,7 +613,7 @@ impl LibraryStore {
         remove_existing_cover_variants(covers_dir, &safe_stem);
         let dest = covers_dir.join(format!("{safe_stem}.{ext}"));
 
-        fs::copy(source_image_path, &dest).map_err(|e| {
+        fs::write(&dest, &bytes).map_err(|e| {
             format!("{} ({}): {e}", T::CoverSaveFailed.s(), dest.display())
         })?;
 
@@ -574,6 +724,8 @@ mod tests {
                 short_description: Some("Ritorno a Sanctuarium.".to_string()),
                 genres: vec!["Azione".to_string(), "GDR".to_string()],
                 is_favorite: Some(true),
+                notes: Some("Stagione 4 - Negromante".to_string()),
+                launch_args: Some("-skipintro".to_string()),
             })
             .unwrap();
 
@@ -601,6 +753,8 @@ mod tests {
         );
         assert_eq!(g.genres, vec!["Azione", "GDR"]);
         assert!(g.is_favorite);
+        assert_eq!(g.notes.as_deref(), Some("Stagione 4 - Negromante"));
+        assert_eq!(g.launch_args.as_deref(), Some("-skipintro"));
     }
 
     fn scanned_steam(appid: &str, title: &str, provisional: bool) -> DetectedGame {
@@ -683,6 +837,8 @@ mod tests {
                 short_description: None,
                 genres: vec![],
                 is_favorite: None,
+                notes: None,
+                launch_args: None,
             })
             .unwrap();
         let merged = rescan(&mut store, scanned_steam("1321440", "CassetteBeasts", true));
@@ -731,6 +887,8 @@ mod tests {
                 short_description: None,
                 genres: vec!["Preferiti miei".to_string()],
                 is_favorite: None,
+                notes: None,
+                launch_args: None,
             })
             .unwrap();
 
@@ -1123,6 +1281,8 @@ mod tests {
                         "Preferiti miei".into(),
                     ],
                     is_favorite: None,
+                    notes: None,
+                    launch_args: None,
                 },
                 Lang::It,
             )
@@ -1144,5 +1304,112 @@ mod tests {
         let committed = store2.commit_enriched_game(synced, false).unwrap();
         assert_eq!(committed.genres, ["Action", "Adventure"]);
         assert_eq!(committed.custom_genres, ["Rompicapo", "Co-op serale"]);
+    }
+
+    #[test]
+    fn merge_keeps_distinct_steam_editions_separate_and_preserves_nonzero_playtime() {
+        let mut original = scanned_steam("7670", "BioShock", false);
+        original.is_installed = false;
+        original.is_favorite = true;
+        original.playtime_minutes = Some(420);
+
+        let mut remastered = scanned_steam("409710", "BioShock Remastered", false);
+        remastered.clean_title = "BioShock".into();
+        remastered.playtime_minutes = Some(0);
+
+        // Secondary Steam account reporting 0 minutes for an installed game with 754 minutes stored
+        let mut portal_cached = scanned_steam("620", "Portal 2", false);
+        portal_cached.playtime_minutes = Some(754);
+        let mut portal_scanned = scanned_steam("620", "Portal 2", false);
+        portal_scanned.playtime_minutes = Some(0);
+
+        let mut store = LibraryStore {
+            games: vec![original, portal_cached],
+        };
+        let (_, renames) = store.merge_with_scan_tracking_renames(ScanReport {
+            games: vec![remastered, portal_scanned],
+            warnings: Vec::new(),
+        });
+        assert!(renames.is_empty(), "distinct Steam AppIDs must never merge by clean_title");
+        assert!(store.games.iter().any(|g| g.id == "steam:7670" && g.is_favorite));
+        assert!(store.games.iter().any(|g| g.id == "steam:409710"));
+        let portal = store.games.iter().find(|g| g.id == "steam:620").unwrap();
+        assert_eq!(portal.playtime_minutes, Some(754));
+    }
+
+    #[test]
+    fn commit_enriched_preserves_install_state_and_local_cover_validates_image_magic() {
+        let mut stale_snapshot = scanned_steam("620", "Portal 2", true);
+        let mut live_game = stale_snapshot.clone();
+        live_game.is_installed = false;
+        live_game.executable_path = Some(r"C:\Custom\portal2.exe".into());
+        let mut store = LibraryStore {
+            games: vec![live_game],
+        };
+
+        stale_snapshot.title = "Portal 2".into();
+        stale_snapshot.title_provisional = false;
+        stale_snapshot.short_description = Some("Test.".into());
+        let committed = store.commit_enriched_game(stale_snapshot, false).unwrap();
+        assert!(!committed.is_installed, "stale enrichment snapshot must not flip install state");
+        assert_eq!(committed.executable_path.as_deref(), Some(r"C:\Custom\portal2.exe"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let fake_png = dir.path().join("fake.png");
+        fs::write(&fake_png, b"not an image").unwrap();
+        assert!(
+            store
+                .set_local_cover_file("steam:620", &fake_png, dir.path())
+                .is_err(),
+            "non-image bytes disguised with .png extension must be rejected"
+        );
+
+        let valid_png = dir.path().join("valid.png");
+        fs::write(&valid_png, b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR").unwrap();
+        assert!(store
+            .set_local_cover_file("steam:620", &valid_png, dir.path())
+            .is_ok());
+    }
+
+    #[test]
+    fn inline_notes_do_not_freeze_metadata_sync_and_keep_uninstalled_standalone_games() {
+        let mut standalone = DetectedGame::new_detected(
+            "standalone:elden".into(),
+            "Elden Ring".into(),
+            "Elden Ring".into(),
+            GamePlatform::Standalone,
+            None,
+            r"D:\Games\Elden Ring".into(),
+            Some(r"D:\Games\Elden Ring\eldenring.exe".into()),
+            None,
+        );
+        let mut store = LibraryStore {
+            games: vec![standalone.clone()],
+        };
+        let noted = store
+            .set_notes("standalone:elden", Some("  - Malenia battuta al livello 120  "))
+            .unwrap();
+        assert!(!noted.custom_override);
+        assert_eq!(
+            noted.notes.as_deref(),
+            Some("- Malenia battuta al livello 120")
+        );
+
+        // Concurrent metadata write-back preserves the inline note
+        standalone.short_description = Some("L'Interregno.".into());
+        let committed = store.commit_enriched_game(standalone, false).unwrap();
+        assert_eq!(
+            committed.notes.as_deref(),
+            Some("- Malenia battuta al livello 120")
+        );
+
+        // Even if the standalone folder disappears from disk, a game with personal notes is kept
+        let merged = store.merge_with_scan(ScanReport::default());
+        assert_eq!(merged.games.len(), 1);
+        assert!(!merged.games[0].is_installed);
+        assert_eq!(
+            merged.games[0].notes.as_deref(),
+            Some("- Malenia battuta al livello 120")
+        );
     }
 }

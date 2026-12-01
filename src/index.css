@@ -135,14 +135,16 @@
   }
 }
 
-:root[data-strong-focus] :focus-visible {
+:root[data-strong-focus] :focus-visible,
+:root[data-gamepad-active] :focus {
   outline: 3px solid var(--accent-color) !important;
   outline-offset: 2px !important;
 }
 
 /* A button that covers a whole row of a list sits in a frame that clips what is drawn
    outside it: there the thick outline stays inside the row, whole on its four sides */
-:root[data-strong-focus] .motion-row > button:focus-visible {
+:root[data-strong-focus] .motion-row > button:focus-visible,
+:root[data-gamepad-active] .motion-row > button:focus {
   outline-offset: -3px !important;
 }
 
@@ -202,16 +204,16 @@
     opacity: 0;
   }
 
-  :root[data-detail-backdrop="art"] .app-header[data-veiled="sheet"] .window-control {
+  :root[data-detail-backdrop="art"]:not([data-window-controls="dots"]) .app-header[data-veiled="sheet"] .window-control {
     color: var(--text-secondary);
   }
 
-  :root[data-detail-backdrop="art"] .app-header[data-veiled="sheet"] .window-control:hover {
+  :root[data-detail-backdrop="art"]:not([data-window-controls="dots"]) .app-header[data-veiled="sheet"] .window-control:hover {
     background-color: color-mix(in srgb, var(--text-primary) 14%, transparent);
     color: var(--text-primary);
   }
 
-  :root[data-detail-backdrop="art"] .app-header[data-veiled="sheet"] .window-control[data-action="close"]:hover {
+  :root[data-detail-backdrop="art"]:not([data-window-controls="dots"]) .app-header[data-veiled="sheet"] .window-control[data-action="close"]:hover {
     background-color: #e81123;
     color: #fff;
   }
@@ -2021,16 +2023,16 @@
   }
 
   /* Over the veil a dialog casts on the bar: light glyphs, whatever the theme */
-  .app-header[data-veiled] .window-control {
+  :root:not([data-window-controls="dots"]) .app-header[data-veiled] .window-control {
     color: rgb(255 255 255 / 0.75);
   }
 
-  .app-header[data-veiled] .window-control:hover {
+  :root:not([data-window-controls="dots"]) .app-header[data-veiled] .window-control:hover {
     background-color: rgb(255 255 255 / 0.14);
     color: #fff;
   }
 
-  .app-header[data-veiled] .window-control[data-action="close"]:hover {
+  :root:not([data-window-controls="dots"]) .app-header[data-veiled] .window-control[data-action="close"]:hover {
     background-color: #e81123;
   }
 

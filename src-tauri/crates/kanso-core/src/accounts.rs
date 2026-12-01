@@ -63,15 +63,25 @@ pub fn authorization_code_in(pasted: &str) -> Option<String> {
         .ok()
         .and_then(|json| json.get("authorizationCode")?.as_str().map(str::to_string))
         .or_else(|| {
-            let (_, after) = pasted.split_once("code=")?;
-            // In an address a code may be written with escapes (`%21` for `!`)
-            Some(percent_decode(after.split(['&', '#', '"', ' ']).next().unwrap_or_default()))
+            let query = pasted
+                .split_once('?')
+                .map(|(_, q)| q)
+                .unwrap_or(pasted)
+                .split(['#', '"', ' '])
+                .next()
+                .unwrap_or_default();
+            query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .find(|(key, _)| *key == "code")
+                .map(|(_, val)| percent_decode(val))
         })
         .unwrap_or_else(|| pasted.trim_matches('"').to_string());
     let plain = (8..=1024).contains(&candidate.len())
-        && candidate
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'!' | b'*' | b'$'));
+        && candidate.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'-' | b'_' | b'.' | b'!' | b'*' | b'$' | b'~' | b'+' | b'=')
+        });
     plain.then_some(candidate)
 }
 
@@ -113,6 +123,22 @@ struct StoredAccount {
     connected_at: u64,
 }
 
+impl StoredAccount {
+    fn decode_account(self) -> Option<StoreAccount> {
+        if self.token.is_empty() {
+            return None;
+        }
+        let protected = base64::engine::general_purpose::STANDARD.decode(&self.token).ok()?;
+        let token = secrets::unprotect(&protected, self.scheme).ok()?;
+        Some(StoreAccount {
+            account_id: self.account_id,
+            display_name: self.display_name,
+            refresh_token: String::from_utf8(token).ok().filter(|token| !token.is_empty())?,
+            connected_at: self.connected_at,
+        })
+    }
+}
+
 /// An account ready to be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreAccount {
@@ -133,6 +159,14 @@ pub struct AccountSummary {
     pub needs_sign_in: bool,
 }
 
+static ACCOUNT_STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_accounts_file() -> std::sync::MutexGuard<'static, ()> {
+    ACCOUNT_STORE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// The accounts file of one Kanso data folder.
 #[derive(Debug, Clone)]
 pub struct AccountStore {
@@ -144,14 +178,14 @@ impl AccountStore {
         Self { path: data_dir.join(ACCOUNTS_FILE) }
     }
 
-    fn read(&self) -> BTreeMap<String, StoredAccount> {
+    fn read_unlocked(&self) -> BTreeMap<String, StoredAccount> {
         fs::read_to_string(&self.path)
             .ok()
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default()
     }
 
-    fn write(&self, accounts: &BTreeMap<String, StoredAccount>) -> Result<(), String> {
+    fn write_unlocked(&self, accounts: &BTreeMap<String, StoredAccount>) -> Result<(), String> {
         let save_error = |e: std::io::Error| format!("{ACCOUNTS_FILE}: {e}");
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(save_error)?;
@@ -167,64 +201,95 @@ impl AccountStore {
     /// The account signed in to `platform`, when there is one whose session can still be used
     /// (it was saved by this Windows user and the store has not refused it).
     pub fn load(&self, platform: &str) -> Option<StoreAccount> {
-        let stored = self.read().remove(platform)?;
-        if stored.token.is_empty() {
-            return None;
-        }
-        let protected = base64::engine::general_purpose::STANDARD.decode(&stored.token).ok()?;
-        let token = secrets::unprotect(&protected, stored.scheme).ok()?;
-        Some(StoreAccount {
-            account_id: stored.account_id,
-            display_name: stored.display_name,
-            refresh_token: String::from_utf8(token).ok().filter(|token| !token.is_empty())?,
-            connected_at: stored.connected_at,
-        })
+        let stored = {
+            let _guard = lock_accounts_file();
+            self.read_unlocked().remove(platform)?
+        };
+        stored.decode_account()
     }
 
     pub fn save(&self, platform: &str, account: &StoreAccount) -> Result<(), String> {
         let protected = secrets::protect(account.refresh_token.as_bytes())?;
-        let mut accounts = self.read();
-        accounts.insert(
-            platform.to_string(),
-            StoredAccount {
-                account_id: account.account_id.clone(),
-                display_name: account.display_name.clone(),
-                token: base64::engine::general_purpose::STANDARD.encode(protected),
-                scheme: secrets::SCHEME,
-                connected_at: account.connected_at,
-            },
-        );
-        self.write(&accounts)
+        let entry = StoredAccount {
+            account_id: account.account_id.clone(),
+            display_name: account.display_name.clone(),
+            token: base64::engine::general_purpose::STANDARD.encode(protected),
+            scheme: secrets::SCHEME,
+            connected_at: account.connected_at,
+        };
+        let _guard = lock_accounts_file();
+        let mut accounts = self.read_unlocked();
+        accounts.insert(platform.to_string(), entry);
+        self.write_unlocked(&accounts)
+    }
+
+    /// Saves a refreshed session only if the account is still signed in with `expected_connected_at`
+    /// (preventing a background refresh from resurrecting an account the user just signed out of).
+    pub fn save_if_same_session(
+        &self,
+        platform: &str,
+        expected_connected_at: u64,
+        account: &StoreAccount,
+    ) -> Result<bool, String> {
+        let protected = secrets::protect(account.refresh_token.as_bytes())?;
+        let entry = StoredAccount {
+            account_id: account.account_id.clone(),
+            display_name: account.display_name.clone(),
+            token: base64::engine::general_purpose::STANDARD.encode(protected),
+            scheme: secrets::SCHEME,
+            connected_at: account.connected_at,
+        };
+        let _guard = lock_accounts_file();
+        let mut accounts = self.read_unlocked();
+        if accounts
+            .get(platform)
+            .is_none_or(|current| current.connected_at != expected_connected_at)
+        {
+            return Ok(false);
+        }
+        accounts.insert(platform.to_string(), entry);
+        self.write_unlocked(&accounts)?;
+        Ok(true)
     }
 
     /// Forgets the session of `platform` but remembers whose it was, so that the interface can
     /// say the account has to be signed in to again.
     pub fn mark_session_refused(&self, platform: &str) -> Result<(), String> {
-        let mut accounts = self.read();
+        let _guard = lock_accounts_file();
+        let mut accounts = self.read_unlocked();
         match accounts.get_mut(platform) {
             Some(stored) => stored.token.clear(),
             None => return Ok(()),
         }
-        self.write(&accounts)
+        self.write_unlocked(&accounts)
     }
 
     /// Signs out: nothing about the account is kept.
     pub fn remove(&self, platform: &str) -> Result<(), String> {
-        let mut accounts = self.read();
+        let _guard = lock_accounts_file();
+        let mut accounts = self.read_unlocked();
         if accounts.remove(platform).is_none() {
             return Ok(());
         }
-        self.write(&accounts)
+        self.write_unlocked(&accounts)
     }
 
     pub fn summaries(&self) -> Vec<AccountSummary> {
-        self.read()
-            .into_iter()
-            .map(|(platform, stored)| AccountSummary {
-                needs_sign_in: self.load(&platform).is_none(),
-                platform,
-                display_name: stored.display_name,
-                connected_at: stored.connected_at,
+        let map = {
+            let _guard = lock_accounts_file();
+            self.read_unlocked()
+        };
+        map.into_iter()
+            .map(|(platform, stored)| {
+                let display_name = stored.display_name.clone();
+                let connected_at = stored.connected_at;
+                let needs_sign_in = stored.decode_account().is_none();
+                AccountSummary {
+                    platform,
+                    display_name,
+                    connected_at,
+                    needs_sign_in,
+                }
             })
             .collect()
     }

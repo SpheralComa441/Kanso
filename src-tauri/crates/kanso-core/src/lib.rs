@@ -5,6 +5,7 @@ pub const USER_AGENT: &str = concat!("KansoLauncher/", env!("CARGO_PKG_VERSION")
 pub mod accounts;
 pub mod achievements;
 pub mod authenticode;
+pub mod backup;
 pub mod battlenet_account;
 pub mod cleaner;
 pub mod config;
@@ -38,8 +39,12 @@ pub mod vdf;
 pub mod weather;
 
 pub use achievements::{Achievement, GameAchievements};
+pub use backup::{export_backup_file, import_backup_file, BackupImportReport, BackupSummary};
 pub use cleaner::{clean_game_title, is_placeholder_title};
-pub use config::{AppConfig, PluginState};
+pub use config::{
+    export_collections_file, import_collections_file, sanitize_collections, AppConfig,
+    CustomCollection, PluginState,
+};
 pub use db::LibraryDb;
 pub use deals::{Deal, DealStore, DealsClient, DealsReport};
 pub use i18n::{current_language, set_language, Lang, T};
@@ -48,8 +53,8 @@ pub use metadata::{
     SteamAppSummary, SteamStoreLookup, SteamStoreMetadata, METADATA_RETRY_INTERVAL_MS,
 };
 pub use models::{
-    now_timestamp_ms, DetectedGame, GameManualUpdate, GamePlatform, GameStatus, PlaySession,
-    ScanReport, SgdbGameMatch, SourceScanOutput,
+    now_timestamp_ms, split_launch_args, DetectedGame, GameManualUpdate, GamePlatform, GameStatus,
+    PlaySession, ScanReport, SgdbGameMatch, SourceScanOutput,
 };
 pub use scanner::{find_emulators, scan_all_installed_games, scan_library};
 pub use store::LibraryStore;

@@ -107,14 +107,13 @@ pub fn parse_microsoft_game_config(xml: &str) -> XboxGameConfig {
 
     let mut executables = Vec::new();
     let mut rest = xml;
-    while let Some(pos) = rest.find("<Executable ") {
-        let tag_end = rest[pos..].find('>').map_or(rest.len(), |end| pos + end);
-        if let Some(name) = attribute_in_tag(&rest[pos..tag_end], "Name") {
+    while let Some((tag_slice, after)) = next_xml_element(rest, "Executable") {
+        if let Some(name) = attribute_in_tag(tag_slice, "Name") {
             if !name.is_empty() {
                 executables.push(name);
             }
         }
-        rest = &rest[tag_end..];
+        rest = after;
     }
 
     XboxGameConfig {
@@ -125,24 +124,59 @@ pub fn parse_microsoft_game_config(xml: &str) -> XboxGameConfig {
     }
 }
 
+fn next_xml_element<'a>(xml: &'a str, tag: &str) -> Option<(&'a str, &'a str)> {
+    let prefix = format!("<{tag}");
+    let mut cursor = xml;
+    while let Some(pos) = cursor.find(&prefix) {
+        let after_name = &cursor[pos + prefix.len()..];
+        let boundary_ok = after_name
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_whitespace() || matches!(ch, '/' | '>'));
+        if boundary_ok {
+            let end = cursor[pos..].find('>').map_or(cursor.len(), |e| pos + e + 1);
+            return Some((&cursor[pos..end], &cursor[end..]));
+        }
+        cursor = after_name;
+    }
+    None
+}
+
 fn xml_attribute(xml: &str, tag: &str, attribute: &str) -> Option<String> {
-    let start = xml.find(&format!("<{tag} "))?;
-    let end = xml[start..].find('>').map_or(xml.len(), |e| start + e);
-    attribute_in_tag(&xml[start..end], attribute)
+    let (tag_slice, _) = next_xml_element(xml, tag)?;
+    attribute_in_tag(tag_slice, attribute)
 }
 
 fn attribute_in_tag(tag: &str, attribute: &str) -> Option<String> {
-    let needle = format!(" {attribute}=\"");
-    let start = tag.find(&needle)? + needle.len();
-    let end = tag[start..].find('"')? + start;
-    Some(
-        tag[start..end]
-            .replace("&amp;", "&")
-            .replace("&apos;", "'")
-            .replace("&quot;", "\"")
-            .trim()
-            .to_string(),
-    )
+    let mut cursor = tag;
+    while let Some(pos) = cursor.find(attribute) {
+        let valid_start = pos > 0
+            && cursor.as_bytes()[pos - 1].is_ascii_whitespace();
+        let after_attr = &cursor[pos + attribute.len()..];
+        if valid_start {
+            let trimmed = after_attr.trim_start_matches(|c: char| c.is_ascii_whitespace());
+            if let Some(after_eq) = trimmed.strip_prefix('=') {
+                let after_eq = after_eq.trim_start_matches(|c: char| c.is_ascii_whitespace());
+                if let Some(quote) = after_eq.chars().next().filter(|q| matches!(q, '"' | '\'')) {
+                    let body = &after_eq[quote.len_utf8()..];
+                    let end = body.find(quote)?;
+                    return Some(
+                        body[..end]
+                            .replace("&apos;", "'")
+                            .replace("&#39;", "'")
+                            .replace("&quot;", "\"")
+                            .replace("&lt;", "<")
+                            .replace("&gt;", ">")
+                            .replace("&amp;", "&")
+                            .trim()
+                            .to_string(),
+                    );
+                }
+            }
+        }
+        cursor = &cursor[pos + attribute.len()..];
+    }
+    None
 }
 
 /// Reads a config that may be UTF-8 (with or without BOM) or UTF-16LE.

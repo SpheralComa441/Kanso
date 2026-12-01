@@ -206,6 +206,24 @@ fn read(window: &WebviewWindow, run: &Arc<Run>, url: &Url, script: &'static str,
 /// user; otherwise it stays unseen and only renews a session the profile already holds.
 ///
 /// Waits for the outcome: call it from a background thread, never from the main one.
+static PROFILE_GENERATIONS: Mutex<Option< std::collections::HashMap<String, u64> >> = Mutex::new(None);
+
+fn bump_profile_generation(store: &str) -> u64 {
+    let mut map = PROFILE_GENERATIONS.lock().unwrap_or_else(|p| p.into_inner());
+    let entry = map.get_or_insert_with(std::collections::HashMap::new).entry(store.to_string()).or_insert(0);
+    *entry = entry.wrapping_add(1);
+    *entry
+}
+
+fn current_profile_generation(store: &str) -> u64 {
+    PROFILE_GENERATIONS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .and_then(|map| map.get(store).copied())
+        .unwrap_or(0)
+}
+
 pub(crate) fn run(
     app: &AppHandle,
     data_dir: &Path,
@@ -226,6 +244,7 @@ pub(crate) fn run(
         Ok(start) if may_open(&start) => start,
         _ => return Outcome::Failed("the store's address is not a secure one".into()),
     };
+    bump_profile_generation(store);
     let profile = profile_dir(data_dir, store);
     if let Err(e) = std::fs::create_dir_all(&profile) {
         return Outcome::Failed(format!("the browser profile could not be created: {e}"));
@@ -274,8 +293,15 @@ pub(crate) fn run(
             });
             true
         })
-        // A store's page may open a window of its own ("sign in with..."): secure pages only
-        .on_new_window(|url, _| if may_open(&url) { NewWindowResponse::Allow } else { NewWindowResponse::Deny })
+        // A visible store page may open a window of its own ("sign in with..."): secure pages
+        // only; unseen background renewal windows never open pop-ups.
+        .on_new_window(move |url, _| {
+            if visible && may_open(&url) {
+                NewWindowResponse::Allow
+            } else {
+                NewWindowResponse::Deny
+            }
+        })
         .on_download(|_, _| false)
         .on_page_load(move |window, payload| {
             let run = Arc::clone(&run_on_load);
@@ -342,12 +368,17 @@ pub(crate) fn close(app: &AppHandle, store: &str) {
 
 /// Deletes the browser profile of a store's window: its cookies and everything else the
 /// store's pages kept there. The browser lets go of the folder a moment after its window
-/// closes, so this insists for a while, in the background; what could not be deleted now is
-/// deleted at the next start (see [`remove_orphan_profiles`]).
+/// closes, so this insists for a while, in the background; if a new sign-in window starts for
+/// the same store meanwhile, its bumped generation stops this cleanup immediately.
 pub(crate) fn remove_profile(data_dir: &Path, store: &str) {
+    let generation = bump_profile_generation(store);
+    let store_slug = store.to_string();
     let profile = profile_dir(data_dir, store);
     std::thread::spawn(move || {
         for _ in 0..20 {
+            if current_profile_generation(&store_slug) != generation {
+                return;
+            }
             if !profile.exists() || std::fs::remove_dir_all(&profile).is_ok() {
                 return;
             }

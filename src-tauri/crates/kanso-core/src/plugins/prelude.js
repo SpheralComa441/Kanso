@@ -12,7 +12,12 @@
   delete globalThis.__kanso_boot;
 
   var definition = null;
-  var storage = boot.storage;
+  var storage = Object.create(null);
+  if (boot.storage && typeof boot.storage === "object") {
+    Object.keys(boot.storage).forEach(function (k) {
+      storage[k] = boot.storage[k];
+    });
+  }
   var storageDirty = false;
   var outcome = null;
 
@@ -108,12 +113,14 @@
       }
     },
     set: function (key, value) {
-      storage[String(key)] = JSON.stringify(value === undefined ? null : value);
+      var serialized = JSON.stringify(value === undefined ? null : value);
+      storage[String(key)] = serialized === undefined ? "null" : serialized;
       storageDirty = true;
     },
     remove: function (key) {
-      if (Object.prototype.hasOwnProperty.call(storage, String(key))) {
-        delete storage[String(key)];
+      var k = String(key);
+      if (k in storage) {
+        delete storage[k];
         storageDirty = true;
       }
     },

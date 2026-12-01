@@ -60,7 +60,10 @@ impl ProcessMatcher {
     pub fn new(games: &[DetectedGame]) -> Self {
         let mut candidates: Vec<Candidate> = games
             .iter()
-            .filter(|game| game.platform != GamePlatform::Steam && game.is_installed)
+            .filter(|game| {
+                !matches!(game.platform, GamePlatform::Steam | GamePlatform::Emulator)
+                    && game.is_installed
+            })
             .map(|game| Candidate {
                 id: game.id.clone(),
                 dir: Some(path_key(&game.install_dir)).filter(|dir| !is_root_key(dir)),
