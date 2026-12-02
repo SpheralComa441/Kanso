@@ -222,31 +222,44 @@ pub fn decode_license_cache(data: &[u8], account_id: u32) -> Option<Vec<SteamLic
 }
 
 /// Which Steam apps the account holds a licence of its own for, and which it can only use
-/// because another account of its family does.
+/// because another account of its current family does.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SteamOwnership {
     own: HashSet<u64>,
     family: HashSet<u64>,
+    owned_library_apps: HashSet<u64>,
+    licensed_apps: HashSet<u64>,
+    resolved_packages: usize,
 }
 
 impl SteamOwnership {
     /// From the licences of the account numbered `account_id` and the packages they name.
     pub fn from_licenses(licenses: &[SteamLicense], packages: &[SteamPackage], account_id: u32) -> Self {
-        let apps_of: HashMap<u32, &[u32]> =
-            packages.iter().map(|package| (package.id, package.app_ids.as_slice())).collect();
+        let package_by_id: HashMap<u32, &SteamPackage> =
+            packages.iter().map(|package| (package.id, package)).collect();
         let mut ownership = Self::default();
         for license in licenses {
-            let Some(apps) = apps_of.get(&license.package_id) else {
+            let Some(package) = package_by_id.get(&license.package_id).copied() else {
                 continue;
             };
-            let holder = if license.owner_id == account_id {
-                &mut ownership.own
-            } else if license.owner_id != 0 {
-                &mut ownership.family
-            } else {
+            ownership.resolved_packages += 1;
+            let is_mine = license.owner_id == account_id;
+            let is_family_lender = license.owner_id != 0 && license.owner_id != account_id;
+            if is_family_lender && package.excluded_from_sharing {
                 continue;
-            };
-            holder.extend(apps.iter().map(|app| u64::from(*app)));
+            }
+            let apps = package.app_ids.iter().map(|app| u64::from(*app));
+            if is_mine {
+                ownership.own.extend(apps.clone());
+            } else if is_family_lender {
+                ownership.family.extend(apps.clone());
+            }
+            if !package.free_weekend {
+                ownership.licensed_apps.extend(apps.clone());
+            }
+            if package.is_owned() {
+                ownership.owned_library_apps.extend(apps);
+            }
         }
         ownership
     }
@@ -262,6 +275,23 @@ impl SteamOwnership {
         } else {
             None
         }
+    }
+
+    /// `true` when at least one active licence in `licensecache` covers `appid` (personal
+    /// purchase, free-to-play / default package, or a sharable package of the current family).
+    pub fn is_licensed(&self, appid: u64) -> bool {
+        self.licensed_apps.contains(&appid)
+    }
+
+    /// `true` when `licensecache` resolved against `packageinfo.vdf`, making it safe to prune
+    /// uninstalled Steam games that no active licence covers anymore.
+    pub fn can_prune_unlicensed(&self) -> bool {
+        self.resolved_packages > 0
+    }
+
+    /// Appids of owned and current-family sharable packages active in `licensecache`.
+    pub fn owned_apps(&self) -> &HashSet<u64> {
+        &self.owned_library_apps
     }
 }
 
@@ -413,6 +443,7 @@ pub(crate) mod tests {
             license_type: 1,
             free_weekend: false,
             counts_as_unowned: false,
+            excluded_from_sharing: false,
         };
         let packages = [
             package(100, &[10, 11]),

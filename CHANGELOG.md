@@ -2,6 +2,16 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## 0.4.1
+
+- **Accurate Steam Family switching and active licence sync.** Switching or leaving a Steam Family
+  (or switching Steam accounts on the same PC) now immediately removes uninstalled games from the
+  previous family that are no longer covered by an active licence in `licensecache`, prevents
+  previously played family games from reappearing via `localconfig.vdf` or stale entries in
+  `packageinfo.vdf` (while keeping played Free-to-Play games and historical play sessions intact),
+  respects `excludefromsharing` flags, selects the active Steam account via `loginusers.vdf`
+  (`MostRecent`), and streams the new family's games into the library up front during scan.
+
 ## 0.4.0
 
 - **Portable local backup (`.kanso-backup.json`).** *Settings → Library* can now export and import

@@ -405,20 +405,78 @@ pub fn parse_local_config_play_stats(content: &str) -> HashMap<String, SteamPlay
         .collect()
 }
 
-/// `userdata/<account>/config` of the Steam account used most recently on this PC (the one
-/// whose `localconfig.vdf` changed last), where the client keeps what it knows about the
-/// account's games.
+/// Resolves the `userdata/<account>/config` directory of the active Steam account from
+/// `config/loginusers.vdf` (`"MostRecent" "1"`), when present and valid.
+fn most_recent_login_config_dir(steam_root: &Path) -> Option<PathBuf> {
+    let bytes = fs::read(steam_root.join("config").join("loginusers.vdf")).ok()?;
+    let root = parse_vdf(&String::from_utf8_lossy(&bytes)).ok()?;
+    let users = root.get_section("users")?;
+
+    let mut best: Option<(u64, PathBuf)> = None;
+    for (id64_raw, value) in &users.entries {
+        let VdfValue::Section(user) = value else {
+            continue;
+        };
+        if user.get_str("MostRecent").map(str::trim) != Some("1") {
+            continue;
+        }
+        let Some(id64) = id64_raw.trim().parse::<u64>().ok() else {
+            continue;
+        };
+        let Some(account_id) = id64
+            .checked_sub(STEAM_ID64_BASE)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|id| *id > 0)
+        else {
+            continue;
+        };
+        let config_dir = steam_root
+            .join("userdata")
+            .join(account_id.to_string())
+            .join("config");
+        if !config_dir.join("localconfig.vdf").is_file()
+            && !config_dir.join("licensecache").is_file()
+        {
+            continue;
+        }
+        let timestamp = user
+            .get_str("Timestamp")
+            .and_then(|raw| raw.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        if best.as_ref().is_none_or(|(prev_ts, _)| timestamp >= *prev_ts) {
+            best = Some((timestamp, config_dir));
+        }
+    }
+    best.map(|(_, dir)| dir)
+}
+
+/// `userdata/<account>/config` of the Steam account used most recently on this PC: prefers
+/// the account marked `"MostRecent" "1"` in `config/loginusers.vdf`, falling back to the
+/// numeric `userdata/<account>/config` whose `localconfig.vdf` or `licensecache` changed last.
 pub fn steam_account_config_dir(steam_root: &Path) -> Option<PathBuf> {
+    if let Some(config_dir) = most_recent_login_config_dir(steam_root) {
+        return Some(config_dir);
+    }
     fs::read_dir(steam_root.join("userdata"))
         .ok()?
         .flatten()
+        .filter(|account| {
+            account
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<u32>().ok())
+                .is_some_and(|id| id > 0)
+        })
         .map(|account| account.path().join("config"))
         .filter_map(|config_dir| {
-            let modified = fs::metadata(config_dir.join("localconfig.vdf"))
-                .ok()?
-                .modified()
-                .ok()?;
-            Some((modified, config_dir))
+            let local_mod = fs::metadata(config_dir.join("localconfig.vdf"))
+                .ok()
+                .and_then(|m| m.modified().ok());
+            let license_mod = fs::metadata(config_dir.join("licensecache"))
+                .ok()
+                .and_then(|m| m.modified().ok());
+            let latest = local_mod.max(license_mod)?;
+            Some((latest, config_dir))
         })
         .max_by_key(|(modified, _)| *modified)
         .map(|(_, config_dir)| config_dir)
@@ -813,5 +871,31 @@ mod tests {
         let hades = scanned.games.iter().find(|g| g.id == "steam:1145360").unwrap();
         assert_eq!(hades.achievements_total, None, "an unreadable cache file is ignored");
         assert_eq!(steam_account_config_dir(root), Some(current_account));
+    }
+
+    #[test]
+    fn loginusers_most_recent_selects_active_steam_account() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let acc_a = 111u32;
+        let acc_b = 222u32;
+        let cfg_a = root.join("userdata").join(acc_a.to_string()).join("config");
+        let cfg_b = root.join("userdata").join(acc_b.to_string()).join("config");
+        fs::create_dir_all(&cfg_a).unwrap();
+        fs::create_dir_all(&cfg_b).unwrap();
+        fs::create_dir_all(root.join("config")).unwrap();
+
+        fs::write(cfg_a.join("localconfig.vdf"), LOCAL_CONFIG).unwrap();
+        fs::write(cfg_b.join("localconfig.vdf"), LOCAL_CONFIG).unwrap();
+
+        // Even if account B's localconfig.vdf was touched more recently, `loginusers.vdf`
+        // marking account A as `"MostRecent" "1"` wins.
+        let id64_a = STEAM_ID64_BASE + u64::from(acc_a);
+        let id64_b = STEAM_ID64_BASE + u64::from(acc_b);
+        let loginusers = format!(
+            "\"users\"\n{{\n\t\"{id64_a}\"\n\t{{\n\t\t\"AccountName\"\t\"alice\"\n\t\t\"MostRecent\"\t\"1\"\n\t\t\"Timestamp\"\t\"1750000000\"\n\t}}\n\t\"{id64_b}\"\n\t{{\n\t\t\"AccountName\"\t\"bob\"\n\t\t\"MostRecent\"\t\"0\"\n\t\t\"Timestamp\"\t\"1760000000\"\n\t}}\n}}\n"
+        );
+        fs::write(root.join("config").join("loginusers.vdf"), loginusers).unwrap();
+        assert_eq!(steam_account_config_dir(root), Some(cfg_a));
     }
 }

@@ -214,6 +214,7 @@ async fn scan_games(
     let emulators = Arc::clone(&state.emulators);
     let dlss_cache = Arc::clone(&state.dlss_cache);
     let emulators_file = emulators::remembered_file(&app);
+    let app_handle = app.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
         let (raw_report, found_emulators) =
@@ -225,31 +226,53 @@ async fn scan_games(
             dlss.games = None;
         }
 
-        let mut db = lock_db(&db);
-        let mut store = LibraryStore::load(&db)?;
-        let before = store.games.clone();
-        let (mut merged, renames) = store.merge_with_scan_tracking_renames(raw_report);
-        db.replace_all_games_with_renames(&store.games, &renames)?;
-        if !kanso_core::owned::translate_cached_genres(
-            &mut db,
-            config.lang().unwrap_or(FALLBACK_LANGUAGE),
-        )
-        .is_empty()
-        {
-            merged.games = LibraryStore::load(&db)?.games;
-        }
+        let steam_ownership = kanso_core::scanner::steam::detect_steam_root().and_then(|root| {
+            kanso_core::scanner::steam_licenses::read_steam_ownership(&root)
+        });
 
-        // What Steam's own counters gained since the last scan becomes play history
-        let played = kanso_core::playtime::steam_sessions_between(
-            &before,
-            &merged.games,
-            now_timestamp_ms(),
-        );
-        for session in &played {
-            let _ = db.insert_play_session(session);
-        }
+        let (merged, removed_steam_ids) = {
+            let mut db = lock_db(&db);
+            let mut store = LibraryStore::load(&db)?;
+            let before = store.games.clone();
+            let (mut merged, renames) = store.merge_with_scan_tracking_renames(raw_report);
+            db.replace_all_games_with_renames(&store.games, &renames)?;
 
-        merged.warnings.splice(0..0, startup_warnings);
+            let mut db_changed = false;
+            let mut removed_ids = Vec::new();
+            if let Some(ownership) = steam_ownership.as_ref() {
+                let (updated, removed) =
+                    kanso_core::owned::reconcile_steam_ownership_in_db(&mut db, ownership);
+                db_changed |= !updated.is_empty() || !removed.is_empty();
+                removed_ids = removed;
+            }
+            if !kanso_core::owned::translate_cached_genres(
+                &mut db,
+                config.lang().unwrap_or(FALLBACK_LANGUAGE),
+            )
+            .is_empty()
+            {
+                db_changed = true;
+            }
+            if db_changed {
+                merged.games = LibraryStore::load(&db)?.games;
+            }
+
+            // What Steam's own counters gained since the last scan becomes play history
+            let played = kanso_core::playtime::steam_sessions_between(
+                &before,
+                &merged.games,
+                now_timestamp_ms(),
+            );
+            for session in &played {
+                let _ = db.insert_play_session(session);
+            }
+
+            merged.warnings.splice(0..0, startup_warnings);
+            (merged, removed_ids)
+        };
+        if !removed_steam_ids.is_empty() {
+            let _ = app_handle.emit(GAMES_REMOVED_EVENT, &removed_steam_ids);
+        }
         Ok(merged)
     })
     .await
@@ -306,6 +329,78 @@ async fn sync_library_metadata(
             plugins::sync_libraries(&app_handle, &db, &plugin_host, &config, retry_now)
         };
 
+        if !is_stale() {
+            // Reconcile Steam family / owned licences and bring in uninstalled games up front
+            // (fifty apps per request), before the slower per-game cover pass below, so
+            // switching Steam families or acquiring a game updates the UI immediately.
+            if let Some(steam_root) = kanso_core::scanner::steam::detect_steam_root() {
+                let play_stats = kanso_core::scanner::steam::read_steam_play_stats(&steam_root);
+                let ownership =
+                    kanso_core::scanner::steam_licenses::read_steam_ownership(&steam_root);
+                if let Some(ow) = ownership.as_ref() {
+                    let (updated_ow, removed_ow) =
+                        kanso_core::owned::reconcile_steam_ownership(&db, ow);
+                    if !removed_ow.is_empty() && !is_stale() {
+                        let _ = app_handle.emit(GAMES_REMOVED_EVENT, &removed_ow);
+                    }
+                    if !updated_ow.is_empty() && !is_stale() {
+                        let _ = app_handle.emit(GAMES_UPDATED_EVENT, &updated_ow);
+                    }
+                }
+                let owned_apps = ownership
+                    .as_ref()
+                    .filter(|ow| ow.can_prune_unlicensed())
+                    .map(|ow| ow.owned_apps().clone())
+                    .unwrap_or_else(|| {
+                        kanso_core::scanner::steam_packages::read_owned_steam_apps(&steam_root)
+                    });
+                kanso_core::owned::sync_steam_library_with_ownership(
+                    &db,
+                    &client,
+                    kanso_core::owned::SteamLibrarySnapshot {
+                        play_stats: &play_stats,
+                        owned_apps: &owned_apps,
+                        ownership: ownership.as_ref(),
+                    },
+                    now,
+                    &is_stale,
+                    |batch| {
+                        if !is_stale() {
+                            let _ = app_handle.emit(GAMES_UPDATED_EVENT, batch);
+                        }
+                    },
+                );
+            }
+            // The clients of Epic, GOG Galaxy and Ubisoft Connect name the account's games in
+            // their own local records: those join too, with no sign-in and no request
+            let client_owned = kanso_core::owned::merge_owned_games(
+                &db,
+                kanso_core::scanner::read_owned_games_from_clients(),
+                now,
+            );
+            if !client_owned.is_empty() && !is_stale() {
+                let _ = app_handle.emit(GAMES_UPDATED_EVENT, &client_owned);
+            }
+            // With Game Pass, as the user says in the settings: the games it makes installable
+            // on Battle.net, from the list Kanso ships with
+            if config.has_game_pass {
+                let gp_owned = kanso_core::owned::merge_owned_games(
+                    &db,
+                    kanso_core::battlenet_account::game_pass_games(),
+                    now,
+                );
+                if !gp_owned.is_empty() && !is_stale() {
+                    let _ = app_handle.emit(GAMES_UPDATED_EVENT, &gp_owned);
+                }
+            }
+            // Genres, tags and descriptions for uninstalled games come fifty per request
+            let absent_changed =
+                kanso_core::owned::sync_absent_game_details_cancellable(&db, &client, now, &is_stale);
+            if !absent_changed.is_empty() && !is_stale() {
+                let _ = app_handle.emit(GAMES_UPDATED_EVENT, &absent_changed);
+            }
+        }
+
         // Installed games that only need a language refresh go fifty per request through
         // `IStoreBrowseService`, avoiding per-app `appdetails` rate limits.
         let batch_translated = kanso_core::owned::sync_installed_game_translations(
@@ -314,7 +409,7 @@ async fn sync_library_metadata(
             has_api_key,
             now,
             retry_now,
-            is_stale,
+            &is_stale,
         );
         if !batch_translated.is_empty() && !is_stale() {
             let _ = app_handle.emit(GAMES_UPDATED_EVENT, &batch_translated);
@@ -356,41 +451,6 @@ async fn sync_library_metadata(
 
             if let Some(updated) = committed.filter(|_| outcome.changed && !is_stale()) {
                 let _ = app_handle.emit(GAME_UPDATED_EVENT, updated);
-            }
-        }
-
-        if !is_stale() {
-            // Steam games the account owns or has played but that are not on disk join the
-            // library as "not installed", from the Steam client's own records. They come with
-            // name and cover; the report below carries them to the interface in one go.
-            if let Some(steam_root) = kanso_core::scanner::steam::detect_steam_root() {
-                let play_stats = kanso_core::scanner::steam::read_steam_play_stats(&steam_root);
-                let owned_apps = kanso_core::scanner::steam_packages::read_owned_steam_apps(&steam_root);
-                kanso_core::owned::sync_steam_library(&db, &client, &play_stats, &owned_apps, now);
-                // Which of them are the family's: the client's own list of licences says whose
-                // each one is, for the games that are not installed as for those that are
-                if let Some(ownership) = kanso_core::scanner::steam_licenses::read_steam_ownership(&steam_root) {
-                    kanso_core::owned::apply_steam_ownership(&db, &ownership);
-                }
-            }
-            // The clients of Epic, GOG Galaxy and Ubisoft Connect name the account's games in
-            // their own local records: those join too, with no sign-in and no request
-            kanso_core::owned::merge_owned_games(
-                &db,
-                kanso_core::scanner::read_owned_games_from_clients(),
-                now,
-            );
-            // With Game Pass, as the user says in the settings: the games it makes installable
-            // on Battle.net, from the list Kanso ships with
-            if config.has_game_pass {
-                kanso_core::owned::merge_owned_games(&db, kanso_core::battlenet_account::game_pass_games(), now);
-            }
-            // What is not on disk is left out of the loop above: its genres, tags and description
-            // come fifty games per request, so that it can be browsed like the rest
-            let absent_changed =
-                kanso_core::owned::sync_absent_game_details_cancellable(&db, &client, now, is_stale);
-            if !absent_changed.is_empty() && !is_stale() {
-                let _ = app_handle.emit(GAMES_UPDATED_EVENT, &absent_changed);
             }
         }
 

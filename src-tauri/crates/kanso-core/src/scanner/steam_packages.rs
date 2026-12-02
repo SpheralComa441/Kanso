@@ -36,6 +36,8 @@ pub struct SteamPackage {
     pub free_weekend: bool,
     /// Flagged by Steam itself as never counting as owned.
     pub counts_as_unowned: bool,
+    /// Flagged `excludefromsharing`: valid for its direct buyer, never shared with a Steam family.
+    pub excluded_from_sharing: bool,
 }
 
 impl SteamPackage {
@@ -118,6 +120,16 @@ impl<'a> Reader<'a> {
         Some(text)
     }
 
+    /// Skips a NUL-terminated UTF-16LE wide string (`0x05`).
+    fn skip_wstring(&mut self) -> Option<Value> {
+        loop {
+            let pair = self.take(2)?;
+            if pair == [0, 0] {
+                return Some(Value::Other);
+            }
+        }
+    }
+
     /// A binary key/value map: typed, named entries up to an end marker.
     fn map(&mut self, depth: usize) -> Option<Value> {
         if depth > MAX_DEPTH {
@@ -126,7 +138,7 @@ impl<'a> Reader<'a> {
         let mut entries = Vec::new();
         loop {
             let kind = self.u8()?;
-            if kind == 0x08 {
+            if matches!(kind, 0x08 | 0x0B) {
                 return Some(Value::Map(entries));
             }
             let name = self.text()?;
@@ -136,6 +148,7 @@ impl<'a> Reader<'a> {
                 0x02 => Value::Int(self.u32()? as i32),
                 // float, pointer, colour: four bytes that are of no interest here
                 0x03 | 0x04 | 0x06 => self.take(4).map(|_| Value::Other)?,
+                0x05 => self.skip_wstring()?,
                 // 64-bit integers
                 0x07 | 0x0A => self.take(8).map(|_| Value::Other)?,
                 // Anything else cannot be skipped safely: the file is not what it should be
@@ -189,13 +202,25 @@ pub fn parse_package_info(data: &[u8]) -> Option<Vec<SteamPackage>> {
             license_type: body.int("licensetype").unwrap_or(1),
             free_weekend: extended.is_some_and(|flags| flags.flag("freeweekend")),
             counts_as_unowned: extended.is_some_and(|flags| flags.flag("alwayscountsasunowned")),
+            excluded_from_sharing: extended.is_some_and(|flags| flags.flag("excludefromsharing")),
         });
     }
 }
 
-/// Appids of everything the accounts used on this PC own on Steam, games or not. Empty when
-/// the cache is missing or unreadable.
+/// Appids of everything the active Steam account currently owns or borrows through its current
+/// Steam family, games or not.
+///
+/// `appcache/packageinfo.vdf` is a cumulative cache that retains package descriptors from
+/// previous Steam families and other accounts; when `userdata/<account>/config/licensecache`
+/// is present and valid, only packages listed in that active licence cache are counted. Falls
+/// back to all owned packages in `packageinfo.vdf` when `licensecache` is absent.
 pub fn read_owned_steam_apps(steam_root: &Path) -> HashSet<u64> {
+    if let Some(ownership) = super::steam_licenses::read_steam_ownership(steam_root) {
+        if ownership.can_prune_unlicensed() {
+            return ownership.owned_apps().clone();
+        }
+    }
+
     let path = steam_root.join("appcache").join("packageinfo.vdf");
     let small_enough = fs::metadata(&path).is_ok_and(|meta| meta.len() <= MAX_FILE_BYTES);
     if !small_enough {

@@ -168,6 +168,74 @@ pub fn apply_steam_ownership(
     changed
 }
 
+/// Reconciles the library's Steam entries against the active account's `licensecache`:
+/// - updates `is_family_shared` on every Steam game whose licence ownership changed;
+/// - when `ownership.can_prune_unlicensed()` is `true`, removes uninstalled Steam entries
+///   (`!game.is_installed`) whose 32-bit Steam AppID is no longer covered by any active licence
+///   (for instance after switching or leaving a Steam family, signing into another account, or
+///   refunding a game).
+///
+/// Installed games on disk and recorded `play_sessions` history are never removed. Returns
+/// `(updated_games, removed_ids)`.
+pub fn reconcile_steam_ownership_in_db(
+    db: &mut LibraryDb,
+    ownership: &crate::scanner::steam_licenses::SteamOwnership,
+) -> (Vec<DetectedGame>, Vec<String>) {
+    let games = db.load_games().unwrap_or_default();
+    let can_prune = ownership.can_prune_unlicensed();
+    let mut changed: Vec<DetectedGame> = Vec::new();
+    let mut gone: Vec<String> = Vec::new();
+
+    for mut game in games {
+        if game.platform != GamePlatform::Steam {
+            continue;
+        }
+        let Some(appid) = game
+            .platform_app_id
+            .as_deref()
+            .and_then(|raw| raw.trim().parse::<u32>().ok())
+            .map(u64::from)
+        else {
+            continue;
+        };
+        if can_prune && !game.is_installed && !ownership.is_licensed(appid) {
+            gone.push(game.id);
+            continue;
+        }
+        if let Some(shared) = ownership.is_family_shared(appid) {
+            if game.is_family_shared != shared {
+                game.is_family_shared = shared;
+                changed.push(game);
+            }
+        }
+    }
+
+    let updated = if changed.is_empty() {
+        Vec::new()
+    } else if db.upsert_games(&changed).is_ok() {
+        changed
+    } else {
+        Vec::new()
+    };
+    let removed = if gone.is_empty() {
+        Vec::new()
+    } else if db.delete_games(&gone).is_ok() {
+        gone
+    } else {
+        Vec::new()
+    };
+    (updated, removed)
+}
+
+/// Same as [`reconcile_steam_ownership_in_db`] on a shared [`Mutex<LibraryDb>`].
+pub fn reconcile_steam_ownership(
+    db: &Mutex<LibraryDb>,
+    ownership: &crate::scanner::steam_licenses::SteamOwnership,
+) -> (Vec<DetectedGame>, Vec<String>) {
+    let mut db = lock(db);
+    reconcile_steam_ownership_in_db(&mut db, ownership)
+}
+
 /// Takes out of the library the games listed under `ids` that are not installed: entries a
 /// store's list was wrongly read into (a game the account has on a console only). An
 /// installed game is never touched, whatever a store says. Returns the ids removed.
@@ -424,6 +492,14 @@ where
 /// the rest of its details is fetched when its sheet is first opened. Returns the games added
 /// or changed, as stored. Network trouble adds nothing and is retried at the next sync; the
 /// database is never locked while Steam is being asked.
+/// Snapshot of the active Steam account's local records (`localconfig.vdf`, `packageinfo.vdf`
+/// and `licensecache`) passed to [`sync_steam_library_with_ownership`].
+pub struct SteamLibrarySnapshot<'a> {
+    pub play_stats: &'a HashMap<String, SteamPlayStats>,
+    pub owned_apps: &'a HashSet<u64>,
+    pub ownership: Option<&'a crate::scanner::steam_licenses::SteamOwnership>,
+}
+
 pub fn sync_steam_library(
     db: &Mutex<LibraryDb>,
     client: &MetadataClient,
@@ -431,6 +507,48 @@ pub fn sync_steam_library(
     owned_apps: &HashSet<u64>,
     now_ms: u64,
 ) -> Vec<DetectedGame> {
+    sync_steam_library_with_ownership(
+        db,
+        client,
+        SteamLibrarySnapshot {
+            play_stats,
+            owned_apps,
+            ownership: None,
+        },
+        now_ms,
+        || false,
+        |_| {},
+    )
+}
+
+/// Same as [`sync_steam_library`], aware of the active Steam account's `licensecache`:
+/// - when `snapshot.ownership` has resolved active licences, `play_stats` entries from
+///   `localconfig.vdf` are restricted to apps still covered by an active licence (including
+///   free-to-play / default packages), preventing played games from a previous Steam family
+///   from being re-added;
+/// - newly added games carry `is_family_shared` immediately;
+/// - lookups run in [`STEAM_SUMMARY_BATCH`] chunks persisted to SQLite after each request so
+///   partial progress is kept on large family libraries, invoking `on_batch` as games arrive.
+pub fn sync_steam_library_with_ownership<C, B>(
+    db: &Mutex<LibraryDb>,
+    client: &MetadataClient,
+    snapshot: SteamLibrarySnapshot<'_>,
+    now_ms: u64,
+    is_cancelled: C,
+    mut on_batch: B,
+) -> Vec<DetectedGame>
+where
+    C: Fn() -> bool,
+    B: FnMut(&[DetectedGame]),
+{
+    let SteamLibrarySnapshot {
+        play_stats,
+        owned_apps,
+        ownership,
+    } = snapshot;
+    if is_cancelled() {
+        return Vec::new();
+    }
     let mut changed = Vec::new();
 
     let (library_ids, known_non_games) = {
@@ -456,11 +574,21 @@ pub fn sync_steam_library(
         let ids: HashSet<String> = games.into_iter().map(|game| game.id).collect();
         (ids, db.known_steam_non_games(now_ms).unwrap_or_default())
     };
+    if !changed.is_empty() && !is_cancelled() {
+        on_batch(&changed);
+    }
 
+    let filter_by_license = ownership.is_some_and(|ow| ow.can_prune_unlicensed());
     let played: HashMap<u64, &SteamPlayStats> = play_stats
         .iter()
         .filter(|(_, stats)| stats.playtime_minutes > 0)
-        .filter_map(|(appid, stats)| Some((appid.trim().parse::<u64>().ok()?, stats)))
+        .filter_map(|(appid, stats)| {
+            let parsed = appid.trim().parse::<u64>().ok()?;
+            if filter_by_license && !ownership.is_some_and(|ow| ow.is_licensed(parsed)) {
+                return None;
+            }
+            Some((parsed, stats))
+        })
         .collect();
     let unknown: BTreeSet<u64> = owned_apps
         .iter()
@@ -481,48 +609,67 @@ pub fn sync_steam_library(
         return changed;
     }
 
-    let Some(summaries) = client.fetch_steam_app_summaries(&candidates) else {
-        return changed;
-    };
-
-    let mut non_games: Vec<(u64, &str)> = Vec::new();
-    let mut found: Vec<DetectedGame> = Vec::new();
-    for summary in summaries {
-        let appid = summary.appid;
-        match (summary.name, summary.is_game) {
-            (Some(name), true) => {
-                let mut game = DetectedGame::new_detected(
-                    format!("steam:{appid}"),
-                    name.clone(),
-                    clean_game_title(&name),
-                    GamePlatform::Steam,
-                    Some(appid.to_string()),
-                    String::new(),
-                    None,
-                    Some(format!("steam://rungameid/{appid}")),
-                );
-                game.is_installed = false;
-                game.app_type = Some("game".to_string());
-                game.cover_path = summary.cover_url;
-                if let Some(stats) = played.get(&appid) {
-                    game.playtime_minutes = Some(stats.playtime_minutes);
-                    game.last_played_at = (stats.last_played_secs > 0)
-                        .then(|| stats.last_played_secs.saturating_mul(1000));
-                }
-                game.updated_at = now_ms;
-                found.push(game);
-            }
-            (Some(_), false) => non_games.push((appid, "other")),
-            (None, _) => non_games.push((appid, "unlisted")),
+    for chunk in candidates.chunks(STEAM_SUMMARY_BATCH) {
+        if is_cancelled() {
+            break;
         }
-    }
+        let Some(summaries) = client.fetch_steam_app_summaries(chunk) else {
+            break;
+        };
 
-    let mut db = lock(db);
-    let _ = db.remember_steam_non_games(&non_games, now_ms);
-    for game in found {
-        // Installed (or added) while Steam was being asked: what is there wins
-        if matches!(db.get_game(&game.id), Ok(None)) && db.upsert_game(&game).is_ok() {
-            changed.push(game);
+        let mut non_games: Vec<(u64, &str)> = Vec::new();
+        let mut found: Vec<DetectedGame> = Vec::new();
+        for summary in summaries {
+            let appid = summary.appid;
+            match (summary.name, summary.is_game) {
+                (Some(name), true) => {
+                    let mut game = DetectedGame::new_detected(
+                        format!("steam:{appid}"),
+                        name.clone(),
+                        clean_game_title(&name),
+                        GamePlatform::Steam,
+                        Some(appid.to_string()),
+                        String::new(),
+                        None,
+                        Some(format!("steam://rungameid/{appid}")),
+                    );
+                    game.is_installed = false;
+                    game.app_type = Some("game".to_string());
+                    game.cover_path = summary.cover_url;
+                    if let Some(shared) = ownership.and_then(|ow| ow.is_family_shared(appid)) {
+                        game.is_family_shared = shared;
+                    }
+                    if let Some(stats) = played.get(&appid) {
+                        game.playtime_minutes = Some(stats.playtime_minutes);
+                        game.last_played_at = (stats.last_played_secs > 0)
+                            .then(|| stats.last_played_secs.saturating_mul(1000));
+                    }
+                    game.updated_at = now_ms;
+                    found.push(game);
+                }
+                (Some(_), false) => non_games.push((appid, "other")),
+                (None, _) => non_games.push((appid, "unlisted")),
+            }
+        }
+
+        let batch_added = {
+            let mut db = lock(db);
+            if is_cancelled() {
+                break;
+            }
+            let _ = db.remember_steam_non_games(&non_games, now_ms);
+            let mut added = Vec::new();
+            for game in found {
+                // Installed (or added) while Steam was being asked: what is there wins
+                if matches!(db.get_game(&game.id), Ok(None)) && db.upsert_game(&game).is_ok() {
+                    added.push(game);
+                }
+            }
+            added
+        };
+        if !batch_added.is_empty() {
+            on_batch(&batch_added);
+            changed.extend(batch_added);
         }
     }
     changed
@@ -1222,7 +1369,14 @@ mod tests {
 
         let db = Mutex::new(LibraryDb::open_in_memory().unwrap());
         let me = 222u32;
-        let package = |id: u32, app: u32| SteamPackage { id, app_ids: vec![app], license_type: 1, free_weekend: false, counts_as_unowned: false };
+        let package = |id: u32, app: u32| SteamPackage {
+            id,
+            app_ids: vec![app],
+            license_type: 1,
+            free_weekend: false,
+            counts_as_unowned: false,
+            excluded_from_sharing: false,
+        };
         let ownership = SteamOwnership::from_licenses(
             &[
                 SteamLicense { package_id: 1, owner_id: me },
@@ -1258,6 +1412,188 @@ mod tests {
         assert!(shared("steam:50"), "nothing known: left as it was");
         assert!(!shared("gog:20"));
         assert!(apply_steam_ownership(&db, &ownership).is_empty(), "nothing more to change");
+    }
+
+    #[test]
+    fn switching_steam_family_prunes_previous_family_and_adds_new_family() {
+        use crate::models::PlaySession;
+        use crate::scanner::steam_licenses::{read_steam_ownership, tests::license_cache};
+        use crate::scanner::steam_packages::{read_owned_steam_apps, tests::PackageFile};
+
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let body = br#"{"response":{"store_items":[
+                {"appid":570,"id":570,"success":1,"visible":true,"name":"Dota 2","type":0},
+                {"appid":1145360,"id":1145360,"success":1,"visible":true,"name":"Hades","type":0},
+                {"appid":620,"id":620,"success":1,"visible":true,"name":"Portal 2","type":0},
+                {"appid":220,"id":220,"success":1,"visible":true,"name":"Half-Life 2","type":0},
+                {"appid":400,"id":400,"success":1,"visible":true,"name":"Portal","type":0},
+                {"appid":105600,"id":105600,"success":1,"visible":true,"name":"Terraria","type":0},
+                {"appid":2344520,"id":2344520,"success":1,"visible":true,"name":"Diablo IV","type":0}
+            ]}}"#;
+            for mut stream in listener.incoming().flatten().take(8) {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(body);
+                let _ = stream.flush();
+            }
+        });
+        let client = MetadataClient::with_base_urls(&base_url, &base_url, &base_url);
+        let db = Mutex::new(LibraryDb::open_in_memory().unwrap());
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let me = 12_345_678u32;
+        let family_a = 87_654_321u32;
+        let family_b = 11_223_344u32;
+        let config_dir = root.join("userdata").join(me.to_string()).join("config");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::create_dir_all(root.join("appcache")).unwrap();
+        std::fs::write(config_dir.join("localconfig.vdf"), "\"UserLocalConfigStore\"\n{\n}\n")
+            .unwrap();
+
+        // Cumulative `packageinfo.vdf` holding default F2P, personal, Family A and Family B packages
+        let pkg_bytes = PackageFile::new(true)
+            .package(0, 1, &[("excludefromsharing", Ok(1))], &[570])
+            .package(100, 1, &[], &[1_145_360])
+            .package(200, 1, &[], &[620])
+            .package(201, 1, &[], &[220])
+            .package(202, 1, &[], &[400])
+            .package(300, 1, &[], &[105_600])
+            .package(301, 1, &[("excludefromsharing", Ok(1))], &[2_344_520])
+            .finish();
+        std::fs::write(root.join("appcache").join("packageinfo.vdf"), pkg_bytes).unwrap();
+
+        // `localconfig.vdf` play stats: played a Family A game (620), a F2P game (570), and Hades (1145360)
+        let play_stats = HashMap::from([
+            ("620".to_string(), stats(120, 1_700_000_000)),
+            ("570".to_string(), stats(300, 1_710_000_000)),
+            ("1145360".to_string(), stats(90, 1_720_000_000)),
+        ]);
+
+        // Installed copy of Family A's Portal (400) still sitting on disk + a non-Steam game
+        {
+            let mut portal_on_disk = installed("400", "Portal");
+            portal_on_disk.is_family_shared = true;
+            let gog_game = owned(GamePlatform::Gog, "gog:999", "GOG Classic").game;
+            let db = lock(&db);
+            db.upsert_game(&portal_on_disk).unwrap();
+            db.upsert_game(&gog_game).unwrap();
+            db.insert_play_session(&PlaySession {
+                game_id: "steam:620".to_string(),
+                started_at: 1_700_000_000_000,
+                seconds: 7_200,
+                source: "steam".to_string(),
+            })
+            .unwrap();
+        }
+
+        // 1. In Steam Family A
+        std::fs::write(
+            config_dir.join("licensecache"),
+            license_cache(
+                me,
+                &[
+                    (0, me),
+                    (100, me),
+                    (200, family_a),
+                    (201, family_a),
+                    (202, family_a),
+                ],
+            ),
+        )
+        .unwrap();
+        let ownership_a = read_steam_ownership(root).expect("Family A ownership");
+        let owned_a = read_owned_steam_apps(root);
+        assert_eq!(owned_a, HashSet::from([1_145_360, 620, 220, 400]));
+        let (_, removed_a) = reconcile_steam_ownership(&db, &ownership_a);
+        assert!(removed_a.is_empty());
+        sync_steam_library_with_ownership(
+            &db,
+            &client,
+            SteamLibrarySnapshot {
+                play_stats: &play_stats,
+                owned_apps: &owned_a,
+                ownership: Some(&ownership_a),
+            },
+            10,
+            || false,
+            |_| {},
+        );
+        assert!(lock(&db).get_game("steam:620").unwrap().unwrap().is_family_shared);
+        assert!(lock(&db).get_game("steam:220").unwrap().unwrap().is_family_shared);
+        assert!(!lock(&db).get_game("steam:1145360").unwrap().unwrap().is_family_shared);
+        assert!(lock(&db).get_game("steam:570").unwrap().is_some());
+        assert!(lock(&db).get_game("steam:105600").unwrap().is_none());
+
+        // 2. Switch to Steam Family B (`packageinfo.vdf` and `localconfig.vdf` still keep Family A traces!)
+        std::fs::write(
+            config_dir.join("licensecache"),
+            license_cache(
+                me,
+                &[
+                    (0, me),
+                    (100, me),
+                    (300, family_b),
+                    (301, family_b),
+                ],
+            ),
+        )
+        .unwrap();
+        let ownership_b = read_steam_ownership(root).expect("Family B ownership");
+        let owned_b = read_owned_steam_apps(root);
+        assert_eq!(
+            owned_b,
+            HashSet::from([1_145_360, 105_600]),
+            "old family apps and excludefromsharing family apps are excluded"
+        );
+
+        let (_updated_b, mut removed_b) = reconcile_steam_ownership(&db, &ownership_b);
+        removed_b.sort();
+        assert_eq!(
+            removed_b,
+            ["steam:220", "steam:620"],
+            "both unplayed and played uninstalled games from Family A leave immediately"
+        );
+
+        let mut streamed_ids = Vec::new();
+        let added_b = sync_steam_library_with_ownership(
+            &db,
+            &client,
+            SteamLibrarySnapshot {
+                play_stats: &play_stats,
+                owned_apps: &owned_b,
+                ownership: Some(&ownership_b),
+            },
+            20,
+            || false,
+            |batch| streamed_ids.extend(batch.iter().map(|g| g.id.clone())),
+        );
+        assert_eq!(added_b.len(), 1);
+        assert_eq!(added_b[0].id, "steam:105600");
+        assert!(added_b[0].is_family_shared, "Family B game marked family-shared right away");
+        assert_eq!(streamed_ids, ["steam:105600"]);
+
+        let db_guard = lock(&db);
+        assert!(db_guard.get_game("steam:620").unwrap().is_none(), "played Family A game not re-added");
+        assert!(db_guard.get_game("steam:220").unwrap().is_none(), "unplayed Family A game stays gone");
+        assert!(db_guard.get_game("steam:2344520").unwrap().is_none(), "excludefromsharing skipped");
+        assert!(db_guard.get_game("steam:400").unwrap().unwrap().is_installed, "installed copy untouched");
+        assert!(db_guard.get_game("steam:1145360").unwrap().is_some(), "personal game kept");
+        assert!(db_guard.get_game("steam:570").unwrap().is_some(), "played F2P game kept");
+        assert!(db_guard.get_game("gog:999").unwrap().is_some(), "other stores untouched");
+        assert_eq!(
+            db_guard.load_play_sessions(0).unwrap().len(),
+            1,
+            "play_sessions history preserved across family switch"
+        );
     }
 
     #[test]
