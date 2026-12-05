@@ -10,7 +10,7 @@ import {
   Star,
   X,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import {
   EMPTY_FILTERS,
@@ -74,6 +74,8 @@ interface SidebarProps {
   activeCollectionId?: string | null;
   onSelectCollection?: (collection: CustomCollection) => void;
   onDeleteCollection?: (id: string) => void;
+  /** Whether clicking Genres in the sidebar also unfolds the genres list below it. */
+  expandGenresOnClick?: boolean;
 }
 
 /** Tags shown before "show all": the list can run to a hundred entries. */
@@ -136,11 +138,16 @@ interface SectionToggleProps {
   active: boolean;
   controls: string;
   onClick: () => void;
+  /** When provided, only the chevron button toggles the list; clicking the title opens the tiles alone. */
+  onToggleExpand?: () => void;
+  expandHint?: string;
 }
 
 /**
  * A section title that is also a way in: it opens the tiles of its entries in the main area
  * and unfolds their list below. Pressed again while the tiles are showing, it folds the list.
+ * When `onToggleExpand` is provided, clicking the title opens the tiles only and the chevron
+ * button toggles the list.
  */
 function SectionToggle({
   id,
@@ -151,7 +158,56 @@ function SectionToggle({
   active,
   controls,
   onClick,
+  onToggleExpand,
+  expandHint,
 }: SectionToggleProps) {
+  if (onToggleExpand) {
+    return (
+      <div
+        className={`mb-1 flex items-center rounded-md ${
+          active ? "bg-oled-elevated" : ""
+        }`}
+      >
+        <h2 className="nav-heading min-w-0 flex-1">
+          <button
+            id={id}
+            type="button"
+            onClick={onClick}
+            aria-current={active ? "page" : undefined}
+            title={hint}
+            className={`nav-heading nav-item flex w-full items-center gap-2 rounded-md py-1.5 pl-2.5 pr-1 text-left text-2xs font-bold uppercase tracking-[0.14em] ${
+              active ? "" : "hover:bg-oled-surface"
+            }`}
+          >
+            <LayoutGrid className="h-3 w-3 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{label}</span>
+            <span className="shrink-0 font-medium tabular-nums tracking-normal text-zinc-500">
+              {count}
+            </span>
+          </button>
+        </h2>
+        <button
+          id={`${id}-expand`}
+          type="button"
+          onClick={onToggleExpand}
+          aria-expanded={expanded}
+          aria-controls={controls}
+          aria-label={expandHint}
+          title={expandHint}
+          className={`nav-heading shrink-0 rounded-md py-1.5 pl-1 pr-2.5 transition-colors hover:text-zinc-100 ${
+            active ? "hover:bg-oled-bg/40" : "hover:bg-oled-surface"
+          }`}
+        >
+          <ChevronDown
+            className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
+              expanded ? "" : "-rotate-90"
+            }`}
+          />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <h2 className="pb-1">
       <button
@@ -245,6 +301,7 @@ export function Sidebar({
   activeCollectionId,
   onSelectCollection,
   onDeleteCollection,
+  expandGenresOnClick = true,
 }: SidebarProps) {
   const { t } = useI18n();
   const [showAllTags, setShowAllTags] = useState(false);
@@ -260,6 +317,14 @@ export function Sidebar({
     setUnfolded((current) => ({ ...current, [kind]: open }));
     writeUiPreference(SECTION_PREF_KEYS[kind], open ? "open" : "closed");
   };
+
+  const prevExpandGenres = useRef(expandGenresOnClick);
+  useEffect(() => {
+    if (prevExpandGenres.current && !expandGenresOnClick) {
+      setSectionUnfolded("genres", false);
+    }
+    prevExpandGenres.current = expandGenresOnClick;
+  }, [expandGenresOnClick]);
 
   /** A section title: shows the tiles and unfolds the list; with the tiles in view, folds it. */
   const browse = (kind: CategoryKind) => {
@@ -525,12 +590,22 @@ export function Sidebar({
             <SectionToggle
               id="browse-genres"
               label={t("sidebar.genre")}
-              hint={t("sidebar.browseGenres")}
+              hint={t(expandGenresOnClick ? "sidebar.browseGenres" : "sidebar.browseGenresGridOnly")}
               count={genres.length}
               expanded={unfolded.genres}
               active={view === "genres"}
               controls="sidebar-genres"
-              onClick={() => browse("genres")}
+              onClick={() => (expandGenresOnClick ? browse("genres") : onOpenOverview("genres"))}
+              onToggleExpand={
+                expandGenresOnClick
+                  ? undefined
+                  : () => setSectionUnfolded("genres", !unfolded.genres)
+              }
+              expandHint={
+                expandGenresOnClick
+                  ? undefined
+                  : t(unfolded.genres ? "sidebar.collapseGenres" : "sidebar.expandGenres")
+              }
             />
             {/* Keyed by its state: unfolding is a new list, which comes in as such */}
             <div

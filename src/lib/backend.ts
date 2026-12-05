@@ -117,6 +117,7 @@ const DEFAULT_CONFIG: AppConfig = {
   skippedUpdateVersion: null,
   collections: [],
   gamepadNavigation: true,
+  expandGenresOnClick: true,
 };
 
 const VALID_COLLECTION_SORTS: readonly LibrarySort[] = [
@@ -282,6 +283,7 @@ export async function getSettings(): Promise<AppConfig> {
           : null,
       collections: withCollections(parsed.collections),
       gamepadNavigation: parsed.gamepadNavigation !== false,
+      expandGenresOnClick: parsed.expandGenresOnClick !== false,
     };
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -318,6 +320,7 @@ export async function saveSettings(config: AppConfig): Promise<AppConfig> {
         : null,
     collections: withCollections(config.collections),
     gamepadNavigation: config.gamepadNavigation !== false,
+    expandGenresOnClick: config.expandGenresOnClick !== false,
   };
 
   if (isTauri()) {

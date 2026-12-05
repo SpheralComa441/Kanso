@@ -190,6 +190,7 @@ const INITIAL_CONFIG: AppConfig = {
   skippedUpdateVersion: null,
   collections: [],
   gamepadNavigation: true,
+  expandGenresOnClick: true,
 };
 
 const SIDEBAR_PREF_KEY = "kanso.ui.sidebar";
@@ -1603,6 +1604,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           activeCollectionId={activeCollectionId}
           onSelectCollection={selectSmartCollection}
           onDeleteCollection={deleteSmartCollection}
+          expandGenresOnClick={config.expandGenresOnClick}
         />
 
         <main ref={mainRef} className="app-main scroll-area fade-top min-w-0 flex-1 space-y-4 overflow-y-auto">

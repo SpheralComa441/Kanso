@@ -698,6 +698,10 @@ pub struct AppConfig {
     pub collections: Vec<CustomCollection>,
     /// Whether connected gamepads/controllers can navigate the launcher UI.
     pub gamepad_navigation: bool,
+    /// Whether clicking the Genres heading in the sidebar also unfolds the genres list
+    /// alongside opening the Genres grid. On by default; when turned off in Settings, the
+    /// list unfolds only via its chevron button.
+    pub expand_genres_on_click: bool,
 }
 
 impl Default for AppConfig {
@@ -726,6 +730,7 @@ impl Default for AppConfig {
             skipped_update_version: None,
             collections: Vec::new(),
             gamepad_navigation: true,
+            expand_genres_on_click: true,
         }
     }
 }
@@ -827,6 +832,7 @@ impl AppConfig {
                 .map(|v| v.to_string()),
             collections: sanitize_collections(self.collections),
             gamepad_navigation: self.gamepad_navigation,
+            expand_genres_on_click: self.expand_genres_on_click,
             plugins: self
                 .plugins
                 .into_iter()
@@ -1014,6 +1020,7 @@ mod tests {
                 },
             ],
             gamepad_navigation: false,
+            expand_genres_on_click: false,
         };
 
         let saved = input.save_to_file(&cfg_path).expect("save config");
@@ -1132,10 +1139,12 @@ mod tests {
         assert!(old.track_playtime, "measuring play time is on unless switched off");
         assert!(old.check_for_updates, "checking for updates is on unless switched off");
         assert!(old.gamepad_navigation, "gamepad navigation is on unless switched off");
+        assert!(old.expand_genres_on_click, "genres list unfolds on click unless switched off");
         assert!(old.collections.is_empty());
         assert_eq!(old.skipped_update_version, None);
         assert!(!saved.check_for_updates);
         assert!(!saved.gamepad_navigation);
+        assert!(!saved.expand_genres_on_click);
         assert_eq!(saved.collections.len(), 1);
         assert_eq!(saved.collections[0].id, "gdr-backlog");
         assert_eq!(saved.collections[0].platform.as_deref(), Some("steam"));

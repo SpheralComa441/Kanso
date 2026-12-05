@@ -349,6 +349,8 @@ export interface AppConfig {
   collections: CustomCollection[];
   /** Whether connected gamepads/controllers can navigate the launcher UI. */
   gamepadNavigation: boolean;
+  /** Whether clicking Genres in the side panel also unfolds the genres list below it. */
+  expandGenresOnClick: boolean;
 }
 
 /** Which Windows installer package an update uses, matching how Kanso was installed. */

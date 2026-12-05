@@ -233,6 +233,7 @@ export function SettingsModal({
   );
   const [trackPlaytime, setTrackPlaytime] = useState(initialConfig.trackPlaytime);
   const [gamepadNavigation, setGamepadNavigation] = useState(initialConfig.gamepadNavigation);
+  const [expandGenresOnClick, setExpandGenresOnClick] = useState(initialConfig.expandGenresOnClick);
   const [checkForUpdates, setCheckForUpdates] = useState(initialConfig.checkForUpdates);
   const [animations, setAnimations] = useState(initialConfig.animations);
   const [cardInfo, setCardInfo] = useState(initialConfig.cardInfo);
@@ -274,6 +275,7 @@ export function SettingsModal({
       setAccessibility(initialConfig.accessibility);
       setTrackPlaytime(initialConfig.trackPlaytime);
       setGamepadNavigation(initialConfig.gamepadNavigation);
+      setExpandGenresOnClick(initialConfig.expandGenresOnClick);
       setCheckForUpdates(initialConfig.checkForUpdates);
       setAnimations(initialConfig.animations);
       setCardInfo(initialConfig.cardInfo);
@@ -464,6 +466,7 @@ export function SettingsModal({
       setAccessibility(saved.accessibility);
       setTrackPlaytime(saved.trackPlaytime);
       setGamepadNavigation(saved.gamepadNavigation);
+      setExpandGenresOnClick(saved.expandGenresOnClick);
       setCheckForUpdates(saved.checkForUpdates);
       setAnimations(saved.animations);
       setCardInfo(saved.cardInfo);
@@ -579,6 +582,7 @@ export function SettingsModal({
         skippedUpdateVersion: initialConfig.skippedUpdateVersion,
         collections,
         gamepadNavigation,
+        expandGenresOnClick,
       });
       onPreviewTheme(null);
       onPreviewAccessibility(null);
@@ -747,6 +751,21 @@ export function SettingsModal({
                     />
                   </div>
                 ))}
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-oled-border bg-oled-bg px-3.5 py-2">
+                  <div>
+                    <label htmlFor="expand-genres-on-click-checkbox" className="block text-xs font-medium text-zinc-200">
+                      {t("settings.expandGenresOnClick")}
+                    </label>
+                    <p className="text-2xs text-zinc-500">{t("settings.expandGenresOnClickHelp")}</p>
+                  </div>
+                  <input
+                    id="expand-genres-on-click-checkbox"
+                    type="checkbox"
+                    checked={expandGenresOnClick}
+                    onChange={(e) => setExpandGenresOnClick(e.target.checked)}
+                    className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                  />
+                </div>
               </section>
 
               {/* How the app behaves around a game */}

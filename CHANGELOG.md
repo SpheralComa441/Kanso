@@ -2,6 +2,14 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## 0.4.2
+
+- **Optional independent Genres list expansion.** *Settings → General → Side panel* now includes an
+  *Expand genres list on click* toggle (`expandGenresOnClick` in `config.json`). Turning it off lets
+  clicking *Genres* open only the Genres tile grid in the main panel without unfolding the sidebar
+  list, while keeping a dedicated arrow button beside *Genres* to expand or collapse the list on
+  demand.
+
 ## 0.4.1
 
 - **Accurate Steam Family switching and active licence sync.** Switching or leaving a Steam Family
