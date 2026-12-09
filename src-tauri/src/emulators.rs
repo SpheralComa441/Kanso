@@ -4,7 +4,10 @@
 use crate::{load_config, resolve_app_data_dir, AppState};
 use kanso_core::emulators::{self, Emulator, EmulatorIdentity, EmulatorInfo, LaunchCommand};
 use kanso_core::playtime::path_key;
-use kanso_core::{find_emulators, now_timestamp_ms, DetectedGame, T};
+use kanso_core::{
+    find_emulators, is_allowed_profile_env_key, is_unc_path_str, now_timestamp_ms, DetectedGame,
+    LaunchProfile, T,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -76,14 +79,36 @@ pub(crate) fn identify_emulator(exe_path: String) -> Option<EmulatorIdentity> {
     emulators::identify(Path::new(exe_path.trim())).map(EmulatorIdentity::of)
 }
 
-fn spawn(command: &LaunchCommand) -> Result<(), String> {
+fn spawn(command: &LaunchCommand, profile: Option<&LaunchProfile>) -> Result<(), String> {
     if !command.program.is_file() {
         return Err(format!("{}: {}", T::ExeNotFound.s(), command.program.display()));
     }
     let mut process = Command::new(&command.program);
     process.args(&command.args);
-    if !command.working_dir.as_os_str().is_empty() {
-        process.current_dir(&command.working_dir);
+    let profile_dir = profile
+        .and_then(|p| p.working_dir.as_deref())
+        .map(str::trim)
+        .filter(|d| !d.is_empty());
+    let working_dir = if let Some(raw_dir) = profile_dir {
+        let candidate = Path::new(raw_dir);
+        if is_unc_path_str(raw_dir) || !candidate.is_dir() {
+            return Err(format!("{} \"{}\"", T::LaunchFailed.s(), raw_dir));
+        }
+        Some(candidate)
+    } else if !command.working_dir.as_os_str().is_empty() {
+        Some(command.working_dir.as_path())
+    } else {
+        None
+    };
+    if let Some(dir) = working_dir {
+        process.current_dir(dir);
+    }
+    if let Some(p) = profile {
+        for (key, val) in &p.env {
+            if is_allowed_profile_env_key(key) {
+                process.env(key.trim(), val);
+            }
+        }
     }
     process
         .spawn()
@@ -98,16 +123,24 @@ pub(crate) fn launch_emulator(app: AppHandle, state: State<'_, AppState>, emulat
         .into_iter()
         .find(|emulator| emulator.id == emulator_id)
         .ok_or_else(|| T::EmulatorNotFound.s().to_string())?;
-    spawn(&LaunchCommand {
-        working_dir: emulator.exe_path.parent().map(Path::to_path_buf).unwrap_or_default(),
-        program: emulator.exe_path,
-        args: Vec::new(),
-    })
+    spawn(
+        &LaunchCommand {
+            working_dir: emulator.exe_path.parent().map(Path::to_path_buf).unwrap_or_default(),
+            program: emulator.exe_path,
+            args: Vec::new(),
+        },
+        None,
+    )
 }
 
 /// Starts an emulated game: its emulator, with the game file as an argument. Which emulator
 /// and which file come from the library, not from the webview.
-pub(crate) fn launch_emulated_game(app: &AppHandle, state: &AppState, game: &DetectedGame) -> Result<(), String> {
+pub(crate) fn launch_emulated_game(
+    app: &AppHandle,
+    state: &AppState,
+    game: &DetectedGame,
+    profile: Option<&LaunchProfile>,
+) -> Result<(), String> {
     let emulator_id = game.platform_app_id.as_deref().unwrap_or_default();
     let emulator = known_emulators(app, state)
         .into_iter()
@@ -123,7 +156,28 @@ pub(crate) fn launch_emulated_game(app: &AppHandle, state: &AppState, game: &Det
         return Err(format!("{}: {disk_path}", T::ExeNotFound.s()));
     }
     let mut cmd = emulators::launch_command(&emulator, file)?;
-    if let Some(raw_args) = game.launch_args.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(profile_exe) = profile
+        .and_then(|p| p.executable_path.as_deref())
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        let override_path = PathBuf::from(profile_exe);
+        if is_unc_path_str(profile_exe) || !override_path.is_file() {
+            return Err(format!("{}: {profile_exe}", T::ExeNotFound.s()));
+        }
+        cmd.program = override_path;
+        if let Some(parent) = cmd.program.parent() {
+            if !parent.as_os_str().is_empty() {
+                cmd.working_dir = parent.to_path_buf();
+            }
+        }
+    }
+    let raw_args = profile
+        .and_then(|p| p.args.as_deref())
+        .or(game.launch_args.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(raw_args) = raw_args {
         let extra = kanso_core::split_launch_args(raw_args);
         if !extra.is_empty() {
             let rom_pos = cmd
@@ -131,14 +185,18 @@ pub(crate) fn launch_emulated_game(app: &AppHandle, state: &AppState, game: &Det
                 .iter()
                 .rposition(|arg| arg.contains(file))
                 .unwrap_or(cmd.args.len());
-            cmd.args.splice(rom_pos..rom_pos, extra);
+            let splice_pos = cmd.args[..rom_pos]
+                .iter()
+                .position(|arg| arg == "--")
+                .unwrap_or(rom_pos);
+            cmd.args.splice(splice_pos..splice_pos, extra);
         }
     }
-    spawn(&cmd)?;
+    spawn(&cmd, profile)?;
 
     if let Ok(mut sessions) = state.emulated_sessions.lock() {
         sessions.insert(
-            path_key(&emulator.exe_path.to_string_lossy()),
+            path_key(&cmd.program.to_string_lossy()),
             EmulatedRun {
                 game_id: game.id.clone(),
                 started_at: now_timestamp_ms(),

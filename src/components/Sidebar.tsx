@@ -7,6 +7,8 @@ import {
   History,
   LayoutGrid,
   Library,
+  Pencil,
+  Plus,
   Star,
   X,
 } from "lucide-react";
@@ -73,6 +75,8 @@ interface SidebarProps {
   collectionCounts?: Readonly<Record<string, number>>;
   activeCollectionId?: string | null;
   onSelectCollection?: (collection: CustomCollection) => void;
+  onEditCollection?: (collection: CustomCollection) => void;
+  onCreateCollection?: () => void;
   onDeleteCollection?: (id: string) => void;
   /** Whether clicking Genres in the sidebar also unfolds the genres list below it. */
   expandGenresOnClick?: boolean;
@@ -302,6 +306,8 @@ export function Sidebar({
   collectionCounts,
   activeCollectionId,
   onSelectCollection,
+  onEditCollection,
+  onCreateCollection,
   onDeleteCollection,
   expandGenresOnClick = true,
   settingsLoaded = true,
@@ -512,9 +518,9 @@ export function Sidebar({
               onClick={() => toggleCollection("hidden")}
             />
           )}
-          {collections && collections.length > 0 && (
+          {((collections && collections.length > 0) || onCreateCollection) && (
             <div className="mt-2 space-y-0.5 border-t border-oled-border/60 pt-2">
-              {collections.map((col) => {
+              {collections?.map((col) => {
                 const active = inLibrary && activeCollectionId === col.id;
                 const count = collectionCounts?.[col.id];
                 return (
@@ -551,6 +557,17 @@ export function Sidebar({
                         </span>
                       )}
                     </button>
+                    {onEditCollection && (
+                      <button
+                        type="button"
+                        onClick={() => onEditCollection(col)}
+                        title={t("collections.edit", { name: col.name })}
+                        aria-label={t("collections.edit", { name: col.name })}
+                        className="rounded p-1 text-zinc-500 opacity-0 transition-opacity hover:text-zinc-200 focus:opacity-100 group-hover:opacity-100"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                    )}
                     {onDeleteCollection && (
                       <button
                         type="button"
@@ -565,6 +582,17 @@ export function Sidebar({
                   </div>
                 );
               })}
+              {onCreateCollection && (
+                <button
+                  id="sidebar-new-smart-collection-button"
+                  type="button"
+                  onClick={onCreateCollection}
+                  className="nav-item flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-2xs text-zinc-500 transition-colors hover:bg-oled-surface hover:text-zinc-200"
+                >
+                  <Plus className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{t("collections.newAdvanced")}</span>
+                </button>
+              )}
             </div>
           )}
         </div>

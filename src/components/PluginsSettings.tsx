@@ -1,15 +1,31 @@
-import { useState } from "react";
-import { Eye, EyeOff, FolderOpen, Globe, Home, Library, Plus, ShieldCheck, Trash2, WifiOff } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Eye,
+  EyeOff,
+  FolderOpen,
+  Globe,
+  Home,
+  Library,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  WifiOff,
+} from "lucide-react";
 import { useI18n } from "../i18n";
 import {
+  getPluginBatchStatus,
   installPlugin,
   isRunningInTauri,
   openPluginsFolder,
   pickPluginToInstall,
   removePlugin,
+  startPluginBatchFill,
+  watchPluginBatchProgress,
 } from "../lib/backend";
 import type {
   AppConfig,
+  PluginBatchStatus,
   PluginInfo,
   PluginPreview,
   PluginSettingInfo,
@@ -27,6 +43,10 @@ interface PluginsSettingsProps {
   onInstalledChanged: (saved: AppConfig) => Promise<void>;
   /** The plugin with this id was removed: what is being edited about it is to be forgotten. */
   onRemoved: (pluginId: string) => void;
+  backgroundFill?: boolean;
+  batchPauseMs?: number;
+  onBackgroundFillChange?: (next: boolean) => void;
+  onBatchPauseMsChange?: (next: number) => void;
 }
 
 /** The choices for a plugin as edited so far, falling back to what the backend reported. */
@@ -137,12 +157,46 @@ export function PluginsSettings({
   onStatesChange,
   onInstalledChanged,
   onRemoved,
+  backgroundFill = true,
+  batchPauseMs = 850,
+  onBackgroundFillChange,
+  onBatchPauseMsChange,
 }: PluginsSettingsProps) {
   const { t } = useI18n();
   const [pending, setPending] = useState<{ path: string; preview: PluginPreview } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [batchStatus, setBatchStatus] = useState<PluginBatchStatus>({
+    running: false,
+    done: 0,
+    total: 0,
+    currentPluginId: null,
+    currentGameTitle: null,
+  });
+  const [pauseDraft, setPauseDraft] = useState<string>(() => String(batchPauseMs));
   const canInstall = isRunningInTauri();
+
+  useEffect(() => {
+    setPauseDraft(String(batchPauseMs));
+  }, [batchPauseMs]);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void getPluginBatchStatus().then((status) => {
+      if (active) setBatchStatus(status);
+    });
+    void watchPluginBatchProgress((status) => {
+      if (active) setBatchStatus(status);
+    }).then((stop) => {
+      if (active) unlisten = stop;
+      else stop();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   const change = (plugin: PluginInfo, patch: Partial<PluginState>) => {
     onStatesChange({ ...states, [plugin.id]: { ...stateOf(plugin, states), ...patch } });
@@ -150,6 +204,16 @@ export function PluginsSettings({
 
   const fail = (error: unknown) =>
     setNotice({ type: "error", text: typeof error === "string" ? error : t("plugins.actionError") });
+
+  const triggerBatchNow = async () => {
+    setNotice(null);
+    try {
+      const next = await startPluginBatchFill();
+      setBatchStatus(next);
+    } catch (error) {
+      fail(error);
+    }
+  };
 
   const chooseFile = async () => {
     setNotice(null);
@@ -200,8 +264,108 @@ export function PluginsSettings({
   const smallButton =
     "inline-flex items-center gap-1.5 rounded-md border border-oled-border bg-oled-elevated px-2.5 py-1 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 disabled:opacity-60";
 
+  const batchPercent =
+    batchStatus.total > 0 ? Math.min(100, Math.round((batchStatus.done / batchStatus.total) * 100)) : 0;
+
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
+      {/* Background & batch metadata queue customization */}
+      <div className="space-y-2.5 rounded-lg border border-oled-border bg-oled-bg px-3.5 py-3">
+        <label
+          htmlFor="plugin-background-fill-checkbox"
+          className="flex items-start justify-between gap-4"
+        >
+          <div>
+            <span className="block text-xs font-medium text-zinc-200">
+              {t("plugins.backgroundFill")}
+            </span>
+            <span className="text-2xs leading-relaxed text-zinc-500">
+              {t("plugins.backgroundFillHelp")}
+            </span>
+          </div>
+          <input
+            id="plugin-background-fill-checkbox"
+            type="checkbox"
+            checked={backgroundFill}
+            onChange={(e) => onBackgroundFillChange?.(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+          />
+        </label>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-oled-border/60 pt-2.5">
+          <label
+            htmlFor="plugin-batch-pause-input"
+            className="flex items-center gap-2 text-xs text-zinc-300"
+          >
+            <span>{t("plugins.batchPause")}</span>
+            <input
+              id="plugin-batch-pause-input"
+              type="number"
+              min={150}
+              max={10000}
+              step={50}
+              value={pauseDraft}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setPauseDraft(raw);
+                const parsed = Number(raw);
+                if (raw.trim() && Number.isFinite(parsed) && parsed >= 150 && parsed <= 10_000) {
+                  onBatchPauseMsChange?.(Math.round(parsed));
+                }
+              }}
+              onBlur={() => {
+                const parsed = Number(pauseDraft);
+                const clamped =
+                  pauseDraft.trim() && Number.isFinite(parsed)
+                    ? Math.min(10_000, Math.max(150, Math.round(parsed)))
+                    : batchPauseMs;
+                setPauseDraft(String(clamped));
+                onBatchPauseMsChange?.(clamped);
+              }}
+              className="w-20 rounded-md border border-oled-border bg-oled-surface px-2 py-1 text-right font-mono text-xs text-zinc-100 focus:border-accent/60 focus:outline-none"
+            />
+            <span className="text-2xs text-zinc-500">ms</span>
+          </label>
+
+          <button
+            id="plugin-batch-run-now-button"
+            type="button"
+            onClick={() => void triggerBatchNow()}
+            disabled={batchStatus.running}
+            className={smallButton}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-accent ${batchStatus.running ? "animate-spin" : ""}`} />
+            <span>
+              {batchStatus.running ? t("plugins.batchRunning") : t("plugins.batchRunNow")}
+            </span>
+          </button>
+        </div>
+
+        {(batchStatus.running || (batchStatus.total > 0 && batchStatus.done > 0)) && (
+          <div id="plugin-batch-progress" className="space-y-1 pt-1">
+            <div className="flex items-center justify-between gap-2 text-3xs text-zinc-400">
+              <span className="truncate">
+                {batchStatus.running && batchStatus.currentGameTitle
+                  ? t("plugins.batchStatusItem", {
+                      plugin: batchStatus.currentPluginId ?? "",
+                      title: batchStatus.currentGameTitle,
+                    })
+                  : t("plugins.batchDone")}
+              </span>
+              <span className="shrink-0 font-mono tabular-nums">
+                {batchStatus.done} / {batchStatus.total}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-oled-surface">
+              <div
+                className="h-full rounded-full bg-accent transition-all duration-200"
+                style={{ width: `${batchPercent}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
       <ul className="space-y-2">
         {plugins.map((plugin) => {
           const state = stateOf(plugin, states);

@@ -15,6 +15,7 @@ pub mod dlss;
 pub mod emulators;
 pub mod ea_account;
 pub mod epic_account;
+pub mod export;
 pub mod gamepass;
 pub mod gog_account;
 pub mod i18n;
@@ -39,22 +40,33 @@ pub mod vdf;
 pub mod weather;
 
 pub use achievements::{Achievement, GameAchievements};
-pub use backup::{export_backup_file, import_backup_file, BackupImportReport, BackupSummary};
+pub use backup::{
+    collect_backup_snapshot, export_backup_file, export_backup_snapshot, import_backup_file,
+    is_auto_backup_due, list_auto_backups, resolve_auto_backup_dir, run_auto_backup,
+    run_auto_backup_from_snapshot, AutoBackupEntry, BackupImportReport, BackupSnapshotData,
+    BackupSummary,
+};
 pub use cleaner::{clean_game_title, is_placeholder_title};
 pub use config::{
     export_collections_file, import_collections_file, sanitize_collections, AppConfig,
-    CustomCollection, PluginState,
+    AutoBackupConfig, CustomCollection, ExportDefaultsConfig, PluginState, SCANNABLE_PLATFORMS,
 };
 pub use db::LibraryDb;
 pub use deals::{Deal, DealStore, DealsClient, DealsReport};
+pub use export::{
+    format_game_share_card, format_library_export, write_library_export, ExportFormat,
+    ExportLibraryOptions, DEFAULT_EXPORT_COLUMNS, EXPORT_COLUMNS,
+};
 pub use i18n::{current_language, set_language, Lang, T};
 pub use metadata::{
     is_absent_cover_due, is_metadata_sync_due, needs_metadata, EnrichOutcome, MetadataClient, SgdbResolution,
     SteamAppSummary, SteamStoreLookup, SteamStoreMetadata, METADATA_RETRY_INTERVAL_MS,
 };
 pub use models::{
-    now_timestamp_ms, split_launch_args, DetectedGame, GameManualUpdate, GamePlatform, GameStatus,
-    PlaySession, ScanReport, SgdbGameMatch, SourceScanOutput,
+    is_allowed_profile_env_key, is_unc_path_str, now_timestamp_ms, sanitize_launch_profiles,
+    sanitize_launch_uri, split_launch_args, DetectedGame, GameManualUpdate, GamePlatform,
+    GameStatus, LaunchProfile, PlaySession, ScanReport, SgdbGameMatch, SourceScanOutput,
+    MAX_LAUNCH_PROFILES,
 };
 pub use scanner::{find_emulators, scan_all_installed_games, scan_library};
 pub use store::LibraryStore;

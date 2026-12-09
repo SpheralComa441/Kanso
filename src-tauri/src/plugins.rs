@@ -27,13 +27,22 @@ use tauri_plugin_opener::OpenerExt;
 
 /// Sent whenever a plugin produced a new label for a game card.
 const BADGES_UPDATED_EVENT: &str = "plugins:badges-updated";
-/// Pause between two background requests of the same plugin: a library is filled in over
-/// minutes, never as a burst against someone's server.
-const FILL_PAUSE: Duration = Duration::from_millis(2500);
+/// Sent while background or manual batch plugin filling advances through library games.
+const BATCH_PROGRESS_EVENT: &str = "plugins:batch-progress";
 /// How often the background fill looks again even if nothing changed (cached answers expire).
 const FILL_RECHECK: Duration = Duration::from_secs(15 * 60);
 /// Failures in a row after which a plugin is left alone until the next pass.
 const FILL_MAX_FAILURES: u32 = 3;
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PluginBatchStatus {
+    pub(crate) running: bool,
+    pub(crate) done: usize,
+    pub(crate) total: usize,
+    pub(crate) current_plugin_id: Option<String>,
+    pub(crate) current_game_title: Option<String>,
+}
 
 /// The plugin engine plus what the app needs around it.
 pub(crate) struct PluginHost {
@@ -46,6 +55,10 @@ pub(crate) struct PluginHost {
     library_sync: Mutex<()>,
     /// Bumped whenever the library or the settings changed; wakes the background fill.
     generation: Mutex<u64>,
+    /// Set by manual "Update all now" trigger so background fill runs even if auto-fill is disabled.
+    force_batch: Mutex<bool>,
+    /// Live batch fill progress read by `get_plugin_batch_status` and emitted via `BATCH_PROGRESS_EVENT`.
+    batch_status: Mutex<PluginBatchStatus>,
     wake: Condvar,
 }
 
@@ -57,6 +70,8 @@ impl PluginHost {
             locks: Mutex::new(HashMap::new()),
             library_sync: Mutex::new(()),
             generation: Mutex::new(0),
+            force_batch: Mutex::new(false),
+            batch_status: Mutex::new(PluginBatchStatus::default()),
             wake: Condvar::new(),
         }
     }
@@ -64,6 +79,29 @@ impl PluginHost {
     pub(crate) fn wake_background_fill(&self) {
         *self.generation.lock().unwrap_or_else(|p| p.into_inner()) += 1;
         self.wake.notify_all();
+    }
+
+    pub(crate) fn trigger_manual_batch_fill(&self) {
+        *self.force_batch.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        {
+            let mut status = self.batch_status.lock().unwrap_or_else(|p| p.into_inner());
+            if !status.running {
+                status.running = true;
+            }
+        }
+        self.wake_background_fill();
+    }
+
+    pub(crate) fn current_batch_status(&self) -> PluginBatchStatus {
+        self.batch_status
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    fn set_batch_status(&self, app: &AppHandle, status: PluginBatchStatus) {
+        *self.batch_status.lock().unwrap_or_else(|p| p.into_inner()) = status.clone();
+        let _ = app.emit(BATCH_PROGRESS_EVENT, &status);
     }
 
     fn generation(&self) -> u64 {
@@ -174,16 +212,20 @@ pub(crate) fn install_plugin(
     let host = &state.plugins;
     let plugin = registry::install_plugin(&host.dir, Path::new(&path))?;
     let id = plugin.manifest.id;
+    let lock = host.lock_for(&id);
+    let saved = {
+        let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let config_path = resolve_config_path(&app)?;
+        let mut config = AppConfig::load_from_file(&config_path)?;
+        let new_state = installed_state(config.plugins.get(&id));
+        config.plugins.insert(id.clone(), new_state);
+        let saved = config.save_to_file(&config_path)?;
 
-    let config_path = resolve_config_path(&app)?;
-    let mut config = AppConfig::load_from_file(&config_path)?;
-    let new_state = installed_state(config.plugins.get(&id));
-    config.plugins.insert(id.clone(), new_state);
-    let saved = config.save_to_file(&config_path)?;
-
-    // Answers of the version it replaces are not this version's
-    let _ = lock_db(&state.db).clear_plugin_data(&id, false);
-    host.wake_background_fill();
+        // Answers of the version it replaces are not this version's
+        let _ = lock_db(&state.db).clear_plugin_data(&id, false);
+        host.wake_background_fill();
+        saved
+    };
     // If it brings a library, its games join now rather than at the next scan
     sync_libraries_in_background(&app, &state);
     Ok(saved)
@@ -197,26 +239,37 @@ pub(crate) fn remove_plugin(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppConfig, String> {
-    registry::remove_plugin(&state.plugins.dir, &id)?;
-    let _ = lock_db(&state.db).clear_plugin_data(&id, true);
-    let revealed_bundled = registry::bundled_plugins().iter().any(|plugin| plugin.manifest.id == id);
+    let host = &state.plugins;
+    let sync = host.library_sync.lock().unwrap_or_else(|p| p.into_inner());
+    let lock = host.lock_for(&id);
+    let (saved, revealed_bundled) = {
+        let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
+        registry::remove_plugin(&host.dir, &id)?;
+        host.wake_background_fill();
+        let _ = lock_db(&state.db).clear_plugin_data(&id, true);
+        let revealed_bundled = registry::bundled_plugins()
+            .iter()
+            .any(|plugin| plugin.manifest.id == id);
 
-    let config_path = resolve_config_path(&app)?;
-    let mut config = AppConfig::load_from_file(&config_path)?;
+        let config_path = resolve_config_path(&app)?;
+        let mut config = AppConfig::load_from_file(&config_path)?;
+        if revealed_bundled {
+            (config, true)
+        } else {
+            // The games its library brought go with it (those the user gave something stay, as not
+            // installed)
+            announce(&app, &library::reconcile(&state.db, &id, &[], now_timestamp_ms()));
+            config.plugins.remove(&id);
+            // Its part of Home goes with it: installed again later, it shows until hidden again
+            config.home.forget_plugin(&id);
+            let saved = config.save_to_file(&config_path)?;
+            (saved, false)
+        }
+    };
+    drop(sync);
     if revealed_bundled {
-        state.plugins.wake_background_fill();
         sync_libraries_in_background(&app, &state);
-        let _ = app.emit(BADGES_UPDATED_EVENT, ());
-        return Ok(config);
     }
-
-    // The games its library brought go with it (those the user gave something stay, as not
-    // installed)
-    announce(&app, &library::reconcile(&state.db, &id, &[], now_timestamp_ms()));
-    config.plugins.remove(&id);
-    // Its part of Home goes with it: installed again later, it shows until hidden again
-    config.home.forget_plugin(&id);
-    let saved = config.save_to_file(&config_path)?;
     let _ = app.emit(BADGES_UPDATED_EVENT, ());
     Ok(saved)
 }
@@ -475,6 +528,20 @@ pub(crate) fn open_plugin_link(app: AppHandle, url: String) -> Result<(), String
         .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
 }
 
+/// Returns the live state of background / manual plugin batch metadata population.
+#[tauri::command]
+pub(crate) fn get_plugin_batch_status(state: State<'_, AppState>) -> PluginBatchStatus {
+    state.plugins.current_batch_status()
+}
+
+/// Immediately triggers a batch refresh pass across all enabled gameDetails/badge plugins,
+/// even when automatic background fill is disabled in Settings.
+#[tauri::command]
+pub(crate) fn start_plugin_batch_fill(state: State<'_, AppState>) -> PluginBatchStatus {
+    state.plugins.trigger_manual_batch_fill();
+    state.plugins.current_batch_status()
+}
+
 /// Starts the thread that, whenever the library or the settings change, quietly asks the
 /// plugins that label the game cards about the games they have no fresh answer for.
 pub(crate) fn spawn_background_fill(app: AppHandle, db: SharedDb, host: Arc<PluginHost>) {
@@ -493,16 +560,31 @@ pub(crate) fn spawn_background_fill(app: AppHandle, db: SharedDb, host: Arc<Plug
 }
 
 fn fill_once(app: &AppHandle, db: &SharedDb, host: &PluginHost, generation: u64) {
+    let manual_force = {
+        let mut guard = host.force_batch.lock().unwrap_or_else(|p| p.into_inner());
+        let val = *guard;
+        *guard = false;
+        val
+    };
     let config = load_config(app);
+    if !manual_force && !config.plugin_background_fill {
+        host.set_batch_status(app, PluginBatchStatus::default());
+        return;
+    }
+
+    let pause = Duration::from_millis(u64::from(config.plugin_batch_pause_ms.clamp(150, 10_000)));
     let lang = current_language();
     let (plugins, _) = load_plugins(&host.dir);
     let workers: Vec<&Plugin> = plugins
         .iter()
         .filter(|plugin| {
-            plugin.manifest.background && is_enabled(plugin, &config) && shows_badge(plugin, &config)
+            is_enabled(plugin, &config)
+                && plugin.manifest.game_details
+                && (manual_force || (plugin.manifest.background && shows_badge(plugin, &config)))
         })
         .collect();
     if workers.is_empty() {
+        host.set_batch_status(app, PluginBatchStatus::default());
         return;
     }
 
@@ -512,37 +594,89 @@ fn fill_once(app: &AppHandle, db: &SharedDb, host: &PluginHost, generation: u64)
     // What was played last gets its labels first
     games.sort_by_key(|game| Reverse(game.last_played_at));
 
-    for plugin in workers {
-        let lock = host.lock_for(&plugin.manifest.id);
-        let mut failures = 0;
-        for game in &games {
-            // The library or the settings changed: start over with the new state
-            if host.generation() != generation {
-                return;
-            }
-            let now = now_timestamp_ms();
-            if !host
-                .engine
-                .needs_game_data(&lock_db(db), plugin, &config, lang, &game.id, now)
-            {
-                continue;
-            }
-            let answer = {
-                let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
-                host.engine.game_data(db, plugin, &config, lang, game, false, now)
-            };
-            if answer.error.is_some() {
-                failures += 1;
-                if failures >= FILL_MAX_FAILURES {
-                    break;
-                }
-            } else {
-                failures = 0;
-                if answer.data.is_some_and(|data| data.badge.is_some()) {
-                    let _ = app.emit(BADGES_UPDATED_EVENT, ());
+    let now_check = now_timestamp_ms();
+    let mut pending: Vec<(&Plugin, &DetectedGame)> = Vec::new();
+    {
+        let db_guard = lock_db(db);
+        for plugin in &workers {
+            for game in &games {
+                if host
+                    .engine
+                    .needs_game_data(&db_guard, plugin, &config, lang, &game.id, now_check)
+                {
+                    pending.push((*plugin, game));
                 }
             }
-            std::thread::sleep(FILL_PAUSE);
         }
     }
+
+    let total = pending.len();
+    if total == 0 {
+        host.set_batch_status(app, PluginBatchStatus::default());
+        return;
+    }
+
+    let mut done = 0usize;
+    let mut failed_plugins: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+    for (plugin, game) in pending {
+        // The library or the settings changed: yield cleanly so the new pass runs immediately.
+        if host.generation() != generation {
+            if manual_force {
+                *host.force_batch.lock().unwrap_or_else(|p| p.into_inner()) = true;
+            }
+            return;
+        }
+        let failures = failed_plugins.get(&plugin.manifest.id).copied().unwrap_or(0);
+        if failures >= FILL_MAX_FAILURES {
+            done += 1;
+            continue;
+        }
+
+        host.set_batch_status(
+            app,
+            PluginBatchStatus {
+                running: true,
+                done,
+                total,
+                current_plugin_id: Some(plugin.manifest.id.clone()),
+                current_game_title: Some(game.title.clone()),
+            },
+        );
+
+        let now = now_timestamp_ms();
+        let lock = host.lock_for(&plugin.manifest.id);
+        let answer = {
+            let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
+            if host.generation() != generation {
+                if manual_force {
+                    *host.force_batch.lock().unwrap_or_else(|p| p.into_inner()) = true;
+                }
+                return;
+            }
+            host.engine.game_data(db, plugin, &config, lang, game, false, now)
+        };
+        done += 1;
+        if answer.error.is_some() {
+            failed_plugins.insert(plugin.manifest.id.clone(), failures + 1);
+        } else {
+            failed_plugins.insert(plugin.manifest.id.clone(), 0);
+            if answer.data.is_some_and(|data| data.badge.is_some()) {
+                let _ = app.emit(BADGES_UPDATED_EVENT, ());
+            }
+        }
+        if done < total {
+            let _ = host.wait_for_change(generation, pause);
+        }
+    }
+
+    host.set_batch_status(
+        app,
+        PluginBatchStatus {
+            running: false,
+            done,
+            total,
+            current_plugin_id: None,
+            current_game_title: None,
+        },
+    );
 }

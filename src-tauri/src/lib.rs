@@ -15,12 +15,15 @@ use kanso_core::theme::{
     delete_user_theme, export_theme_file, import_theme_file, list_user_themes, save_user_theme,
 };
 use kanso_core::{
-    current_language, export_backup_file, export_collections_file, import_backup_file,
-    import_collections_file, is_absent_cover_due, is_metadata_sync_due, now_timestamp_ms,
-    sanitize_collections, scan_library, set_language, split_launch_args, AppConfig,
+    collect_backup_snapshot, current_language, export_backup_snapshot, export_collections_file,
+    format_game_share_card, format_library_export, import_backup_file, import_collections_file,
+    is_absent_cover_due, is_allowed_profile_env_key, is_auto_backup_due, is_metadata_sync_due,
+    is_unc_path_str, list_auto_backups, now_timestamp_ms, resolve_auto_backup_dir,
+    run_auto_backup_from_snapshot, sanitize_collections, sanitize_launch_uri, scan_library,
+    set_language, split_launch_args, write_library_export, AppConfig, AutoBackupEntry,
     BackupImportReport, BackupSummary, DealStore, DealsClient, DealsReport, DetectedGame,
-    GameManualUpdate, GamePlatform, GameStatus, Lang, LibraryDb, LibraryStore, MetadataClient,
-    ScanReport, SgdbGameMatch, Theme, T,
+    ExportLibraryOptions, GameManualUpdate, GamePlatform, GameStatus, Lang, LaunchProfile,
+    LibraryDb, LibraryStore, MetadataClient, ScanReport, SgdbGameMatch, Theme, T,
 };
 use serde::Serialize;
 use std::fs;
@@ -85,6 +88,10 @@ pub(crate) struct AppState {
     pub(crate) emulated_sessions: emulators::EmulatedSessions,
     /// Cached release check and in-flight state for in-app updates.
     pub(crate) updater_cache: Arc<updater::UpdaterCache>,
+    /// Serializes manual and background automatic snapshot file writes without holding `db`.
+    auto_backup_lock: Arc<Mutex<()>>,
+    /// Bumped when `auto_backup` settings change so the background worker wakes immediately.
+    auto_backup_wake: Arc<(Mutex<u64>, std::sync::Condvar)>,
 }
 
 /// Language used when none is configured yet (the UI picks one from the OS on first run).
@@ -118,6 +125,10 @@ fn resolve_covers_dir(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn resolve_themes_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(resolve_app_data_dir(app)?.join("themes"))
+}
+
+fn resolve_backups_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(resolve_app_data_dir(app)?.join("backups"))
 }
 
 pub(crate) fn game_not_found(game_id: &str) -> String {
@@ -177,6 +188,13 @@ fn save_settings(
             *known = None;
         }
     }
+    if saved.auto_backup != before.auto_backup {
+        let (lock, cvar) = &*state.auto_backup_wake;
+        if let Ok(mut seq) = lock.lock() {
+            *seq = seq.wrapping_add(1);
+            cvar.notify_all();
+        }
+    }
     // A plugin may have been switched on, or its settings changed
     state.plugins.wake_background_fill();
     if saved.plugins != before.plugins {
@@ -231,7 +249,11 @@ async fn scan_games(
             dlss.games = None;
         }
 
-        let steam_root = kanso_core::scanner::steam::detect_steam_root();
+        let steam_root = if config.is_scanner_disabled("steam") {
+            None
+        } else {
+            kanso_core::scanner::steam::detect_steam_root()
+        };
         let current_steam_account = steam_root
             .as_deref()
             .and_then(kanso_core::scanner::steam::steam_account_config_dir)
@@ -368,49 +390,51 @@ async fn sync_library_metadata(
             // Reconcile Steam family / owned licences and bring in uninstalled games up front
             // (fifty apps per request), before the slower per-game cover pass below, so
             // switching Steam families or acquiring a game updates the UI immediately.
-            if let Some(steam_root) = kanso_core::scanner::steam::detect_steam_root() {
-                let play_stats = kanso_core::scanner::steam::read_steam_play_stats(&steam_root);
-                let ownership =
-                    kanso_core::scanner::steam_licenses::read_steam_ownership(&steam_root);
-                if let Some(ow) = ownership.as_ref() {
-                    let (updated_ow, removed_ow) =
-                        kanso_core::owned::reconcile_steam_ownership(&db, ow);
-                    if !removed_ow.is_empty() && !is_stale() {
-                        let _ = app_handle.emit(GAMES_REMOVED_EVENT, &removed_ow);
-                    }
-                    if !updated_ow.is_empty() && !is_stale() {
-                        let _ = app_handle.emit(GAMES_UPDATED_EVENT, &updated_ow);
-                    }
-                }
-                let owned_apps = ownership
-                    .as_ref()
-                    .filter(|ow| ow.can_prune_unlicensed())
-                    .map(|ow| ow.owned_apps().clone())
-                    .unwrap_or_else(|| {
-                        kanso_core::scanner::steam_packages::read_owned_steam_apps(&steam_root)
-                    });
-                kanso_core::owned::sync_steam_library_with_ownership(
-                    &db,
-                    &client,
-                    kanso_core::owned::SteamLibrarySnapshot {
-                        play_stats: &play_stats,
-                        owned_apps: &owned_apps,
-                        ownership: ownership.as_ref(),
-                    },
-                    now,
-                    &is_stale,
-                    |batch| {
-                        if !is_stale() {
-                            let _ = app_handle.emit(GAMES_UPDATED_EVENT, batch);
+            if !config.is_scanner_disabled("steam") {
+                if let Some(steam_root) = kanso_core::scanner::steam::detect_steam_root() {
+                    let play_stats = kanso_core::scanner::steam::read_steam_play_stats(&steam_root);
+                    let ownership =
+                        kanso_core::scanner::steam_licenses::read_steam_ownership(&steam_root);
+                    if let Some(ow) = ownership.as_ref() {
+                        let (updated_ow, removed_ow) =
+                            kanso_core::owned::reconcile_steam_ownership(&db, ow);
+                        if !removed_ow.is_empty() && !is_stale() {
+                            let _ = app_handle.emit(GAMES_REMOVED_EVENT, &removed_ow);
                         }
-                    },
-                );
+                        if !updated_ow.is_empty() && !is_stale() {
+                            let _ = app_handle.emit(GAMES_UPDATED_EVENT, &updated_ow);
+                        }
+                    }
+                    let owned_apps = ownership
+                        .as_ref()
+                        .filter(|ow| ow.can_prune_unlicensed())
+                        .map(|ow| ow.owned_apps().clone())
+                        .unwrap_or_else(|| {
+                            kanso_core::scanner::steam_packages::read_owned_steam_apps(&steam_root)
+                        });
+                    kanso_core::owned::sync_steam_library_with_ownership(
+                        &db,
+                        &client,
+                        kanso_core::owned::SteamLibrarySnapshot {
+                            play_stats: &play_stats,
+                            owned_apps: &owned_apps,
+                            ownership: ownership.as_ref(),
+                        },
+                        now,
+                        &is_stale,
+                        |batch| {
+                            if !is_stale() {
+                                let _ = app_handle.emit(GAMES_UPDATED_EVENT, batch);
+                            }
+                        },
+                    );
+                }
             }
             // The clients of Epic, GOG Galaxy and Ubisoft Connect name the account's games in
             // their own local records: those join too, with no sign-in and no request
             let client_owned = kanso_core::owned::merge_owned_games(
                 &db,
-                kanso_core::scanner::read_owned_games_from_clients(),
+                kanso_core::scanner::read_owned_games_from_clients_for(&config),
                 now,
             );
             if !client_owned.is_empty() && !is_stale() {
@@ -418,7 +442,7 @@ async fn sync_library_metadata(
             }
             // With Game Pass, as the user says in the settings: the games it makes installable
             // on Battle.net, from the list Kanso ships with
-            if config.has_game_pass {
+            if config.has_game_pass && !config.is_scanner_disabled("Battle.net") {
                 let gp_owned = kanso_core::owned::merge_owned_games(
                     &db,
                     kanso_core::battlenet_account::game_pass_games(),
@@ -910,13 +934,27 @@ fn set_game_notes(
     })
 }
 
-/// Launches a game by library id. The launch target is always read from the local store,
-/// never taken from the webview.
+/// Sets or clears the default saved launch profile for a game without altering custom sync flags.
+#[tauri::command]
+fn set_active_launch_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    game_id: String,
+    profile_id: Option<String>,
+) -> Result<DetectedGame, String> {
+    update_stored_game(&app, &state, &game_id, |store| {
+        store.set_active_launch_profile(&game_id, profile_id.as_deref())
+    })
+}
+
+/// Launches a game by library id (optionally with a specific launch profile). The launch target
+/// is always read from the local store, never taken from the webview.
 #[tauri::command]
 fn launch_game(
     app: AppHandle,
     state: State<'_, AppState>,
     game_id: String,
+    profile_id: Option<String>,
 ) -> Result<(), String> {
     let game = lock_db(&state.db)
         .get_game(&game_id)?
@@ -925,14 +963,42 @@ fn launch_game(
         return Err(format!("{}: {}", T::GameNotInstalled.s(), game.title));
     }
 
+    let selected_profile: Option<&LaunchProfile> = match profile_id.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                let found = game
+                    .launch_profiles
+                    .iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(trimmed));
+                if found.is_none() {
+                    return Err(format!("{}: {trimmed}", T::OperationFailed.s()));
+                }
+                found
+            }
+        }
+        None => game
+            .active_launch_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .and_then(|pid| {
+                game.launch_profiles
+                    .iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(pid))
+            }),
+    };
+
     if game.platform == GamePlatform::Emulator {
-        emulators::launch_emulated_game(&app, &state, &game)?;
+        emulators::launch_emulated_game(&app, &state, &game, selected_profile)?;
     } else {
         if game.platform == GamePlatform::Plugin {
             // The address came from a plugin: opened only while its plugin still vouches for it
             plugins::check_library_game(&state.plugins, &load_config(&app), &game)?;
         }
-        launch_game_inner(&app, &game)?;
+        launch_game_inner(&app, &game, selected_profile)?;
     }
 
     // Play history is a nicety: failing to record it must not turn a good launch into an error
@@ -1185,12 +1251,15 @@ async fn export_backup(
     let secret_keys = state.plugins.secret_setting_keys();
     let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
-        let db_guard = lock_db(&db);
-        export_backup_file(
+        let snapshot = {
+            let db_guard = lock_db(&db);
+            collect_backup_snapshot(&db_guard)?
+        };
+        export_backup_snapshot(
             Path::new(&path),
             &app_version,
             &config,
-            &db_guard,
+            &snapshot,
             &themes_dir,
             &secret_keys,
         )
@@ -1246,6 +1315,13 @@ async fn import_backup(
     if import_report.config.game_pass_catalog != before.game_pass_catalog {
         gamepass::apply_setting(&app_handle, &state.db, import_report.config.game_pass_catalog);
     }
+    if import_report.config.auto_backup != before.auto_backup {
+        let (mutex, cvar) = &*state.auto_backup_wake;
+        if let Ok(mut seq) = mutex.lock() {
+            *seq = seq.wrapping_add(1);
+            cvar.notify_all();
+        }
+    }
     state.plugins.wake_background_fill();
     if import_report.config.plugins != before.plugins {
         plugins::sync_libraries_in_background(&app_handle, &state);
@@ -1289,6 +1365,138 @@ fn import_collections(app: AppHandle, path: String) -> Result<AppConfig, String>
     config.save_to_file(&config_path)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LibraryExportPreview {
+    content: String,
+    count: usize,
+}
+
+fn select_games_for_export(
+    db: &LibraryDb,
+    game_ids: Option<Vec<String>>,
+) -> Result<Vec<DetectedGame>, String> {
+    let all = db.load_games()?;
+    match game_ids {
+        Some(ids) => {
+            let by_id: std::collections::HashMap<String, DetectedGame> = all
+                .into_iter()
+                .map(|game| (game.id.clone(), game))
+                .collect();
+            Ok(ids
+                .into_iter()
+                .filter_map(|id| by_id.get(&id).cloned())
+                .collect())
+        }
+        None => Ok(all),
+    }
+}
+
+#[tauri::command]
+fn preview_library_export(
+    state: State<'_, AppState>,
+    options: ExportLibraryOptions,
+    game_ids: Option<Vec<String>>,
+) -> Result<LibraryExportPreview, String> {
+    let games = {
+        let db_guard = lock_db(&state.db);
+        select_games_for_export(&db_guard, game_ids)?
+    };
+    let (content, count) = format_library_export(&games, &options, current_language());
+    Ok(LibraryExportPreview { content, count })
+}
+
+#[tauri::command]
+async fn export_library(
+    state: State<'_, AppState>,
+    path: String,
+    options: ExportLibraryOptions,
+    game_ids: Option<Vec<String>>,
+) -> Result<usize, String> {
+    let db = Arc::clone(&state.db);
+    let lang = current_language();
+    tauri::async_runtime::spawn_blocking(move || {
+        let games = {
+            let db_guard = lock_db(&db);
+            select_games_for_export(&db_guard, game_ids)?
+        };
+        write_library_export(Path::new(&path), &games, &options, lang)
+    })
+    .await
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?
+}
+
+#[tauri::command]
+fn format_game_card(
+    state: State<'_, AppState>,
+    game_id: String,
+    include_notes: Option<bool>,
+) -> Result<String, String> {
+    let game = lock_db(&state.db)
+        .get_game(&game_id)?
+        .ok_or_else(|| game_not_found(&game_id))?;
+    Ok(format_game_share_card(
+        &game,
+        include_notes.unwrap_or(false),
+        current_language(),
+    ))
+}
+
+#[tauri::command]
+fn list_auto_backup_snapshots(app: AppHandle) -> Result<Vec<AutoBackupEntry>, String> {
+    let config = load_config(&app);
+    let default_dir = resolve_backups_dir(&app)?;
+    let dir = resolve_auto_backup_dir(&default_dir, &config.auto_backup);
+    Ok(list_auto_backups(&dir))
+}
+
+#[tauri::command]
+async fn run_auto_backup_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<AutoBackupEntry>, String> {
+    let config = load_config(&app);
+    let default_dir = resolve_backups_dir(&app)?;
+    let themes_dir = resolve_themes_dir(&app)?;
+    let app_version = app.package_info().version.to_string();
+    let secret_keys = state.plugins.secret_setting_keys();
+    let db = Arc::clone(&state.db);
+    let backup_lock = Arc::clone(&state.auto_backup_lock);
+    tauri::async_runtime::spawn_blocking(move || {
+        let snapshot = {
+            let db_guard = lock_db(&db);
+            collect_backup_snapshot(&db_guard)?
+        };
+        let _backup_guard = backup_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        run_auto_backup_from_snapshot(
+            &default_dir,
+            &app_version,
+            &config,
+            &snapshot,
+            &themes_dir,
+            &secret_keys,
+            true,
+            now_timestamp_ms(),
+        )
+    })
+    .await
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?
+}
+
+#[tauri::command]
+fn open_auto_backup_folder(app: AppHandle) -> Result<(), String> {
+    let config = load_config(&app);
+    let default_dir = resolve_backups_dir(&app)?;
+    let dir = resolve_auto_backup_dir(&default_dir, &config.auto_backup);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("{} {}: {e}", T::CannotCreateFolder.s(), dir.display()))?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
+}
+
 /// Opens the themes folder in the file manager, so theme files can simply be dropped in.
 #[tauri::command]
 fn open_themes_folder(app: AppHandle) -> Result<(), String> {
@@ -1323,46 +1531,134 @@ fn open_game_folder(app: AppHandle, state: State<'_, AppState>, game_id: String)
         .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
 }
 
-fn launch_game_inner(app: &AppHandle, game: &DetectedGame) -> Result<(), String> {
+fn parse_riot_product_and_patchline(app_id: Option<&str>) -> Option<(&str, &str)> {
+    let raw = app_id?.trim();
+    let (product, patchline) = raw.split_once(':')?;
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == '_' || b == '-')
+    };
+    if valid(product) && valid(patchline) {
+        Some((product, patchline))
+    } else {
+        None
+    }
+}
+
+fn launch_game_inner(
+    app: &AppHandle,
+    game: &DetectedGame,
+    profile: Option<&LaunchProfile>,
+) -> Result<(), String> {
+    let profile_exe = profile
+        .and_then(|p| p.executable_path.as_deref())
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
+    let profile_working_dir = profile
+        .and_then(|p| p.working_dir.as_deref())
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
+    let profile_env = profile.map(|p| &p.env).filter(|m| !m.is_empty());
+    let launch_args = profile
+        .and_then(|p| p.args.as_deref())
+        .or(game.launch_args.as_deref())
+        .map(split_launch_args)
+        .unwrap_or_default();
+
+    if let Some(p_exe) = profile_exe {
+        if is_unc_path_str(p_exe) || !Path::new(p_exe).is_file() {
+            return Err(format!("{}: {p_exe}", T::ExeNotFound.s()));
+        }
+        return spawn_executable(p_exe, &launch_args, profile_env, profile_working_dir);
+    }
+
+    if game.platform == GamePlatform::Riot && !game.custom_launch {
+        if let Some((product, patchline)) =
+            parse_riot_product_and_patchline(game.platform_app_id.as_deref())
+        {
+            if let Some(riot_exe) = kanso_core::scanner::hoyo_riot::find_riot_client_exe() {
+                let mut riot_args = vec![
+                    format!("--launch-product={product}"),
+                    format!("--launch-patchline={patchline}"),
+                ];
+                riot_args.extend(launch_args.iter().cloned());
+                let riot_exe_str = riot_exe.to_string_lossy();
+                return spawn_executable(
+                    &riot_exe_str,
+                    &riot_args,
+                    profile_env,
+                    profile_working_dir,
+                );
+            }
+        }
+    }
+
     let exe = game
         .executable_path
         .as_deref()
         .map(str::trim)
         .filter(|p| !p.is_empty());
-    let launch_args = game
-        .launch_args
-        .as_deref()
-        .map(split_launch_args)
-        .unwrap_or_default();
+    let has_profile_overrides = profile.is_some_and(|p| {
+        !p.env.is_empty()
+            || profile_working_dir.is_some()
+            || p.args.as_deref().is_some_and(|a| !a.trim().is_empty())
+    });
 
-    // Honor a custom `.exe` chosen by the user, custom launch arguments when an executable is
-    // known, and run installed Xbox / Battle.net binaries directly (where `launch_uri` is kept
-    // as the store/client product page for reinstallation).
-    let prefer_exe = game.custom_override
+    // Honor a custom `.exe` chosen by the user, active launch profile overrides, custom launch
+    // arguments when an executable is known, and direct-executable stores (`Xbox`, `BattleNet`,
+    // `Amazon`, `Rockstar`, `HoYoPlay`).
+    let prefer_exe = has_profile_overrides
+        || game.custom_launch
         || !launch_args.is_empty()
         || matches!(
             game.platform,
-            kanso_core::GamePlatform::Xbox | kanso_core::GamePlatform::BattleNet
+            GamePlatform::Xbox
+                | GamePlatform::BattleNet
+                | GamePlatform::Amazon
+                | GamePlatform::Rockstar
+                | GamePlatform::HoYoPlay
         );
     if prefer_exe {
         if let Some(exe_path) = exe {
-            if Path::new(exe_path).is_file() {
-                return spawn_executable(exe_path, &launch_args);
+            if !is_unc_path_str(exe_path) && Path::new(exe_path).is_file() {
+                return spawn_executable(exe_path, &launch_args, profile_env, profile_working_dir);
             }
-            if game.custom_override {
+            if game.custom_launch || has_profile_overrides {
                 return Err(format!("{}: {exe_path}", T::ExeNotFound.s()));
             }
+        } else if game.custom_launch || has_profile_overrides {
+            return Err(format!("{}: {}", T::ExeNotFound.s(), game.title));
         }
     }
 
     // Prefer protocol URI when available (Steam `steam://rungameid/{appid}`, Epic launcher URI)
-    if let Some(uri) = game.launch_uri.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-        match app.opener().open_url(uri, None::<&str>) {
+    if let Some(raw_uri) = game.launch_uri.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        let Some(safe_uri) = sanitize_launch_uri(&game.platform, Some(raw_uri)) else {
+            if let Some(exe_path) = exe {
+                if !is_unc_path_str(exe_path) && Path::new(exe_path).is_file() {
+                    return spawn_executable(
+                        exe_path,
+                        &launch_args,
+                        profile_env,
+                        profile_working_dir,
+                    );
+                }
+            }
+            return Err(format!("{} \"{}\".", T::NoLaunchTarget.s(), game.title));
+        };
+        match app.opener().open_url(&safe_uri, None::<&str>) {
             Ok(()) => return Ok(()),
             Err(uri_err) => {
                 if let Some(exe_path) = exe {
-                    if Path::new(exe_path).is_file() {
-                        return spawn_executable(exe_path, &launch_args);
+                    if !is_unc_path_str(exe_path) && Path::new(exe_path).is_file() {
+                        return spawn_executable(
+                            exe_path,
+                            &launch_args,
+                            profile_env,
+                            profile_working_dir,
+                        );
                     }
                 }
                 return Err(format!(
@@ -1375,13 +1671,21 @@ fn launch_game_inner(app: &AppHandle, game: &DetectedGame) -> Result<(), String>
     }
 
     if let Some(exe_path) = exe {
-        return spawn_executable(exe_path, &launch_args);
+        return spawn_executable(exe_path, &launch_args, profile_env, profile_working_dir);
     }
 
     Err(format!("{} \"{}\".", T::NoLaunchTarget.s(), game.title))
 }
 
-fn spawn_executable(exe_path: &str, args: &[String]) -> Result<(), String> {
+fn spawn_executable(
+    exe_path: &str,
+    args: &[String],
+    env: Option<&std::collections::BTreeMap<String, String>>,
+    working_dir: Option<&str>,
+) -> Result<(), String> {
+    if is_unc_path_str(exe_path) {
+        return Err(format!("{}: {exe_path}", T::ExeNotFound.s()));
+    }
     let path = Path::new(exe_path);
     if !path.is_file() {
         return Err(format!("{}: {}", T::ExeNotFound.s(), path.display()));
@@ -1391,7 +1695,20 @@ fn spawn_executable(exe_path: &str, args: &[String]) -> Result<(), String> {
     if !args.is_empty() {
         cmd.args(args);
     }
-    if let Some(parent) = path.parent() {
+    if let Some(vars) = env {
+        for (k, v) in vars {
+            if is_allowed_profile_env_key(k) {
+                cmd.env(k.trim(), v);
+            }
+        }
+    }
+    if let Some(raw_dir) = working_dir.map(str::trim).filter(|d| !d.is_empty()) {
+        let dir_path = Path::new(raw_dir);
+        if is_unc_path_str(raw_dir) || !dir_path.is_dir() {
+            return Err(format!("{} \"{raw_dir}\"", T::LaunchFailed.s()));
+        }
+        cmd.current_dir(dir_path);
+    } else if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             cmd.current_dir(parent);
         }
@@ -1432,6 +1749,8 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         &app.package_info().version.to_string(),
         data_dir.join("plugins"),
     ));
+    let auto_backup_lock = Arc::new(Mutex::new(()));
+    let auto_backup_wake = Arc::new((Mutex::new(0u64), std::sync::Condvar::new()));
     app.manage(AppState {
         db: Arc::clone(&db),
         startup_warnings: Mutex::new(startup_warnings),
@@ -1448,6 +1767,8 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         emulators: Arc::default(),
         emulated_sessions: Arc::clone(&emulated_sessions),
         updater_cache: Arc::default(),
+        auto_backup_lock: Arc::clone(&auto_backup_lock),
+        auto_backup_wake: Arc::clone(&auto_backup_wake),
     });
     remove_legacy_sql_mirror(app);
     updater::cleanup_on_startup(app);
@@ -1461,7 +1782,16 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         emulated_sessions,
         playtime_tracker,
     );
+    let backup_db = Arc::clone(&db);
+    let backup_plugins = Arc::clone(&plugin_host);
     plugins::spawn_background_fill(app.clone(), db, plugin_host);
+    spawn_auto_backup_worker(
+        app.clone(),
+        backup_db,
+        backup_plugins,
+        auto_backup_lock,
+        auto_backup_wake,
+    );
 
     // The webview may load local files from the covers folder only. The folder must exist
     // before it is allowed, so the scope also learns its canonical form.
@@ -1477,6 +1807,82 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         eprintln!("Kanso: could not create the system tray icon: {err}");
     }
     Ok(())
+}
+
+fn wait_for_backup_wake(
+    wake: &(Mutex<u64>, std::sync::Condvar),
+    seen_seq: &mut u64,
+    duration: std::time::Duration,
+) {
+    let (mutex, cvar) = wake;
+    let Ok(guard) = mutex.lock() else {
+        std::thread::sleep(duration);
+        return;
+    };
+    let target_seq = *seen_seq;
+    let (guard, _) = cvar
+        .wait_timeout_while(guard, duration, |seq| *seq == target_seq)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *seen_seq = *guard;
+}
+
+fn spawn_auto_backup_worker(
+    app: AppHandle,
+    db: SharedDb,
+    plugins: Arc<plugins::PluginHost>,
+    backup_lock: Arc<Mutex<()>>,
+    wake: Arc<(Mutex<u64>, std::sync::Condvar)>,
+) {
+    let spawned = std::thread::Builder::new()
+        .name("kanso-auto-backup".to_string())
+        .spawn(move || {
+            let mut seen_seq = 0u64;
+            wait_for_backup_wake(&wake, &mut seen_seq, std::time::Duration::from_secs(90));
+            loop {
+                let config = load_config(&app);
+                if config.auto_backup.enabled {
+                    if let (Ok(default_dir), Ok(themes_dir)) =
+                        (resolve_backups_dir(&app), resolve_themes_dir(&app))
+                    {
+                        let now_ms = now_timestamp_ms();
+                        if is_auto_backup_due(&default_dir, &config, false, now_ms).is_some() {
+                            let app_version = app.package_info().version.to_string();
+                            let secret_keys = plugins.secret_setting_keys();
+                            let snapshot_res = {
+                                let db_guard = lock_db(&db);
+                                collect_backup_snapshot(&db_guard)
+                            };
+                            match snapshot_res {
+                                Ok(snapshot) => {
+                                    let _backup_guard = backup_lock
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                    if let Err(err) = run_auto_backup_from_snapshot(
+                                        &default_dir,
+                                        &app_version,
+                                        &config,
+                                        &snapshot,
+                                        &themes_dir,
+                                        &secret_keys,
+                                        false,
+                                        now_ms,
+                                    ) {
+                                        eprintln!("Kanso: automatic backup failed: {err}");
+                                    }
+                                }
+                                Err(err) => {
+                                    eprintln!("Kanso: automatic backup snapshot failed: {err}");
+                                }
+                            }
+                        }
+                    }
+                }
+                wait_for_backup_wake(&wake, &mut seen_seq, std::time::Duration::from_secs(1800));
+            }
+        });
+    if let Err(err) = spawned {
+        eprintln!("Kanso: automatic backup worker failed to start: {err}");
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1532,10 +1938,17 @@ pub fn run() {
             import_backup,
             export_collections,
             import_collections,
+            preview_library_export,
+            export_library,
+            format_game_card,
+            list_auto_backup_snapshots,
+            run_auto_backup_now,
+            open_auto_backup_folder,
             open_themes_folder,
             set_game_status,
             set_game_genres,
             set_game_notes,
+            set_active_launch_profile,
             open_game_folder,
             dlss::game_dlss,
             dlss::dlss_status,
@@ -1559,6 +1972,8 @@ pub fn run() {
             plugins::plugin_badges,
             plugins::run_plugin_command,
             plugins::open_plugin_link,
+            plugins::get_plugin_batch_status,
+            plugins::start_plugin_batch_fill,
             accounts::list_store_accounts,
             accounts::open_store_sign_in,
             accounts::store_sign_in,

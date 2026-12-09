@@ -353,6 +353,7 @@ export function ThemeEditor({
 
   return (
     <aside
+      role="dialog"
       aria-labelledby="theme-editor-title"
       className="below-header fixed bottom-0 right-0 z-[53] flex w-[23rem] max-w-full flex-col border-l border-oled-border bg-oled-surface shadow-2xl"
     >
@@ -1050,6 +1051,111 @@ export function ThemeEditor({
                   className="h-3.5 w-3.5 rounded border-zinc-600 bg-oled-surface accent-accent"
                 />
               </label>
+
+              <label className="flex items-center justify-between pt-1 text-xs text-zinc-300">
+                <span>{t("theme.ed.libraryShowExport")}</span>
+                <input
+                  type="checkbox"
+                  checked={draft.library.showExport}
+                  onChange={(e) =>
+                    update({
+                      ...draft,
+                      library: { ...draft.library, showExport: e.target.checked },
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded border-zinc-600 bg-oled-surface accent-accent"
+                />
+              </label>
+
+              <div className="mt-2 space-y-2 border-t border-oled-border pt-2.5">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">
+                  {t("theme.ed.statsSection")}
+                </p>
+                <div className="space-y-1">
+                  <label htmlFor="theme-stats-default-range" className={labelClass}>
+                    {t("theme.ed.statsDefaultRange")}
+                  </label>
+                  <select
+                    id="theme-stats-default-range"
+                    value={draft.stats.defaultRange}
+                    onChange={(e) =>
+                      update({
+                        ...draft,
+                        stats: {
+                          ...draft.stats,
+                          defaultRange: e.target.value as "weeks" | "year",
+                        },
+                      })
+                    }
+                    className={fieldClass}
+                  >
+                    <option value="weeks">{t("stats.rangeWeeks")}</option>
+                    <option value="year">{t("stats.rangeYear")}</option>
+                  </select>
+                </div>
+
+                <label className="flex items-center justify-between text-xs text-zinc-300">
+                  <span>{t("theme.ed.statsShowHeatmap")}</span>
+                  <input
+                    type="checkbox"
+                    checked={draft.stats.showHeatmap}
+                    onChange={(e) =>
+                      update({
+                        ...draft,
+                        stats: { ...draft.stats, showHeatmap: e.target.checked },
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded border-zinc-600 bg-oled-surface accent-accent"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between text-xs text-zinc-300">
+                  <span>{t("theme.ed.statsShowStreaks")}</span>
+                  <input
+                    type="checkbox"
+                    checked={draft.stats.showStreaks}
+                    onChange={(e) =>
+                      update({
+                        ...draft,
+                        stats: { ...draft.stats, showStreaks: e.target.checked },
+                      })
+                    }
+                    className="h-3.5 w-3.5 rounded border-zinc-600 bg-oled-surface accent-accent"
+                  />
+                </label>
+
+                <div className="flex items-center justify-between gap-2 text-xs text-zinc-300">
+                  <label htmlFor="theme-stats-heatmap-color">{t("theme.ed.statsHeatmapColor")}</label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      id="theme-stats-heatmap-color"
+                      type="color"
+                      value={toColorInputValue(draft.stats.heatmapColor ?? draft.colors.accent)}
+                      onChange={(e) =>
+                        update({
+                          ...draft,
+                          stats: { ...draft.stats, heatmapColor: e.target.value },
+                        })
+                      }
+                      className="h-6 w-8 cursor-pointer rounded border border-oled-border bg-transparent p-0"
+                    />
+                    {draft.stats.heatmapColor && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          update({
+                            ...draft,
+                            stats: { ...draft.stats, heatmapColor: null },
+                          })
+                        }
+                        className="rounded border border-oled-border px-1.5 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200"
+                      >
+                        {t("theme.ed.resetColor")}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}

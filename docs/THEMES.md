@@ -102,11 +102,11 @@ Solo `name` e `colors` sono obbligatori. Tutto ciò che manca prende il valore p
 i numeri fuori intervallo vengono riportati al limite più vicino; un valore del tipo sbagliato o un
 nome non previsto fanno rifiutare il file. I file con `"kansoTheme": 1` (colori, tre misure e un
 font) e `"kansoTheme": 2` restano validi: le sezioni che non conoscevano (`nav`, `categories`,
-`library`, `store`, `news`) prendono i valori predefiniti, cioè l'aspetto che avevano prima. L'unica differenza tra le
+`library`, `store`, `news`, `stats`) prendono i valori predefiniti, cioè l'aspetto che avevano prima. L'unica differenza tra le
 versioni riguarda `home.sections` ed è spiegata [più sotto](#home--la-pagina-home).
 *Only `name` and `colors` are required. Missing values take Kanso's default, out-of-range numbers
 are clamped, wrong types and unknown names are rejected. Files marked 1 or 2 are still valid:
-the sections they did not know (`nav`, `categories`, `library`, `store`, `news`) take their defaults, that is the look
+the sections they did not know (`nav`, `categories`, `library`, `store`, `news`, `stats`) take their defaults, that is the look
 they had before. The one difference between versions is about `home.sections`, explained below.*
 
 ```json
@@ -211,7 +211,13 @@ they had before. The one difference between versions is about `home.sections`, e
     "tabTransitionMs": 380
   },
   "categories": { "platforms": true },
-  "library": { "defaultSort": "title", "showSort": true },
+  "library": { "defaultSort": "title", "showSort": true, "showExport": true },
+  "stats": {
+    "defaultRange": "weeks",
+    "showHeatmap": true,
+    "showStreaks": true,
+    "heatmapColor": null
+  },
   "store": {
     "tabs": ["all", "picks", "steam", "epic", "gog", "others", "liked"],
     "layout": "grid",
@@ -527,6 +533,19 @@ Ordine predefinito dei giochi e visibilità del selettore di ordinamento nella b
 | --- | --- | --- |
 | `defaultSort` | `title`, `recent`, `playtime`, `launches`, `achievements` | Ordine iniziale della libreria: alfabetico (`title`), giocati di recente (`recent`), ore giocate (`playtime`), numero di avvii (`launches`) o obiettivi sbloccati (`achievements`) |
 | `showSort` | `true` / `false` | Mostra o nasconde il selettore di ordinamento nell'intestazione della libreria |
+| `showExport` | `true` / `false` | Mostra o nasconde il pulsante rapido per esportare il catalogo nell'intestazione della libreria |
+
+### `stats` — La pagina Statistiche
+
+Come si apre la vista Statistiche e quali grafici o colori mostra per l'heatmap annuale e le serie giornaliere.
+*How the Statistics view opens and whether it shows the 365-day heatmap, daily streaks and custom heatmap color.*
+
+| Chiave / Key | Valori / Values | Significato / Meaning |
+| --- | --- | --- |
+| `defaultRange` | `weeks`, `year` | Vista iniziale all'apertura della pagina: ultime 12 settimane (`weeks`) oppure anno intero con heatmap 365 giorni (`year`) |
+| `showHeatmap` | `true` / `false` | Mostra o nasconde la griglia annuale 53×7 dei giorni giocati nella vista anno |
+| `showStreaks` | `true` / `false` | Mostra o nasconde i riquadri della serie attiva, serie record e confronto anno su anno |
+| `heatmapColor` | `#hex` o `null` | Colore delle celle attive dell'heatmap; con `null` segue il colore `accent` del tema |
 
 ### `store` — La pagina Store
 
@@ -629,8 +648,9 @@ resources, so importing one from a stranger is safe.*
 - Applicazione dei valori all'interfaccia: `src/lib/themes.ts` (`applyTheme`) e le regole in
   `src/index.css`; i valori predefiniti sono in `src/theme.css`.
 - Le sezioni che dispongono l'interfaccia arrivano ai componenti come proprietà del tema attivo,
-  da `src/App.tsx`: `home` a `HomeView`, `nav` a `Sidebar`, `store` a `StoreView`, `news` a
-  `NewsView`, `detail` a `GameDetail`. Che cosa è offerto nel pannello (tema più scelte
+  da `src/App.tsx`: `home` a `HomeView`, `nav` a `Sidebar`, `library` ad `App`, `store` a
+  `StoreView`, `news` a `NewsView`, `stats` a `StatsView`, `detail` a `GameDetail`. Che cosa è
+  offerto nel pannello (tema più scelte
   dell'utente) si calcola in un punto solo: `offeredPages` e `offeredGroups` in
   `src/lib/themes.ts`.
 - I temi inclusi Arcade e Aurora sono i file di `docs/themes/`, importati così come sono da

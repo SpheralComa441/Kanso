@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useLayoutEffect, type ReactNode }
 import {
   Check,
   CloudDownload,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -15,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n, type I18n } from "../i18n";
-import { getPlaySessions, resolveCoverUrl } from "../lib/backend";
+import { formatGameCard, getPlaySessions, resolveCoverUrl } from "../lib/backend";
 import { GAME_STATUSES, genreKey } from "../lib/library";
 import { addDays } from "../lib/stats";
 import { PLATFORM_META, canInstall, platformLabel, uninstallMode, sourceOf } from "../lib/platforms";
@@ -45,7 +46,8 @@ interface GameDetailProps {
   /** `false` while another dialog is stacked on top, so Escape closes only that one. */
   isTopmost: boolean;
   onClose: () => void;
-  onLaunch: (game: DetectedGame) => void;
+  onLaunch: (game: DetectedGame, profileId?: string | null) => void;
+  onSelectLaunchProfile?: (game: DetectedGame, profileId: string | null) => void;
   onToggleFavorite: (game: DetectedGame) => void;
   onToggleHidden: (game: DetectedGame) => void;
   onEdit: (game: DetectedGame) => void;
@@ -62,21 +64,42 @@ interface GameDetailProps {
   onSetGenres: (game: DetectedGame, customGenres: string[]) => void;
   /** Saves or clears personal notes written directly on the game's sheet. */
   onSetNotes: (game: DetectedGame, notes: string | null) => Promise<void> | void;
+  includeNotesInShare?: boolean;
   /** The genres of the library, offered while a new one is typed. */
   knownGenres: string[];
   /** Enabled plugins that add sections to the sheet. */
   plugins: PluginInfo[];
   /** For an emulated game, the name of the emulator that runs it. */
   emulatorName: string | null;
+  onError?: (message: string) => void;
 }
 
 /** Describes how the game will be started, shown as a small technical footnote. */
 function launchTarget(game: DetectedGame, t: I18n["t"]): string {
-  if (game.customOverride && game.executablePath) return game.executablePath;
-  if ((game.platform === "xbox" || game.platform === "Battle.net") && game.executablePath) {
+  const activeProfile = game.activeLaunchProfile
+    ? game.launchProfiles?.find(
+        (p) => p.id.toLowerCase() === game.activeLaunchProfile!.toLowerCase()
+      )
+    : undefined;
+  if (activeProfile?.executablePath) return activeProfile.executablePath;
+  if (Boolean(game.customLaunch) && game.executablePath) return game.executablePath;
+  if (
+    (game.platform === "xbox" ||
+      game.platform === "Battle.net" ||
+      game.platform === "amazon" ||
+      game.platform === "rockstar" ||
+      game.platform === "riot" ||
+      game.platform === "hoyoplay") &&
+    game.executablePath
+  ) {
     return game.executablePath;
   }
-  if (game.launchArgs?.trim() && game.executablePath) {
+  const hasProfileOverride = Boolean(
+    activeProfile?.args?.trim() ||
+      activeProfile?.workingDir?.trim() ||
+      (activeProfile && Object.keys(activeProfile.env).length > 0)
+  );
+  if ((hasProfileOverride || game.launchArgs?.trim()) && game.executablePath) {
     return game.executablePath;
   }
   if (game.launchUri) {
@@ -351,7 +374,16 @@ function CoverArt({ game, coverUrl, onBroken }: { game: DetectedGame; coverUrl: 
 
 type ActionsProps = Pick<
   GameDetailProps,
-  "isLaunching" | "onLaunch" | "onToggleFavorite" | "onToggleHidden" | "onEdit" | "onOpenFolder" | "onUninstall"
+  | "isLaunching"
+  | "onLaunch"
+  | "onSelectLaunchProfile"
+  | "includeNotesInShare"
+  | "onToggleFavorite"
+  | "onToggleHidden"
+  | "onEdit"
+  | "onOpenFolder"
+  | "onUninstall"
+  | "onError"
 > & {
   game: DetectedGame;
   playButtonRef: React.RefObject<HTMLButtonElement>;
@@ -363,17 +395,32 @@ function Actions({
   game,
   isLaunching,
   onLaunch,
+  onSelectLaunchProfile,
+  includeNotesInShare,
   onToggleFavorite,
   onToggleHidden,
   onEdit,
   onOpenFolder,
   onUninstall,
+  onError,
   playButtonRef,
   stacked = false,
 }: ActionsProps) {
   const { t } = useI18n();
+  const profiles = game.launchProfiles ?? [];
+  const activeProfile = game.activeLaunchProfile
+    ? profiles.find((p) => p.id.toLowerCase() === game.activeLaunchProfile!.toLowerCase())
+    : undefined;
+  const activeProfileId = activeProfile?.id ?? "";
   // The main button starts the game, or asks its store's client to install it
-  const canLaunch = game.isInstalled ? Boolean(game.launchUri || game.executablePath) : canInstall(game);
+  const canLaunch = game.isInstalled
+    ? Boolean(
+        game.launchUri ||
+          game.executablePath ||
+          activeProfile?.executablePath ||
+          profiles.some((p) => Boolean(p.executablePath))
+      )
+    : canInstall(game);
   const hideLabel = game.isHidden ? t("detail.unhide") : t("detail.hide");
   const removal = uninstallMode(game);
   const removalHelp = t(
@@ -393,7 +440,7 @@ function Actions({
         ref={playButtonRef}
         id="detail-launch-button"
         type="button"
-        onClick={() => onLaunch(game)}
+        onClick={() => onLaunch(game, activeProfileId || null)}
         disabled={isLaunching || !canLaunch}
         className={`inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60 ${
           stacked ? "w-full py-2.5" : "min-w-[9rem] py-2"
@@ -404,6 +451,25 @@ function Actions({
           {!game.isInstalled ? t("common.install") : isLaunching ? t("common.launching") : t("common.play")}
         </span>
       </button>
+
+      {game.isInstalled && profiles.length > 0 && (
+        <select
+          id="detail-launch-profile-select"
+          aria-label={t("edit.launchProfiles")}
+          value={activeProfileId}
+          onChange={(e) => onSelectLaunchProfile?.(game, e.target.value || null)}
+          className={`rounded-lg border border-oled-border bg-oled-bg/80 px-2.5 py-2 text-xs text-zinc-200 transition-colors hover:border-zinc-600 focus:border-accent/60 focus:outline-none ${
+            stacked ? "w-full" : "max-w-[13rem]"
+          }`}
+        >
+          <option value="">{t("detail.profileStandard")}</option>
+          {profiles.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      )}
 
       <div className={stacked ? "flex items-center gap-2" : "contents"}>
         <button
@@ -432,6 +498,14 @@ function Actions({
           <Pencil className="h-3.5 w-3.5" />
           {!stacked && <span>{t("common.edit")}</span>}
         </button>
+
+        <CopyGameCardButton
+          gameId={game.id}
+          includeNotes={Boolean(includeNotesInShare)}
+          stacked={stacked}
+          className={secondary}
+          onError={onError}
+        />
 
         <button
           id="detail-hide-button"
@@ -480,10 +554,83 @@ function Actions({
   );
 }
 
+function CopyGameCardButton({
+  gameId,
+  includeNotes,
+  stacked,
+  className,
+  onError,
+}: {
+  gameId: string;
+  includeNotes: boolean;
+  stacked?: boolean;
+  className: string;
+  onError?: (message: string) => void;
+}) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [gameId]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    try {
+      const text = await formatGameCard(gameId, includeNotes);
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1800);
+    } catch (err) {
+      onError?.(typeof err === "string" ? err : t("export.error"));
+    }
+  };
+
+  return (
+    <button
+      id="detail-copy-card-button"
+      type="button"
+      onClick={() => void handleCopy()}
+      title={t("export.copyCardHelp")}
+      aria-label={t("export.copyCard")}
+      className={`${className} border-oled-border bg-oled-bg/60 text-zinc-300 hover:border-zinc-600`}
+    >
+      {copied ? (
+        <Check className="h-3.5 w-3.5 text-emerald-400" />
+      ) : (
+        <Copy className="h-3.5 w-3.5" />
+      )}
+      {!stacked && <span>{copied ? t("export.copied") : t("export.copyCard")}</span>}
+    </button>
+  );
+}
+
 /** Where the game is and how it starts (or how to install it): a technical footnote. */
 function TechnicalNotes({ game, withPlayFacts }: { game: DetectedGame; withPlayFacts: boolean }) {
   const { t, plural, relativePast, duration } = useI18n();
   const client = platformLabel(sourceOf(game), t);
+  const activeProfile = game.activeLaunchProfile
+    ? game.launchProfiles?.find(
+        (p) => p.id.toLowerCase() === game.activeLaunchProfile!.toLowerCase()
+      )
+    : undefined;
+  const effectiveArgs = activeProfile?.args?.trim() || game.launchArgs;
+  const effectiveWorkingDir = activeProfile?.workingDir?.trim() || null;
+  const profileEnvCount = activeProfile ? Object.keys(activeProfile.env).length : 0;
   const row = "flex gap-3";
   const term = "w-24 shrink-0 text-zinc-500";
   return (
@@ -505,11 +652,27 @@ function TechnicalNotes({ game, withPlayFacts }: { game: DetectedGame; withPlayF
               {launchTarget(game, t)}
             </dd>
           </div>
-          {game.launchArgs && (
+          {effectiveArgs && (
             <div className={row}>
               <dt className={term}>{t("detail.launchArgs")}</dt>
-              <dd className="min-w-0 select-text truncate font-mono text-zinc-400" title={game.launchArgs}>
-                {game.launchArgs}
+              <dd className="min-w-0 select-text truncate font-mono text-zinc-400" title={effectiveArgs}>
+                {effectiveArgs}
+              </dd>
+            </div>
+          )}
+          {effectiveWorkingDir && (
+            <div className={row}>
+              <dt className={term}>{t("detail.profileWorkingDir")}</dt>
+              <dd className="min-w-0 select-text truncate font-mono text-zinc-400" title={effectiveWorkingDir}>
+                {effectiveWorkingDir}
+              </dd>
+            </div>
+          )}
+          {profileEnvCount > 0 && (
+            <div className={row}>
+              <dt className={term}>{t("edit.launchProfileBadge")}</dt>
+              <dd className="min-w-0 select-text truncate font-mono text-zinc-400">
+                {t("detail.profileEnvVars", { count: profileEnvCount })}
               </dd>
             </div>
           )}

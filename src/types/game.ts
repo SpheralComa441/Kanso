@@ -6,6 +6,10 @@ export type GamePlatform =
   | "ubisoft"
   | "xbox"
   | "Battle.net"
+  | "amazon"
+  | "rockstar"
+  | "riot"
+  | "hoyoplay"
   | "standalone"
   /** A game file run by one of the user's emulators, named by `platformAppId`. */
   | "emulator"
@@ -20,6 +24,16 @@ export type GameSource = GamePlatform | `plugin:${string}`;
 
 /** Where the user stands with a game; set by hand in the game's sheet. */
 export type GameStatus = "backlog" | "playing" | "finished" | "abandoned";
+
+/** Named per-game launch profile (alternative executable, arguments, env vars, working directory). */
+export interface LaunchProfile {
+  id: string;
+  name: string;
+  executablePath: string | null;
+  args: string | null;
+  env: Record<string, string>;
+  workingDir: string | null;
+}
 
 export interface DetectedGame {
   id: string;
@@ -37,6 +51,7 @@ export interface DetectedGame {
   isFavorite: boolean;
   metadataSynced: boolean;
   customOverride: boolean;
+  customLaunch?: boolean;
   /** Title is a local guess (Steam manifest had `appid_<id>`); sync will replace it. */
   titleProvisional: boolean;
   /** Steam store classification (`game`, `music`, `dlc`, ...), `null` until looked up. */
@@ -77,6 +92,10 @@ export interface DetectedGame {
   notes: string | null;
   /** Optional command-line arguments passed when Kanso spawns the game's executable directly. */
   launchArgs: string | null;
+  /** Saved custom launch configurations for this game. */
+  launchProfiles?: LaunchProfile[];
+  /** ID of the profile selected by default when launching this game (`null` = standard launch). */
+  activeLaunchProfile?: string | null;
   updatedAt: number;
 }
 
@@ -252,12 +271,17 @@ export interface GameManualUpdate {
   isFavorite?: boolean;
   notes?: string | null;
   launchArgs?: string | null;
+  launchProfiles?: LaunchProfile[];
+  activeLaunchProfile?: string;
 }
 
 /** Sort order for the library grid and smart collections. */
 export type LibrarySort = "title" | "recent" | "playtime" | "launches" | "achievements";
 
-/** A saved smart collection (dynamic filter + optional sort) stored in `config.json`. */
+/** Match combinator for boolean smart collection rules. */
+export type CollectionMatchMode = "all" | "any";
+
+/** A saved smart collection (dynamic filter + boolean rules & optional sort) stored in `config.json`. */
 export interface CustomCollection {
   id: string;
   name: string;
@@ -268,6 +292,18 @@ export interface CustomCollection {
   status: string | null;
   query: string;
   sort: LibrarySort | null;
+  matchMode?: CollectionMatchMode;
+  platforms?: string[];
+  excludePlatforms?: string[];
+  genres?: string[];
+  genresMode?: CollectionMatchMode;
+  tags?: string[];
+  tagsMode?: CollectionMatchMode;
+  excludeStatuses?: string[];
+  minPlaytimeMinutes?: number | null;
+  maxPlaytimeMinutes?: number | null;
+  neverPlayed?: boolean | null;
+  installed?: boolean | null;
 }
 
 export interface BackupSummary {
@@ -283,6 +319,46 @@ export interface BackupImportReport {
   themesImported: number;
   collectionsImported: number;
   config: AppConfig;
+}
+
+/** Automated snapshot schedule & retention settings (`config.json` `autoBackup`). */
+export interface AutoBackupConfig {
+  enabled: boolean;
+  intervalHours: number;
+  maxSnapshots: number;
+  customDir: string | null;
+}
+
+export interface AutoBackupEntry {
+  fileName: string;
+  path: string;
+  createdAt: number;
+  sizeBytes: number;
+}
+
+export type ExportFormat = "markdown" | "csv" | "json";
+
+export interface ExportDefaultsConfig {
+  format: ExportFormat;
+  columns: string[];
+  includeNotesInShare: boolean;
+}
+
+export interface ExportLibraryOptions {
+  format: ExportFormat;
+  columns: string[];
+  installedOnly: boolean;
+  includeHidden: boolean;
+  collectionName: string | null;
+}
+
+/** Live progress reported by background or manual batch plugin filling. */
+export interface PluginBatchStatus {
+  running: boolean;
+  done: number;
+  total: number;
+  currentPluginId: string | null;
+  currentGameTitle: string | null;
 }
 
 export interface ScanReport {
@@ -351,6 +427,16 @@ export interface AppConfig {
   gamepadNavigation: boolean;
   /** Whether clicking Genres in the side panel also unfolds the genres list below it. */
   expandGenresOnClick: boolean;
+  /** Scanner IDs skipped during library discovery. */
+  disabledScanners?: string[];
+  /** Periodic automatic backup configuration. */
+  autoBackup?: AutoBackupConfig;
+  /** Default catalog export format, columns, and card note inclusion. */
+  exportDefaults?: ExportDefaultsConfig;
+  /** Whether enabled plugins automatically populate entries in the background. */
+  pluginBackgroundFill?: boolean;
+  /** Pause in milliseconds between background plugin requests (150–10000). */
+  pluginBatchPauseMs?: number;
 }
 
 /** Which Windows installer package an update uses, matching how Kanso was installed. */
@@ -709,10 +795,19 @@ export interface ThemeCategories {
   platforms: boolean;
 }
 
-/** How a theme configures the library's default sort order and sort selector. */
+/** How a theme configures the library's default sort order and toolbar controls. */
 export interface ThemeLibrary {
   defaultSort: LibrarySort;
   showSort: boolean;
+  showExport: boolean;
+}
+
+/** How a theme styles and initializes the Statistics page. */
+export interface ThemeStats {
+  defaultRange: "weeks" | "year";
+  showHeatmap: boolean;
+  showStreaks: boolean;
+  heatmapColor: string | null;
 }
 
 /** A tab of the Store page. */
@@ -872,6 +967,7 @@ export interface Theme {
   nav: ThemeNav;
   categories: ThemeCategories;
   library: ThemeLibrary;
+  stats: ThemeStats;
   store: ThemeStore;
   news: ThemeNews;
   fontFiles: ThemeFontFile[];

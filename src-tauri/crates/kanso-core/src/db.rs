@@ -127,26 +127,38 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE games ADD COLUMN notes TEXT;
     ALTER TABLE games ADD COLUMN launch_args TEXT;
 ",
+    // v9: per-game launch profiles (custom executable, args, env vars, working directory)
+    // and the currently selected default profile id.
+    "
+    ALTER TABLE games ADD COLUMN launch_profiles TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE games ADD COLUMN active_launch_profile TEXT;
+",
+    // v10: track explicit manual executable overrides separately from cover/metadata edits.
+    "
+    ALTER TABLE games ADD COLUMN custom_launch INTEGER NOT NULL DEFAULT 0;
+",
 ];
 
 const GAME_COLUMNS: &str = "id, title, clean_title, platform, platform_app_id, install_dir, \
     executable_path, launch_uri, steamgriddb_id, cover_path, short_description, genres, app_type, \
-    is_favorite, is_hidden, metadata_synced, custom_override, title_provisional, \
+    is_favorite, is_hidden, metadata_synced, custom_override, custom_launch, title_provisional, \
     metadata_attempted_at, last_played_at, play_count, updated_at, metadata_lang, tags, tags_lang, \
     playtime_minutes, status, achievements_unlocked, achievements_total, steam_store_appid, \
-    is_installed, custom_genres, version, is_family_shared, notes, launch_args";
+    is_installed, custom_genres, version, is_family_shared, notes, launch_args, \
+    launch_profiles, active_launch_profile";
 
 const UPSERT_GAME_SQL: &str = "
     INSERT INTO games (
         id, title, clean_title, platform, platform_app_id, install_dir, executable_path,
         launch_uri, steamgriddb_id, cover_path, short_description, genres, app_type, is_favorite,
-        is_hidden, metadata_synced, custom_override, title_provisional, metadata_attempted_at,
-        last_played_at, play_count, updated_at, metadata_lang, tags, tags_lang, playtime_minutes,
-        status, achievements_unlocked, achievements_total, steam_store_appid, is_installed,
-        custom_genres, version, is_family_shared, notes, launch_args
+        is_hidden, metadata_synced, custom_override, custom_launch, title_provisional,
+        metadata_attempted_at, last_played_at, play_count, updated_at, metadata_lang, tags,
+        tags_lang, playtime_minutes, status, achievements_unlocked, achievements_total,
+        steam_store_appid, is_installed, custom_genres, version, is_family_shared, notes,
+        launch_args, launch_profiles, active_launch_profile
     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
               ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34,
-              ?35, ?36)
+              ?35, ?36, ?37, ?38, ?39)
     ON CONFLICT(id) DO UPDATE SET
         title = excluded.title,
         clean_title = excluded.clean_title,
@@ -164,6 +176,7 @@ const UPSERT_GAME_SQL: &str = "
         is_hidden = excluded.is_hidden,
         metadata_synced = excluded.metadata_synced,
         custom_override = excluded.custom_override,
+        custom_launch = excluded.custom_launch,
         title_provisional = excluded.title_provisional,
         metadata_attempted_at = excluded.metadata_attempted_at,
         last_played_at = excluded.last_played_at,
@@ -182,7 +195,9 @@ const UPSERT_GAME_SQL: &str = "
         version = excluded.version,
         is_family_shared = excluded.is_family_shared,
         notes = excluded.notes,
-        launch_args = excluded.launch_args";
+        launch_args = excluded.launch_args,
+        launch_profiles = excluded.launch_profiles,
+        active_launch_profile = excluded.active_launch_profile";
 
 /// Shape of the `library.json` file written by Kanso before the SQLite store existed.
 #[derive(Debug, Default, Deserialize)]
@@ -880,6 +895,8 @@ fn execute_upsert(conn: &Connection, game: &DetectedGame) -> rusqlite::Result<us
     let genres_json = serde_json::to_string(&game.genres).unwrap_or_else(|_| "[]".to_string());
     let tags_json = serde_json::to_string(&game.tags).unwrap_or_else(|_| "[]".to_string());
     let custom_genres_json = serde_json::to_string(&game.custom_genres).unwrap_or_else(|_| "[]".to_string());
+    let launch_profiles_json =
+        serde_json::to_string(&game.launch_profiles).unwrap_or_else(|_| "[]".to_string());
     conn.execute(
         UPSERT_GAME_SQL,
         params![
@@ -900,6 +917,7 @@ fn execute_upsert(conn: &Connection, game: &DetectedGame) -> rusqlite::Result<us
             game.is_hidden,
             game.metadata_synced,
             game.custom_override,
+            game.custom_launch,
             game.title_provisional,
             to_db_int(game.metadata_attempted_at),
             game.last_played_at.map(to_db_int),
@@ -919,17 +937,33 @@ fn execute_upsert(conn: &Connection, game: &DetectedGame) -> rusqlite::Result<us
             game.is_family_shared,
             game.notes,
             game.launch_args,
+            launch_profiles_json,
+            game.active_launch_profile,
         ],
     )
 }
 
+fn parse_json_array_or_warn<T: serde::de::DeserializeOwned>(
+    game_id: &str,
+    col: &str,
+    raw: &str,
+) -> Vec<T> {
+    serde_json::from_str(raw).unwrap_or_else(|err| {
+        eprintln!("Kanso DB: invalid JSON in games.{col} for {game_id}: {err}");
+        Vec::new()
+    })
+}
+
 fn game_from_row(row: &Row<'_>) -> rusqlite::Result<DetectedGame> {
+    let id: String = row.get("id")?;
     let platform_raw: String = row.get("platform")?;
     let genres_json: String = row.get("genres")?;
     let tags_json: String = row.get("tags")?;
+    let custom_genres_json: String = row.get("custom_genres")?;
+    let profiles_json: String = row.get("launch_profiles")?;
 
     Ok(DetectedGame {
-        id: row.get("id")?,
+        id: id.clone(),
         title: row.get("title")?,
         clean_title: row.get("clean_title")?,
         // An unknown platform can only come from a newer Kanso: keep the game, launchable as local
@@ -943,19 +977,20 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<DetectedGame> {
             .map(from_db_int),
         cover_path: row.get("cover_path")?,
         short_description: row.get("short_description")?,
-        genres: serde_json::from_str(&genres_json).unwrap_or_default(),
+        genres: parse_json_array_or_warn(&id, "genres", &genres_json),
         app_type: row.get("app_type")?,
         is_favorite: row.get("is_favorite")?,
         is_hidden: row.get("is_hidden")?,
         metadata_synced: row.get("metadata_synced")?,
         custom_override: row.get("custom_override")?,
+        custom_launch: row.get("custom_launch")?,
         title_provisional: row.get("title_provisional")?,
         metadata_attempted_at: from_db_int(row.get("metadata_attempted_at")?),
         last_played_at: row.get::<_, Option<i64>>("last_played_at")?.map(from_db_int),
         play_count: u32::try_from(row.get::<_, i64>("play_count")?).unwrap_or(0),
         updated_at: from_db_int(row.get("updated_at")?),
         metadata_lang: row.get("metadata_lang")?,
-        tags: serde_json::from_str(&tags_json).unwrap_or_default(),
+        tags: parse_json_array_or_warn(&id, "tags", &tags_json),
         tags_lang: row.get("tags_lang")?,
         playtime_minutes: optional_count(row, "playtime_minutes")?,
         status: row
@@ -966,11 +1001,13 @@ fn game_from_row(row: &Row<'_>) -> rusqlite::Result<DetectedGame> {
         achievements_total: optional_count(row, "achievements_total")?,
         steam_store_appid: row.get("steam_store_appid")?,
         is_installed: row.get("is_installed")?,
-        custom_genres: serde_json::from_str(&row.get::<_, String>("custom_genres")?).unwrap_or_default(),
+        custom_genres: parse_json_array_or_warn(&id, "custom_genres", &custom_genres_json),
         version: row.get("version")?,
         is_family_shared: row.get("is_family_shared")?,
         notes: row.get("notes")?,
         launch_args: row.get("launch_args")?,
+        launch_profiles: parse_json_array_or_warn(&id, "launch_profiles", &profiles_json),
+        active_launch_profile: row.get("active_launch_profile")?,
     })
 }
 
@@ -1044,6 +1081,15 @@ mod tests {
         full.is_family_shared = true;
         full.notes = Some("# Build Orso\n- Alchimia + Segni".to_string());
         full.launch_args = Some("-dx12 -nologo".to_string());
+        full.launch_profiles = vec![crate::models::LaunchProfile {
+            id: "modded".to_string(),
+            name: "Modded".to_string(),
+            executable_path: Some(r"D:\GOG\Witcher 3\bin\x64\witcher3_mod.exe".to_string()),
+            args: Some("-net".to_string()),
+            env: std::collections::BTreeMap::from([("DXVK_HUD".to_string(), "fps".to_string())]),
+            working_dir: Some(r"D:\GOG\Witcher 3".to_string()),
+        }];
+        full.active_launch_profile = Some("modded".to_string());
         full.updated_at = 1_731_700_000_000;
 
         let bare = sample("steam:10", "alpha");
@@ -1062,6 +1108,28 @@ mod tests {
         assert_eq!(games[1], full);
         assert_eq!(db.get_game("gog:1207658924").unwrap(), Some(full));
         assert_eq!(db.get_game("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn migrates_v8_database_to_v9_with_empty_launch_profiles() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("library.db");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            for (idx, sql) in MIGRATIONS[..8].iter().enumerate() {
+                conn.execute_batch(sql).unwrap();
+                conn.pragma_update(None, "user_version", (idx + 1) as i64).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO games (id, title, clean_title, platform, install_dir) VALUES ('steam:1', 'Hades', 'Hades', 'steam', 'C:\\\\Hades')",
+                [],
+            )
+            .unwrap();
+        }
+        let db = LibraryDb::open(&db_path).unwrap();
+        let loaded = db.get_game("steam:1").unwrap().unwrap();
+        assert!(loaded.launch_profiles.is_empty());
+        assert_eq!(loaded.active_launch_profile, None);
     }
 
     #[test]

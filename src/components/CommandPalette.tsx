@@ -3,6 +3,7 @@ import {
   Bookmark,
   Check,
   Compass,
+  Download,
   FolderSync,
   Gamepad2,
   HardDrive,
@@ -58,7 +59,7 @@ export interface CommandPaletteProps {
   settingsDisabled?: boolean;
   onClose: () => void;
   onOpenGame: (game: DetectedGame) => void;
-  onLaunchGame: (game: DetectedGame) => void;
+  onLaunchGame: (game: DetectedGame, profileId?: string | null) => void;
   onSelectCollection: (collection: CustomCollection) => void;
   onNavigate: (view: MainView) => void;
   onSelectTheme: (theme: Theme) => void;
@@ -66,6 +67,7 @@ export interface CommandPaletteProps {
   onRunPluginCommand: (command: PluginCommandEntry) => void;
   onScan: () => void;
   onOpenSettings: () => void;
+  onOpenExport?: () => void;
   onToggleInstalledOnly: () => void;
 }
 
@@ -94,6 +96,7 @@ export function CommandPalette({
   onRunPluginCommand,
   onScan,
   onOpenSettings,
+  onOpenExport,
   onToggleInstalledOnly,
 }: CommandPaletteProps) {
   const { t, duration } = useI18n();
@@ -132,7 +135,8 @@ export function CommandPalette({
               g.title.toLowerCase().includes(q) ||
               g.cleanTitle.toLowerCase().includes(q) ||
               g.genres.some((genre) => genre.toLowerCase().includes(q)) ||
-              g.tags.some((tag) => tag.toLowerCase().includes(q))
+              g.tags.some((tag) => tag.toLowerCase().includes(q)) ||
+              (g.launchProfiles ?? []).some((p) => p.name.toLowerCase().includes(q))
           )
           .sort((a, b) => {
             const aStarts = a.title.toLowerCase().startsWith(q) ? 0 : 1;
@@ -179,25 +183,84 @@ export function CommandPalette({
             }
           : undefined,
       });
+
+      if (game.isInstalled && game.launchProfiles && game.launchProfiles.length > 0) {
+        for (const profile of game.launchProfiles) {
+          if (
+            q &&
+            !profile.name.toLowerCase().includes(q) &&
+            !game.title.toLowerCase().includes(q) &&
+            !game.cleanTitle.toLowerCase().includes(q)
+          ) {
+            continue;
+          }
+          out.push({
+            id: `game:${game.id}:profile:${profile.id}`,
+            group: "games",
+            title: `${game.title} — ${profile.name}`,
+            subtitle: `${storeLabel} · ${t("edit.launchProfileBadge")}`,
+            icon: <Play className="h-3.5 w-3.5 text-accent" />,
+            canLaunch: true,
+            onSelect: () => {
+              onClose();
+              onLaunchGame(game, profile.id);
+            },
+            onLaunch: () => {
+              onClose();
+              onLaunchGame(game, profile.id);
+            },
+          });
+        }
+      }
     }
 
     // 2. Smart Collections
     for (const col of collections) {
-      if (!matches(col.name) && !matches(col.genre ?? "") && !matches(col.tag ?? "")) {
+      const targetPlatforms =
+        col.platforms && col.platforms.length > 0
+          ? col.platforms
+          : col.platform
+            ? [col.platform]
+            : [];
+      const targetGenres =
+        col.genres && col.genres.length > 0
+          ? col.genres
+          : col.genre
+            ? [col.genre]
+            : [];
+      const targetTags =
+        col.tags && col.tags.length > 0 ? col.tags : col.tag ? [col.tag] : [];
+      const searchable = [
+        col.name,
+        col.query,
+        col.status ?? "",
+        ...targetPlatforms,
+        ...targetGenres,
+        ...targetTags,
+      ];
+      if (!searchable.some((token) => matches(token))) {
         continue;
       }
-      const colPlatformLabel = !col.platform
-        ? null
-        : col.platform === "emulator" ||
-            col.platform.startsWith("plugin:") ||
-            Object.prototype.hasOwnProperty.call(PLATFORM_META, col.platform)
-          ? sourceGroupLabel(col.platform as GameSource, t)
-          : col.platform;
+      const platformLabels = targetPlatforms.map((p) =>
+        p === "emulator" ||
+        p.startsWith("plugin:") ||
+        Object.prototype.hasOwnProperty.call(PLATFORM_META, p)
+          ? sourceGroupLabel(p as GameSource, t)
+          : p
+      );
       out.push({
         id: `collection:${col.id}`,
         group: "collections",
         title: col.name,
-        subtitle: [colPlatformLabel, col.genre, col.tag, col.query].filter(Boolean).join(" · ") || undefined,
+        subtitle:
+          [
+            platformLabels.length > 0 ? platformLabels.join(", ") : null,
+            targetGenres.length > 0 ? targetGenres.join(", ") : null,
+            targetTags.length > 0 ? targetTags.join(", ") : null,
+            col.query || null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || undefined,
         icon: <Bookmark className="h-3.5 w-3.5 text-accent" />,
         onSelect: () => {
           onClose();
@@ -247,6 +310,19 @@ export function CommandPalette({
           onScan();
         },
       },
+      ...(onOpenExport
+        ? [
+            {
+              id: "action:export",
+              title: t("palette.actionExport"),
+              icon: <Download className="h-3.5 w-3.5 text-accent" />,
+              onSelect: () => {
+                onClose();
+                onOpenExport();
+              },
+            },
+          ]
+        : []),
       {
         id: "action:customize-theme",
         title: t("palette.actionCustomizeTheme"),
@@ -353,6 +429,7 @@ export function CommandPalette({
     onRunPluginCommand,
     onScan,
     onOpenSettings,
+    onOpenExport,
     onToggleInstalledOnly,
   ]);
 
@@ -395,7 +472,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="below-header fixed inset-x-0 bottom-0 z-[54] flex items-start justify-center bg-black/70 px-4 pt-10 backdrop-blur-sm motion-backdrop"
+      className="below-header fixed inset-x-0 bottom-0 z-[55] flex items-start justify-center bg-black/70 px-4 pt-10 backdrop-blur-sm motion-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

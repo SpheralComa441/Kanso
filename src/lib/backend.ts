@@ -6,15 +6,21 @@ import packageJson from "../../package.json";
 import type {
   AppConfig,
   AppUpdateInfo,
+  AutoBackupConfig,
+  AutoBackupEntry,
   BackupImportReport,
   BackupSummary,
   BadgeEntry,
+  CollectionMatchMode,
   CustomCollection,
   DealsReport,
   DetectedGame,
   EmulatorIdentity,
   EmulatorInfo,
   EmulatorSetting,
+  ExportDefaultsConfig,
+  ExportFormat,
+  ExportLibraryOptions,
   GameAchievements,
   GameDataAnswer,
   HomeDataAnswer,
@@ -22,8 +28,10 @@ import type {
   GameManualUpdate,
   GamePlatform,
   GameStatus,
+  LaunchProfile,
   LibrarySort,
   PlaySession,
+  PluginBatchStatus,
   PluginInfo,
   PluginPreview,
   PluginState,
@@ -93,6 +101,115 @@ const PREVIEW_HOME_PARTS_KEY = "kanso.browser_preview.home_parts";
 /** Version of this build of Kanso (kept in sync with package.json & tauri.conf.json). */
 export const APP_VERSION: string = packageJson.version;
 
+export const SCANNABLE_PLATFORMS = [
+  "steam",
+  "epic",
+  "gog",
+  "ubisoft",
+  "ea",
+  "Battle.net",
+  "xbox",
+  "amazon",
+  "rockstar",
+  "riot",
+  "hoyoplay",
+  "emulators",
+  "customFolders",
+] as const;
+
+export const EXPORT_COLUMNS = [
+  "title",
+  "platform",
+  "status",
+  "playtime",
+  "genres",
+  "tags",
+  "lastPlayed",
+  "playCount",
+  "installed",
+  "favorite",
+  "version",
+  "notes",
+] as const;
+
+export const DEFAULT_EXPORT_COLUMNS = [
+  "title",
+  "platform",
+  "status",
+  "playtime",
+  "genres",
+  "lastPlayed",
+] as const;
+
+function isUncPath(path: string): boolean {
+  const t = path.trim();
+  return t.startsWith("\\\\") || t.startsWith("//");
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function normalizeScannerId(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === "battlenet") return "Battle.net";
+  if (trimmed.toLowerCase() === "custom_folders" || trimmed.toLowerCase() === "customfolders") {
+    return "customFolders";
+  }
+  return (
+    SCANNABLE_PLATFORMS.find((known) => known.toLowerCase() === trimmed.toLowerCase()) ?? null
+  );
+}
+
+export function withDisabledScanners(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const norm = normalizeScannerId(item);
+    if (norm && !seen.has(norm)) {
+      seen.add(norm);
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+export function withAutoBackup(raw: unknown): AutoBackupConfig {
+  const cfg = (raw && typeof raw === "object" ? raw : {}) as Partial<AutoBackupConfig>;
+  const customDir =
+    typeof cfg.customDir === "string" && cfg.customDir.trim() && !isUncPath(cfg.customDir)
+      ? cfg.customDir.trim().slice(0, 520)
+      : null;
+  return {
+    enabled: cfg.enabled !== false,
+    intervalHours: clampInt(cfg.intervalHours, 1, 2160, 168),
+    maxSnapshots: clampInt(cfg.maxSnapshots, 2, 30, 5),
+    customDir,
+  };
+}
+
+export function withExportDefaults(raw: unknown): ExportDefaultsConfig {
+  const cfg = (raw && typeof raw === "object" ? raw : {}) as Partial<ExportDefaultsConfig>;
+  const format: ExportFormat =
+    cfg.format === "csv" || cfg.format === "json" ? cfg.format : "markdown";
+  const colsInput = Array.isArray(cfg.columns) ? cfg.columns : [];
+  const cols: string[] = [];
+  for (const c of colsInput) {
+    if (typeof c !== "string") continue;
+    const match = EXPORT_COLUMNS.find((k) => k.toLowerCase() === c.trim().toLowerCase());
+    if (match && !cols.includes(match)) cols.push(match);
+  }
+  return {
+    format,
+    columns: cols.length > 0 ? cols : [...DEFAULT_EXPORT_COLUMNS],
+    includeNotesInShare: cfg.includeNotesInShare === true,
+  };
+}
+
 const DEFAULT_CONFIG: AppConfig = {
   steamgriddbApiKey: "",
   customFolders: [],
@@ -118,6 +235,20 @@ const DEFAULT_CONFIG: AppConfig = {
   collections: [],
   gamepadNavigation: true,
   expandGenresOnClick: true,
+  disabledScanners: [],
+  autoBackup: {
+    enabled: true,
+    intervalHours: 168,
+    maxSnapshots: 5,
+    customDir: null,
+  },
+  exportDefaults: {
+    format: "markdown",
+    columns: [...DEFAULT_EXPORT_COLUMNS],
+    includeNotesInShare: false,
+  },
+  pluginBackgroundFill: true,
+  pluginBatchPauseMs: 850,
 };
 
 const VALID_COLLECTION_SORTS: readonly LibrarySort[] = [
@@ -134,6 +265,50 @@ const VALID_COLLECTION_BASES = [
   "notInstalled",
   "hidden",
 ] as const;
+
+function sanitizeStringArray(raw: unknown, maxLen: number, maxItems: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const cleaned = item.trim().slice(0, maxLen);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(cleaned);
+    }
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+const CANONICAL_PLATFORMS: Record<string, string> = {
+  steam: "steam",
+  epic: "epic",
+  gog: "gog",
+  ea: "ea",
+  ubisoft: "ubisoft",
+  xbox: "xbox",
+  battlenet: "Battle.net",
+  "battle.net": "Battle.net",
+  amazon: "amazon",
+  rockstar: "rockstar",
+  riot: "riot",
+  hoyoplay: "hoyoplay",
+  standalone: "standalone",
+  emulator: "emulator",
+};
+
+function canonicalPlatformId(raw: string): string {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("plugin:")) {
+    return `plugin:${trimmed.slice(7).trim()}`;
+  }
+  return CANONICAL_PLATFORMS[lower] ?? trimmed;
+}
 
 export function withCollections(raw: unknown): CustomCollection[] {
   if (!Array.isArray(raw)) return [];
@@ -168,16 +343,47 @@ export function withCollections(raw: unknown): CustomCollection[] {
       VALID_COLLECTION_SORTS.includes(entry.sort as LibrarySort)
         ? (entry.sort as LibrarySort)
         : null;
+    const matchMode: CollectionMatchMode = entry.matchMode === "any" ? "any" : "all";
+    const genresMode: CollectionMatchMode = entry.genresMode === "all" ? "all" : "any";
+    const tagsMode: CollectionMatchMode = entry.tagsMode === "all" ? "all" : "any";
+    const rawMin =
+      typeof entry.minPlaytimeMinutes === "number" && Number.isFinite(entry.minPlaytimeMinutes)
+        ? Math.max(0, Math.min(600_000, Math.round(entry.minPlaytimeMinutes)))
+        : null;
+    const rawMax =
+      typeof entry.maxPlaytimeMinutes === "number" && Number.isFinite(entry.maxPlaytimeMinutes)
+        ? Math.max(0, Math.min(600_000, Math.round(entry.maxPlaytimeMinutes)))
+        : null;
+    const [minPlaytimeMinutes, maxPlaytimeMinutes] =
+      rawMin !== null && rawMax !== null && rawMin > rawMax
+        ? [rawMax, rawMin]
+        : [rawMin, rawMax];
+
     result.push({
       id,
       name,
       collection,
-      platform: typeof entry.platform === "string" && entry.platform.trim() ? entry.platform.trim() : null,
+      platform:
+        typeof entry.platform === "string" && entry.platform.trim()
+          ? canonicalPlatformId(entry.platform)
+          : null,
       genre: typeof entry.genre === "string" && entry.genre.trim() ? entry.genre.trim().slice(0, 40) : null,
       tag: typeof entry.tag === "string" && entry.tag.trim() ? entry.tag.trim().slice(0, 60) : null,
       status: typeof entry.status === "string" && entry.status.trim() ? entry.status.trim() : null,
       query: typeof entry.query === "string" ? entry.query.trim().slice(0, 80) : "",
       sort,
+      matchMode,
+      platforms: sanitizeStringArray(entry.platforms, 64, 24).map(canonicalPlatformId),
+      excludePlatforms: sanitizeStringArray(entry.excludePlatforms, 64, 24).map(canonicalPlatformId),
+      genres: sanitizeStringArray(entry.genres, 40, 24),
+      genresMode,
+      tags: sanitizeStringArray(entry.tags, 60, 24),
+      tagsMode,
+      excludeStatuses: sanitizeStringArray(entry.excludeStatuses, 20, 8),
+      minPlaytimeMinutes,
+      maxPlaytimeMinutes,
+      neverPlayed: typeof entry.neverPlayed === "boolean" ? entry.neverPlayed : null,
+      installed: typeof entry.installed === "boolean" ? entry.installed : null,
     });
     if (result.length >= 32) break;
   }
@@ -284,6 +490,11 @@ export async function getSettings(): Promise<AppConfig> {
       collections: withCollections(parsed.collections),
       gamepadNavigation: parsed.gamepadNavigation !== false,
       expandGenresOnClick: parsed.expandGenresOnClick !== false,
+      disabledScanners: withDisabledScanners(parsed.disabledScanners),
+      autoBackup: withAutoBackup(parsed.autoBackup),
+      exportDefaults: withExportDefaults(parsed.exportDefaults),
+      pluginBackgroundFill: parsed.pluginBackgroundFill !== false,
+      pluginBatchPauseMs: clampInt(parsed.pluginBatchPauseMs, 150, 10_000, 850),
     };
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -321,6 +532,11 @@ export async function saveSettings(config: AppConfig): Promise<AppConfig> {
     collections: withCollections(config.collections),
     gamepadNavigation: config.gamepadNavigation !== false,
     expandGenresOnClick: config.expandGenresOnClick !== false,
+    disabledScanners: withDisabledScanners(config.disabledScanners),
+    autoBackup: withAutoBackup(config.autoBackup),
+    exportDefaults: withExportDefaults(config.exportDefaults),
+    pluginBackgroundFill: config.pluginBackgroundFill !== false,
+    pluginBatchPauseMs: clampInt(config.pluginBatchPauseMs, 150, 10_000, 850),
   };
 
   if (isTauri()) {
@@ -337,8 +553,13 @@ export async function scanGames(thorough = false): Promise<ScanReport> {
     return invoke<ScanReport>("scan_games", { thorough });
   }
 
-  syncPreviewPluginLibraries(await getSettings());
-  return { games: [...previewGamesState], warnings: [] };
+  const cfg = await getSettings();
+  syncPreviewPluginLibraries(cfg);
+  const disabled = new Set((cfg.disabledScanners ?? []).map((s) => s.toLowerCase()));
+  const filtered = previewGamesState.filter(
+    (g) => !disabled.has(g.platform.toLowerCase())
+  );
+  return { games: filtered, warnings: [] };
 }
 
 /**
@@ -630,6 +851,69 @@ export async function applySteamGridDbMatch(
   return updated;
 }
 
+const MAX_PREVIEW_ENV_VARS = 24;
+const BLOCKED_PREVIEW_ENV_KEYS = new Set([
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  "DYLD_FALLBACK_LIBRARY_PATH",
+  "NODE_OPTIONS",
+  "PYTHONINSPECT",
+  "PYTHONPATH",
+  "PYTHONHOME",
+  "PERL5OPT",
+  "PERL5LIB",
+  "RUBYOPT",
+  "RUBYLIB",
+  "JAVA_TOOL_OPTIONS",
+  "_JAVA_OPTIONS",
+  "COR_ENABLE_PROFILING",
+  "COR_PROFILER",
+  "COR_PROFILER_PATH",
+  "CORECLR_ENABLE_PROFILING",
+  "CORECLR_PROFILER",
+  "CORECLR_PROFILER_PATH",
+  "DOTNET_STARTUP_HOOKS",
+  "ENV",
+  "BASH_ENV",
+  "ZDOTDIR",
+  "IFS",
+  "GLIBC_TUNABLES",
+  "GCONV_PATH",
+  "HOME",
+  "HOMEDRIVE",
+  "HOMEPATH",
+]);
+
+function isAllowedPreviewEnvKey(raw: string): boolean {
+  const k = raw.trim();
+  if (!k || k.length > 64) return false;
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) return false;
+  return !BLOCKED_PREVIEW_ENV_KEYS.has(k.toUpperCase());
+}
+
+function sanitizePreviewEnv(raw: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  const seen = new Map<string, string>();
+  if (!raw || typeof raw !== "object") return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (!isAllowedPreviewEnvKey(k) || typeof v !== "string") continue;
+    const key = k.trim();
+    const upper = key.toUpperCase();
+    const existing = seen.get(upper);
+    if (existing) {
+      delete out[existing];
+    } else if (Object.keys(out).length >= MAX_PREVIEW_ENV_VARS) {
+      continue;
+    }
+    seen.set(upper, key);
+    out[key] = v.slice(0, 1024);
+  }
+  return out;
+}
+
 export async function updateGameDetails(
   payload: GameManualUpdate
 ): Promise<DetectedGame> {
@@ -641,28 +925,84 @@ export async function updateGameDetails(
 
   const idx = previewGamesState.findIndex((g) => g.id === payload.id);
   if (idx === -1) throw new Error("Gioco non trovato.");
+  const current = previewGamesState[idx];
+  const rawExe = payload.executablePath?.trim() ?? null;
+  if (rawExe && isUncPath(rawExe)) {
+    throw new Error("Percorso di rete UNC non consentito.");
+  }
+  const cleanExe = rawExe ? rawExe.slice(0, 520) : null;
   const nextNotes =
     payload.notes === undefined
-      ? previewGamesState[idx].notes
+      ? current.notes
       : payload.notes && payload.notes.trim()
         ? payload.notes.trim().slice(0, 8000)
         : null;
   const nextLaunchArgs =
     payload.launchArgs === undefined
-      ? previewGamesState[idx].launchArgs
+      ? current.launchArgs
       : payload.launchArgs && payload.launchArgs.trim()
         ? payload.launchArgs.trim().slice(0, 400)
         : null;
+  const usedProfileIds = new Set<string>();
+  const nextProfiles: LaunchProfile[] =
+    payload.launchProfiles === undefined
+      ? current.launchProfiles ?? []
+      : payload.launchProfiles
+          .slice(0, 8)
+          .filter((p) => p.name.trim().length > 0)
+          .map((p, index) => {
+            const base =
+              p.id
+                .trim()
+                .toLowerCase()
+                .replace(/[^a-z0-9-]+/g, "-")
+                .replace(/^-+|-+$/g, "")
+                .slice(0, 40) || `profile-${index + 1}`;
+            let id = base;
+            let suffix = 2;
+            while (usedProfileIds.has(id.toLowerCase())) {
+              id = `${base}-${suffix}`;
+              suffix += 1;
+            }
+            usedProfileIds.add(id.toLowerCase());
+            return {
+              id,
+              name: p.name.trim().slice(0, 48),
+              executablePath:
+                p.executablePath && p.executablePath.trim() && !isUncPath(p.executablePath)
+                  ? p.executablePath.trim().slice(0, 520)
+                  : null,
+              args: p.args && p.args.trim() ? p.args.trim().slice(0, 400) : null,
+              env: sanitizePreviewEnv(p.env),
+              workingDir:
+                p.workingDir && p.workingDir.trim() && !isUncPath(p.workingDir)
+                  ? p.workingDir.trim().slice(0, 520)
+                  : null,
+            };
+          });
+  const currentActive = current.activeLaunchProfile ?? null;
+  const requestedActive =
+    payload.activeLaunchProfile === undefined
+      ? currentActive
+      : payload.activeLaunchProfile?.trim() || null;
+  const matchedActive = requestedActive
+    ? nextProfiles.find((p) => p.id.toLowerCase() === requestedActive.toLowerCase())?.id ?? null
+    : null;
+  const exeChanged = cleanExe !== current.executablePath;
+  const customLaunch = Boolean(current.customLaunch) || (exeChanged && cleanExe !== null);
   const updated: DetectedGame = {
-    ...previewGamesState[idx],
-    title: payload.title.trim() || previewGamesState[idx].title,
-    executablePath: payload.executablePath,
+    ...current,
+    title: payload.title.trim() || current.title,
+    executablePath: cleanExe,
     shortDescription: payload.shortDescription,
     genres: payload.genres,
-    isFavorite: payload.isFavorite ?? previewGamesState[idx].isFavorite,
+    isFavorite: payload.isFavorite ?? current.isFavorite,
     notes: nextNotes,
     launchArgs: nextLaunchArgs,
+    launchProfiles: nextProfiles,
+    activeLaunchProfile: matchedActive,
     customOverride: true,
+    customLaunch,
     titleProvisional: false,
     updatedAt: Date.now(),
   };
@@ -923,16 +1263,48 @@ function withHiddenSections(value: unknown): HideableSection[] {
   return HIDEABLE_SECTIONS.filter((section) => chosen.includes(section));
 }
 
-export async function launchGame(game: DetectedGame): Promise<void> {
+export async function launchGame(
+  game: DetectedGame,
+  profileId?: string | null
+): Promise<void> {
   if (isTauri()) {
     // The backend launches what is stored for this id, not what the webview sends
-    await invoke<void>("launch_game", { gameId: game.id });
+    await invoke<void>("launch_game", {
+      gameId: game.id,
+      profileId: profileId ?? null,
+    });
     return;
   }
 
   throw new Error(
     `Avvio disponibile nell'applicazione desktop Windows (${game.title}).`
   );
+}
+
+export async function setActiveLaunchProfile(
+  gameId: string,
+  profileId: string | null
+): Promise<DetectedGame> {
+  if (isTauri()) {
+    return invoke<DetectedGame>("set_active_launch_profile", {
+      gameId,
+      profileId,
+    });
+  }
+
+  const idx = previewGamesState.findIndex((g) => g.id === gameId);
+  if (idx === -1) throw new Error("Gioco non trovato.");
+  const profiles = previewGamesState[idx].launchProfiles ?? [];
+  const nextActive =
+    profileId && profileId.trim() && profiles.some((p) => p.id === profileId.trim())
+      ? profileId.trim()
+      : null;
+  const updated: DetectedGame = {
+    ...previewGamesState[idx],
+    activeLaunchProfile: nextActive,
+  };
+  previewGamesState[idx] = updated;
+  return updated;
 }
 
 /**
@@ -1984,4 +2356,401 @@ export async function watchUpdateProgress(
     previewProgressListeners.delete(onProgress);
   };
 }
+
+/* ----------------------------------------------------- catalog export & cards */
+
+/** Lets the user choose a directory (e.g. working directory or auto-backup location). */
+export async function pickDirectoryPath(defaultPath?: string | null): Promise<string | null> {
+  if (!isTauri()) return null;
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    defaultPath: defaultPath?.trim() || undefined,
+  });
+  return typeof selected === "string" && selected.trim().length > 0 ? selected : null;
+}
+
+function escapeCsvCellPreview(raw: string): string {
+  const sanitized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return /[",\r\n]/.test(sanitized) ? `"${sanitized.replace(/"/g, '""')}"` : sanitized;
+}
+
+function escapeMdCellPreview(raw: string): string {
+  return raw.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim();
+}
+
+function formatPreviewGames(
+  options: ExportLibraryOptions,
+  gameIds?: string[] | null
+): { content: string; count: number } {
+  const cols = options.columns.length > 0 ? options.columns : [...DEFAULT_EXPORT_COLUMNS];
+  let selected = previewGamesState;
+  if (Array.isArray(gameIds)) {
+    const byId = new Map(previewGamesState.map((g) => [g.id, g]));
+    selected = gameIds
+      .map((id) => byId.get(id))
+      .filter((g): g is DetectedGame => Boolean(g));
+  }
+  const filtered = selected.filter(
+    (g) => (options.includeHidden || !g.isHidden) && (!options.installedOnly || g.isInstalled)
+  );
+  const allGenres = (g: DetectedGame) =>
+    [...g.genres, ...(g.customGenres ?? [])].filter((s) => s.trim().length > 0);
+  const valueOf = (g: DetectedGame, col: string): string => {
+    switch (col) {
+      case "title":
+        return g.title;
+      case "platform":
+        return g.platform;
+      case "status":
+        return g.status ?? "—";
+      case "playtime": {
+        const mins = g.playtimeMinutes ?? 0;
+        if (mins === 0) return "0m";
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        return h > 0 && m > 0 ? `${h}h ${m}m` : h > 0 ? `${h}h` : `${m}m`;
+      }
+      case "genres": {
+        const combined = allGenres(g);
+        return combined.length > 0 ? combined.join(", ") : "—";
+      }
+      case "tags":
+        return g.tags.length > 0 ? g.tags.join(", ") : "—";
+      case "lastPlayed":
+        return g.lastPlayedAt ? new Date(g.lastPlayedAt).toISOString().slice(0, 10) : "—";
+      case "playCount":
+        return String(g.playCount);
+      case "installed":
+        return g.isInstalled ? "Sì" : "No";
+      case "favorite":
+        return g.isFavorite ? "Sì" : "No";
+      case "version":
+        return g.version?.trim() || "—";
+      case "notes":
+        return (g.notes ?? "").replace(/[\r\n]/g, " ");
+      default:
+        return "";
+    }
+  };
+  if (options.format === "json") {
+    const rows = filtered.map((g) => {
+      const obj: Record<string, unknown> = { id: g.id };
+      for (const col of cols) {
+        switch (col) {
+          case "title":
+            obj[col] = g.title;
+            break;
+          case "platform":
+            obj[col] = g.platform;
+            break;
+          case "status":
+            obj[col] = g.status ?? null;
+            break;
+          case "playtime":
+            obj[col] = g.playtimeMinutes ?? 0;
+            break;
+          case "genres":
+            obj[col] = allGenres(g);
+            break;
+          case "tags":
+            obj[col] = [...g.tags];
+            break;
+          case "lastPlayed":
+            obj[col] = g.lastPlayedAt ?? null;
+            break;
+          case "playCount":
+            obj[col] = g.playCount;
+            break;
+          case "installed":
+            obj[col] = g.isInstalled;
+            break;
+          case "favorite":
+            obj[col] = g.isFavorite;
+            break;
+          case "version":
+            obj[col] = g.version ?? null;
+            break;
+          case "notes":
+            obj[col] = g.notes ?? null;
+            break;
+          default:
+            obj[col] = null;
+            break;
+        }
+      }
+      return obj;
+    });
+    return { content: JSON.stringify(rows, null, 2) + "\n", count: filtered.length };
+  }
+  if (options.format === "csv") {
+    const header = cols.map(escapeCsvCellPreview).join(",");
+    const body = filtered
+      .map((g) =>
+        cols
+          .map((col) =>
+            col === "playtime"
+              ? String(g.playtimeMinutes ?? 0)
+              : escapeCsvCellPreview(valueOf(g, col))
+          )
+          .join(",")
+      )
+      .join("\n");
+    return { content: `${header}\n${body}\n`, count: filtered.length };
+  }
+  const title = options.collectionName?.trim()
+    ? `# ${options.collectionName.trim()} — Kanso`
+    : "# Libreria Kanso";
+  const countLine = `Totale giochi: **${filtered.length}**`;
+  const header = `| ${cols.map(escapeMdCellPreview).join(" | ")} |`;
+  const sep = `| ${cols.map(() => "---").join(" | ")} |`;
+  const rows = filtered.map(
+    (g) => `| ${cols.map((col) => escapeMdCellPreview(valueOf(g, col))).join(" | ")} |`
+  );
+  return { content: [title, "", countLine, "", header, sep, ...rows, ""].join("\n"), count: filtered.length };
+}
+
+export async function previewLibraryExport(
+  options: ExportLibraryOptions,
+  gameIds?: string[] | null
+): Promise<{ content: string; count: number }> {
+  if (isTauri()) {
+    return invoke<{ content: string; count: number }>("preview_library_export", {
+      options,
+      gameIds: gameIds ?? null,
+    });
+  }
+  return formatPreviewGames(options, gameIds);
+}
+
+export async function exportLibraryToFile(
+  options: ExportLibraryOptions,
+  gameIds?: string[] | null
+): Promise<number | null> {
+  const ext = options.format === "csv" ? "csv" : options.format === "json" ? "json" : "md";
+  const slug = (options.collectionName?.trim() || "kanso-library")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "kanso-library";
+  const defaultName = `${slug}.${ext}`;
+
+  if (!isTauri()) {
+    const { content, count } = formatPreviewGames(options, gameIds);
+    const payload = options.format === "csv" ? `\uFEFF${content}` : content;
+    const mime =
+      options.format === "csv"
+        ? "text/csv;charset=utf-8"
+        : options.format === "json"
+          ? "application/json;charset=utf-8"
+          : "text/markdown;charset=utf-8";
+    const blob = new Blob([payload], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = defaultName;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return count;
+  }
+
+  const filterName =
+    options.format === "csv" ? "CSV" : options.format === "json" ? "JSON" : "Markdown";
+  const path = await save({
+    defaultPath: defaultName,
+    filters: [{ name: filterName, extensions: [ext] }],
+  });
+  if (!path) return null;
+  return invoke<number>("export_library", { path, options, gameIds: gameIds ?? null });
+}
+
+export async function formatGameCard(
+  gameId: string,
+  includeNotes = false
+): Promise<string> {
+  if (isTauri()) {
+    return invoke<string>("format_game_card", { gameId, includeNotes });
+  }
+  const game = previewGamesState.find((g) => g.id === gameId);
+  if (!game) throw new Error("Gioco non trovato.");
+  const lines = [`### ${game.title}${game.isFavorite ? " ★" : ""} — ${game.platform}`];
+  const meta: string[] = [];
+  if (game.status) meta.push(`Status: ${game.status}`);
+  if (game.playtimeMinutes) {
+    const h = Math.floor(game.playtimeMinutes / 60);
+    const m = game.playtimeMinutes % 60;
+    meta.push(`Playtime: ${h > 0 && m > 0 ? `${h}h ${m}m` : h > 0 ? `${h}h` : `${m}m`}`);
+  }
+  if (meta.length > 0) lines.push(meta.join(" · "));
+  const combinedGenres = [...game.genres, ...(game.customGenres ?? [])].filter(
+    (s) => s.trim().length > 0
+  );
+  if (combinedGenres.length > 0) lines.push(`Genres: ${combinedGenres.join(", ")}`);
+  if (includeNotes && game.notes?.trim()) {
+    const quoted = game.notes
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => `> ${line}`)
+      .join("\n");
+    lines.push("", quoted);
+  }
+  return lines.join("\n");
+}
+
+/* ----------------------------------------------------- automatic snapshots */
+
+const PREVIEW_AUTOBACKUPS_KEY = "kanso.browser_preview.auto_backups";
+
+function readPreviewAutoBackups(): AutoBackupEntry[] {
+  try {
+    const raw = localStorage.getItem(PREVIEW_AUTOBACKUPS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as AutoBackupEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function listAutoBackupSnapshots(): Promise<AutoBackupEntry[]> {
+  if (isTauri()) {
+    return invoke<AutoBackupEntry[]>("list_auto_backup_snapshots");
+  }
+  return readPreviewAutoBackups();
+}
+
+export async function runAutoBackupNow(): Promise<AutoBackupEntry | null> {
+  if (isTauri()) {
+    return invoke<AutoBackupEntry | null>("run_auto_backup_now");
+  }
+  const cfg = await getSettings();
+  const maxKeep = Math.min(30, Math.max(2, cfg.autoBackup?.maxSnapshots ?? 5));
+  const createdAt = Date.now();
+  const fileName = `kanso-auto-${createdAt}.kanso-backup.json`;
+  const entry: AutoBackupEntry = {
+    fileName,
+    path: `backups/${fileName}`,
+    createdAt,
+    sizeBytes: Math.max(2048, JSON.stringify(previewGamesState).length),
+  };
+  const next = [entry, ...readPreviewAutoBackups()].slice(0, maxKeep);
+  try {
+    localStorage.setItem(PREVIEW_AUTOBACKUPS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota in preview
+  }
+  return entry;
+}
+
+export async function openAutoBackupFolder(): Promise<void> {
+  if (isTauri()) {
+    await invoke<void>("open_auto_backup_folder");
+  }
+}
+
+export async function restoreAutoBackupSnapshot(path: string): Promise<BackupImportReport> {
+  if (isTauri()) {
+    return invoke<BackupImportReport>("import_backup", { path });
+  }
+  const config = await getSettings();
+  return {
+    gamesImported: previewGamesState.length,
+    sessionsImported: 0,
+    themesImported: 0,
+    collectionsImported: config.collections.length,
+    config,
+  };
+}
+
+/* ------------------------------------------------------ plugin batch queue */
+
+const previewBatchListeners = new Set<(status: PluginBatchStatus) => void>();
+let previewBatchStatus: PluginBatchStatus = {
+  running: false,
+  done: 0,
+  total: 0,
+  currentPluginId: null,
+  currentGameTitle: null,
+};
+let previewBatchTimer: number | null = null;
+
+export async function getPluginBatchStatus(): Promise<PluginBatchStatus> {
+  if (isTauri()) {
+    return invoke<PluginBatchStatus>("get_plugin_batch_status");
+  }
+  return { ...previewBatchStatus };
+}
+
+export async function startPluginBatchFill(): Promise<PluginBatchStatus> {
+  if (isTauri()) {
+    return invoke<PluginBatchStatus>("start_plugin_batch_fill");
+  }
+  if (previewBatchTimer !== null) {
+    window.clearInterval(previewBatchTimer);
+    previewBatchTimer = null;
+  }
+  const cfg = await getSettings();
+  const activePlugin = previewPlugins(cfg.plugins).find(
+    (p) => p.enabled && (p.showBadge || p.gameDetails)
+  );
+  if (!activePlugin) {
+    previewBatchStatus = {
+      running: false,
+      done: 0,
+      total: 0,
+      currentPluginId: null,
+      currentGameTitle: null,
+    };
+    for (const listener of previewBatchListeners) listener({ ...previewBatchStatus });
+    return { ...previewBatchStatus };
+  }
+  const games = previewGamesState.filter((g) => !g.isHidden && g.isInstalled).slice(0, 6);
+  const total = Math.max(1, games.length);
+  let step = 0;
+  previewBatchStatus = {
+    running: true,
+    done: 0,
+    total,
+    currentPluginId: activePlugin.id,
+    currentGameTitle: games[0]?.title ?? null,
+  };
+  for (const listener of previewBatchListeners) listener({ ...previewBatchStatus });
+  previewBatchTimer = window.setInterval(() => {
+    step += 1;
+    if (step >= total) {
+      if (previewBatchTimer !== null) {
+        window.clearInterval(previewBatchTimer);
+        previewBatchTimer = null;
+      }
+      previewBatchStatus = {
+        running: false,
+        done: total,
+        total,
+        currentPluginId: null,
+        currentGameTitle: null,
+      };
+    } else {
+      previewBatchStatus = {
+        running: true,
+        done: step,
+        total,
+        currentPluginId: activePlugin.id,
+        currentGameTitle: games[step]?.title ?? null,
+      };
+    }
+    for (const listener of previewBatchListeners) listener({ ...previewBatchStatus });
+  }, 350);
+  return { ...previewBatchStatus };
+}
+
+export async function watchPluginBatchProgress(
+  onProgress: (status: PluginBatchStatus) => void
+): Promise<() => void> {
+  if (isTauri()) {
+    return listen<PluginBatchStatus>("plugins:batch-progress", (ev) => onProgress(ev.payload));
+  }
+  previewBatchListeners.add(onProgress);
+  return () => {
+    previewBatchListeners.delete(onProgress);
+  };
+}
+
 

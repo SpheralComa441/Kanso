@@ -26,11 +26,23 @@ pub const SOURCE_STEAM: &str = "steam";
 /// Windows, where paths are case-insensitive.
 pub fn path_key(path: &str) -> String {
     let unified = path.trim().replace('\\', "/");
-    let trimmed = unified.trim_end_matches('/');
+    let has_leading = unified.starts_with('/');
+    let mut collapsed = String::with_capacity(unified.len());
+    if has_leading {
+        collapsed.push('/');
+    }
+    let mut first = true;
+    for part in unified.split('/').filter(|s| !s.is_empty()) {
+        if !first {
+            collapsed.push('/');
+        }
+        collapsed.push_str(part);
+        first = false;
+    }
     if cfg!(windows) {
-        trimmed.to_lowercase()
+        collapsed.to_lowercase()
     } else {
-        trimmed.to_string()
+        collapsed
     }
 }
 
@@ -45,6 +57,7 @@ struct Candidate {
     /// Folder whose executables all belong to the game; `None` when the folder is shared.
     dir: Option<String>,
     exe: Option<String>,
+    profile_exes: Vec<String>,
 }
 
 /// Recognises which library games a list of running executables belongs to.
@@ -55,8 +68,8 @@ pub struct ProcessMatcher {
 
 impl ProcessMatcher {
     /// Every installed game except Steam's is a candidate. A game is recognised by any executable inside
-    /// its install folder, or only by its own executable when that folder is a filesystem root
-    /// or also contains other games.
+    /// its install folder, or only by its own executable (or one of its launch profiles' executables)
+    /// when that folder is a filesystem root or also contains other games.
     pub fn new(games: &[DetectedGame]) -> Self {
         let mut candidates: Vec<Candidate> = games
             .iter()
@@ -64,14 +77,33 @@ impl ProcessMatcher {
                 !matches!(game.platform, GamePlatform::Steam | GamePlatform::Emulator)
                     && game.is_installed
             })
-            .map(|game| Candidate {
-                id: game.id.clone(),
-                dir: Some(path_key(&game.install_dir)).filter(|dir| !is_root_key(dir)),
-                exe: game
+            .map(|game| {
+                let primary_exe = game
                     .executable_path
                     .as_deref()
                     .map(path_key)
-                    .filter(|exe| !exe.is_empty()),
+                    .filter(|exe| !exe.is_empty());
+                let mut profile_exes = Vec::new();
+                for profile in &game.launch_profiles {
+                    if let Some(key) = profile
+                        .executable_path
+                        .as_deref()
+                        .map(path_key)
+                        .filter(|k| !k.is_empty())
+                    {
+                        if primary_exe.as_deref() != Some(key.as_str())
+                            && !profile_exes.contains(&key)
+                        {
+                            profile_exes.push(key);
+                        }
+                    }
+                }
+                Candidate {
+                    id: game.id.clone(),
+                    dir: Some(path_key(&game.install_dir)).filter(|dir| !is_root_key(dir)),
+                    exe: primary_exe,
+                    profile_exes,
+                }
             })
             .collect();
 
@@ -86,7 +118,7 @@ impl ProcessMatcher {
                 candidate.dir = None;
             }
         }
-        candidates.retain(|c| c.dir.is_some() || c.exe.is_some());
+        candidates.retain(|c| c.dir.is_some() || c.exe.is_some() || !c.profile_exes.is_empty());
         Self { candidates }
     }
 
@@ -111,14 +143,19 @@ impl ProcessMatcher {
                 .iter()
                 .filter(|c| {
                     c.exe.as_deref() == Some(exe.as_str())
+                        || c.profile_exes.iter().any(|p| p == exe.as_str())
                         || c.dir.as_deref().is_some_and(|dir| {
                             exe.len() > dir.len()
                                 && exe.starts_with(dir)
                                 && exe.as_bytes()[dir.len()] == b'/'
                         })
                 })
-                // The most specific folder wins
-                .max_by_key(|c| c.dir.as_deref().map_or(0, str::len));
+                // Exact exe matches beat shared/fallback matches; otherwise the most specific folder wins
+                .max_by_key(|c| {
+                    let exact = c.exe.as_deref() == Some(exe.as_str())
+                        || c.profile_exes.iter().any(|p| p == exe.as_str());
+                    (exact, c.dir.as_deref().map_or(0, str::len))
+                });
             if let Some(owner) = owner {
                 running.insert(owner.id.clone());
             }
@@ -545,5 +582,32 @@ mod tests {
             "{me} not among {} processes",
             listed.len()
         );
+    }
+
+    #[test]
+    fn recognises_alternative_executables_from_launch_profiles() {
+        let mut skyrim = game(
+            "gog:skyrim",
+            GamePlatform::Gog,
+            r"D:\Games",
+            Some(r"D:\Games\SkyrimSE.exe"),
+        );
+        skyrim.launch_profiles = vec![crate::models::LaunchProfile {
+            id: "skse".to_string(),
+            name: "SKSE64".to_string(),
+            executable_path: Some(r"D:\Modding\MO2\ModOrganizer.exe".to_string()),
+            args: None,
+            env: Default::default(),
+            working_dir: None,
+        }];
+        let other = game(
+            "gog:other",
+            GamePlatform::Gog,
+            r"D:\Games",
+            Some(r"D:\Games\Other.exe"),
+        );
+        let matcher = ProcessMatcher::new(&[skyrim, other]);
+        let matched = matcher.running_games([r"D:\Modding\MO2\ModOrganizer.exe"]);
+        assert_eq!(matched, BTreeSet::from(["gog:skyrim".to_string()]));
     }
 }

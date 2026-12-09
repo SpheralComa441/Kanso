@@ -4,9 +4,12 @@ import {
   Bookmark,
   Check,
   CloudDownload,
+  Download,
   EyeOff,
   History,
   LayoutGrid,
+  Pencil,
+  Plus,
   Star,
   X,
 } from "lucide-react";
@@ -33,6 +36,7 @@ import {
   type MessageKey,
 } from "./i18n";
 import {
+  DEFAULT_EXPORT_COLUMNS,
   checkForUpdate,
   completeGameDetails,
   completeLibraryInBackground,
@@ -49,6 +53,7 @@ import {
   saveSettings,
   saveTheme,
   scanGames,
+  setActiveLaunchProfile,
   setGameFavorite,
   setGameHidden,
   homeWeather,
@@ -65,6 +70,7 @@ import {
   syncLibraryMetadata,
   watchPluginBadges,
   watchRunningGames,
+  withExportDefaults,
 } from "./lib/backend";
 import {
   EMPTY_FILTERS,
@@ -74,15 +80,18 @@ import {
   canonicalGenreKey,
   countLibrary,
   countSmartCollection,
+  evaluateSmartCollection,
   filtersFromCollection,
   genreKey,
   hasActiveFilters,
+  hasAdvancedCollectionRules,
   hasCategory,
   isInScope,
   libraryScope,
   readUiPreference,
   recountCategories,
   slugifyCollectionId,
+  smartCollectionPool,
   sortGamesByTitle,
   summarizeGenres,
   summarizeTags,
@@ -166,6 +175,12 @@ const UpdateModal = lazy(() =>
 const CommandPalette = lazy(() =>
   import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette }))
 );
+const SmartCollectionModal = lazy(() =>
+  import("./components/SmartCollectionModal").then((m) => ({ default: m.SmartCollectionModal }))
+);
+const ExportLibraryModal = lazy(() =>
+  import("./components/ExportLibraryModal").then((m) => ({ default: m.ExportLibraryModal }))
+);
 
 const INITIAL_CONFIG: AppConfig = {
   steamgriddbApiKey: "",
@@ -192,6 +207,20 @@ const INITIAL_CONFIG: AppConfig = {
   collections: [],
   gamepadNavigation: true,
   expandGenresOnClick: true,
+  disabledScanners: [],
+  autoBackup: {
+    enabled: true,
+    intervalHours: 168,
+    maxSnapshots: 5,
+    customDir: null,
+  },
+  exportDefaults: {
+    format: "markdown",
+    columns: [...DEFAULT_EXPORT_COLUMNS],
+    includeNotesInShare: false,
+  },
+  pluginBackgroundFill: true,
+  pluginBatchPauseMs: 850,
 };
 
 const SIDEBAR_PREF_KEY = "kanso.ui.sidebar";
@@ -283,6 +312,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     setIsSettingsOpen(true);
   };
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [collectionModalState, setCollectionModalState] = useState<{
+    collection: CustomCollection | null;
+  } | null>(null);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [detailGameId, setDetailGameId] = useState<string | null>(null);
   const [editingGameId, setEditingGameId] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -345,7 +378,12 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const startupUpdateChecked = useRef(false);
   const editingThemeOrSettings = useRef(false);
   editingThemeOrSettings.current =
-    isSettingsOpen || themeEditorBase !== null || editingGameId !== null || isPaletteOpen;
+    isSettingsOpen ||
+    themeEditorBase !== null ||
+    editingGameId !== null ||
+    collectionModalState !== null ||
+    isExportModalOpen ||
+    isPaletteOpen;
   const mainRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const configRef = useRef(config);
@@ -732,6 +770,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const handleSaveSettings = async (updated: AppConfig) => {
     const foldersChanged =
       JSON.stringify(updated.customFolders) !== JSON.stringify(config.customFolders) ||
+      JSON.stringify(updated.disabledScanners ?? []) !== JSON.stringify(config.disabledScanners ?? []) ||
       // An emulator added, or a folder of games for one: the scan reads them
       JSON.stringify(updated.emulators) !== JSON.stringify(config.emulators);
     const apiKeyChanged =
@@ -766,8 +805,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     }
   };
 
-  /** Starts a game, or hands one that is not on disk to its store's client for installing. */
-  const handleLaunchGame = async (game: DetectedGame) => {
+  /** Starts a game (optionally using a custom LaunchProfile), or asks its client to install it. */
+  const handleLaunchGame = async (game: DetectedGame, profileId?: string | null) => {
     setLaunchingId(game.id);
     setStatusMessage(null);
     try {
@@ -776,7 +815,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         await installGame(game);
       } else {
         if (!isRunningInTauri()) throw t("app.launchPreview");
-        await launchGame(game);
+        await launchGame(game, profileId);
       }
     } catch (err) {
       setStatusMessage(
@@ -786,6 +825,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       );
     } finally {
       setLaunchingId(null);
+    }
+  };
+
+  const handleSelectLaunchProfile = async (game: DetectedGame, profileId: string | null) => {
+    try {
+      upsertSingleGameInState(await setActiveLaunchProfile(game.id, profileId));
+    } catch (err) {
+      setStatusMessage(typeof err === "string" ? err : t("app.statusError"));
     }
   };
 
@@ -941,6 +988,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const closeThemeEditor = useCallback(() => {
     setThemeEditorBase(null);
     setPreviewTheme(null);
+    setPreviewAnimations(null);
   }, []);
 
   const activeCollection = useMemo(
@@ -1068,11 +1116,35 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       setLibrarySort(activeTheme.library.defaultSort);
       return;
     }
+    const advanced = hasAdvancedCollectionRules(col);
     setActiveCollectionId(col.id);
     setIsSavingCollection(false);
-    setFilters(filtersFromCollection(col));
-    setSearchQuery(col.query);
+    setFilters(
+      advanced
+        ? { ...EMPTY_FILTERS, collection: col.collection }
+        : filtersFromCollection(col)
+    );
+    setSearchQuery(advanced ? "" : col.query);
     setLibrarySort(col.sort ?? activeTheme.library.defaultSort);
+    showView("library");
+  };
+
+  const handleSaveSmartCollection = (savedCol: CustomCollection, isEdit: boolean) => {
+    const nextCollections = isEdit
+      ? config.collections.map((c) => (c.id === savedCol.id ? savedCol : c))
+      : [...config.collections, savedCol];
+    commitInlineConfig({ collections: nextCollections });
+    const advanced = hasAdvancedCollectionRules(savedCol);
+    setActiveCollectionId(savedCol.id);
+    setIsSavingCollection(false);
+    setFilters(
+      advanced
+        ? { ...EMPTY_FILTERS, collection: savedCol.collection }
+        : filtersFromCollection(savedCol)
+    );
+    setSearchQuery(advanced ? "" : savedCol.query);
+    setLibrarySort(savedCol.sort ?? activeTheme.library.defaultSort);
+    setCollectionModalState(null);
     showView("library");
   };
 
@@ -1142,6 +1214,18 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     [filters.platform, includesEmulated, emulatedGames, allGames, games]
   );
   const filteredGames = useMemo(() => {
+    if (activeCollection && hasAdvancedCollectionRules(activeCollection)) {
+      return evaluateSmartCollection(
+        games,
+        emulatedGames,
+        allGames,
+        activeCollection,
+        installedOnly,
+        librarySort,
+        searchQuery,
+        lang
+      );
+    }
     const list = applyLibraryFilters(
       libraryPool,
       filters,
@@ -1153,7 +1237,18 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     return activeCollection?.status === "none"
       ? list.filter((game) => game.status === null)
       : list;
-  }, [libraryPool, filters, searchQuery, installedOnly, librarySort, lang, activeCollection?.status]);
+  }, [
+    activeCollection,
+    games,
+    emulatedGames,
+    allGames,
+    libraryPool,
+    filters,
+    searchQuery,
+    installedOnly,
+    librarySort,
+    lang,
+  ]);
   const scopedGames = useMemo(
     () => games.filter((game) => isInScope(game, scope)),
     [games, scope]
@@ -1279,9 +1374,16 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     [plugins]
   );
 
+  const activeCollectionPool = useMemo(
+    () =>
+      activeCollection && hasAdvancedCollectionRules(activeCollection)
+        ? smartCollectionPool(games, emulatedGames, allGames, activeCollection)
+        : null,
+    [activeCollection, games, emulatedGames, allGames]
+  );
   // A genre filter whose last game was edited or uninstalled would show an empty library
   const activeGenrePool = filters.platform === "emulator" ? emulatedGenres : genres;
-  const platformPoolCount = libraryPool.length;
+  const platformPoolCount = activeCollectionPool ? activeCollectionPool.length : libraryPool.length;
   const targetGenreCanon = filters.genre ? canonicalGenreKey(filters.genre) : null;
   const poolGenreLabel = useMemo(() => {
     if (!filters.genre || !targetGenreCanon) return null;
@@ -1378,7 +1480,9 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       isSettingsOpen ||
       commandRun ||
       isUpdateModalOpen ||
-      isPaletteOpen
+      isPaletteOpen ||
+      collectionModalState ||
+      isExportModalOpen
   );
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.inert = hasBlockingModal;
@@ -1468,17 +1572,53 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const isNarrowed =
     hasActiveFilters(filters) || searchQuery.trim().length > 0 || activeCollection !== null;
   // What "N of M" is measured against: the pool the current view draws from
-  const poolSize =
-    filters.platform === "emulator"
+  const poolSize = activeCollectionPool
+    ? activeCollectionPool.filter(
+        (g) =>
+          g.isHidden === (activeCollection?.collection === "hidden") &&
+          (activeCollection?.collection === "notInstalled"
+            ? !g.isInstalled
+            : activeCollection?.installed === true
+              ? g.isInstalled
+              : activeCollection?.installed === false
+                ? !g.isInstalled
+                : !installedOnly || g.isInstalled || activeCollection?.collection === "hidden")
+      ).length
+    : filters.platform === "emulator"
       ? scopedEmulatedGames.length
       : filters.collection === "hidden"
         ? counts.hidden
         : filters.collection === "notInstalled"
           ? counts.notInstalled + (includesEmulated ? scopedEmulatedGames.length : 0)
           : counts.visible + (includesEmulated ? scopedEmulatedGames.length : 0);
+  const filteredGameIds = useMemo(
+    () => filteredGames.map((g) => g.id),
+    [filteredGames]
+  );
+  const visibleGamesCount = useMemo(
+    () => allGames.filter((g) => !g.isHidden).length,
+    [allGames]
+  );
+  const resolvedExportDefaults = useMemo(
+    () => withExportDefaults(config.exportDefaults),
+    [config.exportDefaults]
+  );
   // Games the search or the filters would also find, were "installed only" switched off
   const absentMatches = useMemo(() => {
     if (!installedOnly || !isNarrowed || scope !== "installed") return 0;
+    if (activeCollection && hasAdvancedCollectionRules(activeCollection)) {
+      const countAll = evaluateSmartCollection(
+        games,
+        emulatedGames,
+        allGames,
+        activeCollection,
+        false,
+        "title",
+        searchQuery,
+        lang
+      ).length;
+      return Math.max(0, countAll - filteredGames.length);
+    }
     const allMatching = applyLibraryFilters(libraryPool, filters, searchQuery, false, "title", lang);
     const countAll =
       activeCollection?.status === "none"
@@ -1489,11 +1629,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     installedOnly,
     isNarrowed,
     scope,
+    activeCollection,
+    games,
+    emulatedGames,
+    allGames,
     libraryPool,
     filters,
     searchQuery,
     lang,
-    activeCollection?.status,
     filteredGames.length,
   ]);
 
@@ -1567,7 +1710,9 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           Number(isSettingsOpen) +
           Number(Boolean(commandRun)) +
           Number(isUpdateModalOpen) +
-          Number(isPaletteOpen)
+          Number(isPaletteOpen) +
+          Number(Boolean(collectionModalState)) +
+          Number(isExportModalOpen)
         }
         sheetOpen={Boolean(detailGame)}
         settingsDisabled={themeEditorBase !== null}
@@ -1622,6 +1767,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           collectionCounts={collectionCounts}
           activeCollectionId={activeCollectionId}
           onSelectCollection={selectSmartCollection}
+          onEditCollection={(col) => setCollectionModalState({ collection: col })}
+          onCreateCollection={() => setCollectionModalState({ collection: null })}
           onDeleteCollection={deleteSmartCollection}
           expandGenresOnClick={config.expandGenresOnClick}
           settingsLoaded={settingsLoaded}
@@ -1675,6 +1822,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           ) : mainView === "stats" ? (
             <StatsView
               games={allGames}
+              statsTheme={activeTheme.stats}
               onOpenGame={(game) => setDetailGameId(game.id)}
               onError={setStatusMessage}
             />
@@ -1727,7 +1875,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           ) : (
             <>
               {/* Active filters, Smart Collection saver, and themed sort selector */}
-              {platformPoolCount > 0 && (isNarrowed || activeTheme.library.showSort) && (
+              {platformPoolCount > 0 && (isNarrowed || activeTheme.library.showSort || activeTheme.library.showExport) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
                   <div className="flex flex-wrap items-center gap-2">
                     {isNarrowed && (
@@ -1745,16 +1893,27 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
                           </button>
                         )}
                         {activeCollection && (
-                          <FilterChip
-                            label={activeCollection.name}
-                            icon={<Bookmark className="h-3 w-3 fill-accent/30 text-accent" />}
-                            onRemove={() => {
-                              setActiveCollectionId(null);
-                              setFilters(EMPTY_FILTERS);
-                              setSearchQuery("");
-                              setLibrarySort(activeTheme.library.defaultSort);
-                            }}
-                          />
+                          <>
+                            <FilterChip
+                              label={activeCollection.name}
+                              icon={<Bookmark className="h-3 w-3 fill-accent/30 text-accent" />}
+                              onRemove={() => {
+                                setActiveCollectionId(null);
+                                setFilters(EMPTY_FILTERS);
+                                setSearchQuery("");
+                                setLibrarySort(activeTheme.library.defaultSort);
+                              }}
+                            />
+                            <button
+                              id="edit-smart-collection-button"
+                              type="button"
+                              onClick={() => setCollectionModalState({ collection: activeCollection })}
+                              className="inline-flex items-center gap-1 rounded-full border border-oled-border bg-oled-surface px-2 py-0.5 text-2xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-oled-elevated hover:text-zinc-100"
+                            >
+                              <Pencil className="h-3 w-3 text-accent" />
+                              <span>{t("collections.editRules")}</span>
+                            </button>
+                          </>
                         )}
                         {filters.collection !== "all" && (
                           <FilterChip
@@ -1885,38 +2044,64 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
                               </button>
                             </form>
                           ) : (
-                            <button
-                              id="save-smart-collection-button"
-                              type="button"
-                              onClick={() => setIsSavingCollection(true)}
-                              className="inline-flex items-center gap-1 rounded-full border border-oled-border bg-oled-surface px-2.5 py-0.5 text-2xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-oled-elevated hover:text-zinc-100"
-                            >
-                              <Bookmark className="h-3 w-3 text-accent" />
-                              <span>{t("collections.saveCurrent")}</span>
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                id="save-smart-collection-button"
+                                type="button"
+                                onClick={() => setIsSavingCollection(true)}
+                                className="inline-flex items-center gap-1 rounded-full border border-oled-border bg-oled-surface px-2.5 py-0.5 text-2xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-oled-elevated hover:text-zinc-100"
+                              >
+                                <Bookmark className="h-3 w-3 text-accent" />
+                                <span>{t("collections.saveCurrent")}</span>
+                              </button>
+                              <button
+                                id="new-smart-collection-button"
+                                type="button"
+                                onClick={() => setCollectionModalState({ collection: null })}
+                                className="inline-flex items-center gap-1 rounded-full border border-oled-border bg-oled-surface px-2.5 py-0.5 text-2xs font-medium text-zinc-300 transition-colors hover:border-zinc-700 hover:bg-oled-elevated hover:text-zinc-100"
+                              >
+                                <Plus className="h-3 w-3 text-accent" />
+                                <span>{t("collections.newAdvanced")}</span>
+                              </button>
+                            </div>
                           ))}
                       </>
                     )}
                   </div>
 
-                  {activeTheme.library.showSort && (
-                    <label className="ml-auto inline-flex items-center gap-1.5 text-2xs text-zinc-400">
-                      <ArrowUpDown className="h-3 w-3 text-zinc-500" aria-hidden="true" />
-                      <span className="sr-only">{t("sort.label")}</span>
-                      <select
-                        id="library-sort-select"
-                        aria-label={t("sort.label")}
-                        value={librarySort}
-                        onChange={(e) => setLibrarySort(e.target.value as LibrarySort)}
-                        className="rounded-md border border-oled-border bg-oled-surface px-2 py-1 text-2xs text-zinc-200 transition-colors hover:border-zinc-700 focus:border-accent/60 focus:outline-none"
-                      >
-                        {LIBRARY_SORTS.map((mode) => (
-                          <option key={mode} value={mode}>
-                            {t(SORT_LABEL_KEYS[mode])}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                  {(activeTheme.library.showExport || activeTheme.library.showSort) && (
+                    <div className="ml-auto flex items-center gap-2">
+                      {activeTheme.library.showExport && (
+                        <button
+                          id="library-export-button"
+                          type="button"
+                          onClick={() => setIsExportModalOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-oled-border bg-oled-surface px-2.5 py-1 text-2xs font-medium text-zinc-200 transition-colors hover:border-zinc-700 hover:bg-oled-elevated"
+                        >
+                          <Download className="h-3 w-3 text-zinc-400" aria-hidden="true" />
+                          <span>{t("export.button")}</span>
+                        </button>
+                      )}
+                      {activeTheme.library.showSort && (
+                        <label className="inline-flex items-center gap-1.5 text-2xs text-zinc-400">
+                          <ArrowUpDown className="h-3 w-3 text-zinc-500" aria-hidden="true" />
+                          <span className="sr-only">{t("sort.label")}</span>
+                          <select
+                            id="library-sort-select"
+                            aria-label={t("sort.label")}
+                            value={librarySort}
+                            onChange={(e) => setLibrarySort(e.target.value as LibrarySort)}
+                            className="rounded-md border border-oled-border bg-oled-surface px-2 py-1 text-2xs text-zinc-200 transition-colors hover:border-zinc-700 focus:border-accent/60 focus:outline-none"
+                          >
+                            {LIBRARY_SORTS.map((mode) => (
+                              <option key={mode} value={mode}>
+                                {t(SORT_LABEL_KEYS[mode])}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -1956,6 +2141,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               !editingGame &&
               !isSettingsOpen &&
               !themeEditorBase &&
+              !collectionModalState &&
+              !isExportModalOpen &&
               !isUpdateModalOpen &&
               !isPaletteOpen
             }
@@ -1988,14 +2175,18 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               !editingGame &&
               !isSettingsOpen &&
               !themeEditorBase &&
+              !collectionModalState &&
+              !isExportModalOpen &&
               !isUpdateModalOpen &&
               !isPaletteOpen
             }
             onClose={closeDetail}
             onLaunch={handleLaunchGame}
+            onSelectLaunchProfile={handleSelectLaunchProfile}
             onToggleFavorite={handleToggleFavorite}
             onToggleHidden={handleToggleHidden}
             onEdit={(game) => setEditingGameId(game.id)}
+            onError={setStatusMessage}
             onSelectGenre={(key) => {
               setActiveCollectionId(null);
               setFilters({
@@ -2029,6 +2220,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             onSetStatus={handleSetStatus}
             onSetGenres={handleSetGenres}
             onSetNotes={handleSetNotes}
+            includeNotesInShare={withExportDefaults(config.exportDefaults).includeNotesInShare}
             onUninstall={(game) => {
               uninstallGame(game)
                 .then(() =>
@@ -2076,7 +2268,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           <EditGameModal
             game={editingGame}
             hasApiKey={hasApiKey}
-            isTopmost={!isSettingsOpen && !themeEditorBase && !isUpdateModalOpen && !isPaletteOpen}
+            isTopmost={
+              !isSettingsOpen &&
+              !themeEditorBase &&
+              !collectionModalState &&
+              !isExportModalOpen &&
+              !isUpdateModalOpen &&
+              !isPaletteOpen
+            }
             onClose={closeEdit}
             onGameUpdated={upsertSingleGameInState}
             onOpenSettings={() => openSettings("library")}
@@ -2103,6 +2302,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               // The editor is a side panel: close the dialog so the app shows the draft live
               setIsSettingsOpen(false);
               setPreviewAccessibility(null);
+              setPreviewAnimations(null);
               setPreviewTheme(theme);
               setThemeEditorBase(theme);
             }}
@@ -2126,7 +2326,13 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             updateCheckError={updateCheckError}
             onCheckForUpdate={() => void runUpdateCheck(true)}
             onOpenUpdate={openUpdateDialog}
-            isTopmost={!themeEditorBase && !isUpdateModalOpen && !isPaletteOpen}
+            isTopmost={
+              !themeEditorBase &&
+              !collectionModalState &&
+              !isExportModalOpen &&
+              !isUpdateModalOpen &&
+              !isPaletteOpen
+            }
           />
         </Suspense>
       )}
@@ -2135,7 +2341,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         <Suspense fallback={null}>
           <ThemeEditor
             baseTheme={themeEditorBase}
-            isTopmost={!isUpdateModalOpen && !isPaletteOpen}
+            isTopmost={!collectionModalState && !isExportModalOpen && !isUpdateModalOpen && !isPaletteOpen}
             onPreview={setPreviewTheme}
             onClose={closeThemeEditor}
             onSave={async (draft, replaceId) => {
@@ -2147,6 +2353,46 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               );
               closeThemeEditor();
             }}
+          />
+        </Suspense>
+      )}
+
+      {collectionModalState !== null && (
+        <Suspense fallback={null}>
+          <SmartCollectionModal
+            isOpen={true}
+            initialCollection={collectionModalState.collection}
+            defaultSort={activeTheme.library.defaultSort}
+            games={games}
+            emulatedGames={emulatedGames}
+            allGames={allGames}
+            knownGenres={genres}
+            knownTags={tags}
+            existingIds={config.collections.map((c) => c.id)}
+            installedOnly={installedOnly}
+            isTopmost={!isExportModalOpen && !isPaletteOpen && !isUpdateModalOpen}
+            zIndex={54}
+            onClose={() => setCollectionModalState(null)}
+            onSave={handleSaveSmartCollection}
+          />
+        </Suspense>
+      )}
+
+      {isExportModalOpen && (
+        <Suspense fallback={null}>
+          <ExportLibraryModal
+            isOpen={isExportModalOpen}
+            activeCollectionName={activeCollection?.name ?? null}
+            filteredGameIds={filteredGameIds}
+            totalGamesCount={visibleGamesCount}
+            installedOnly={installedOnly}
+            isNarrowed={isNarrowed}
+            baseCollection={filters.collection}
+            exportDefaults={resolvedExportDefaults}
+            isTopmost={!isPaletteOpen && !isUpdateModalOpen}
+            zIndex={54}
+            onClose={() => setIsExportModalOpen(false)}
+            onError={setStatusMessage}
           />
         </Suspense>
       )}
@@ -2169,18 +2415,30 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             onClose={() => setIsPaletteOpen(false)}
             onOpenGame={(game) => {
               setIsPaletteOpen(false);
+              setCollectionModalState(null);
+              setIsExportModalOpen(false);
               setDetailGameId(game.id);
             }}
-            onLaunchGame={(game) => {
+            onLaunchGame={(game, profileId) => {
               setIsPaletteOpen(false);
-              void handleLaunchGame(game);
+              void handleLaunchGame(game, profileId);
             }}
             onSelectCollection={(col) => {
               setIsPaletteOpen(false);
+              setDetailGameId(null);
+              setEditingGameId(null);
+              setIsSettingsOpen(false);
+              setCollectionModalState(null);
+              setIsExportModalOpen(false);
               selectSmartCollection(col);
             }}
             onNavigate={(view) => {
               setIsPaletteOpen(false);
+              setDetailGameId(null);
+              setEditingGameId(null);
+              setIsSettingsOpen(false);
+              setCollectionModalState(null);
+              setIsExportModalOpen(false);
               if (view === "emulators") {
                 setOpenEmulatorId(null);
                 setSearchQuery("");
@@ -2193,8 +2451,13 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             }}
             onCustomizeTheme={() => {
               setIsPaletteOpen(false);
+              setDetailGameId(null);
+              setEditingGameId(null);
               setIsSettingsOpen(false);
+              setCollectionModalState(null);
+              setIsExportModalOpen(false);
               setPreviewAccessibility(null);
+              setPreviewAnimations(null);
               setPreviewTheme(activeTheme);
               setThemeEditorBase(activeTheme);
             }}
@@ -2208,7 +2471,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             }}
             onOpenSettings={() => {
               setIsPaletteOpen(false);
+              setCollectionModalState(null);
+              setIsExportModalOpen(false);
               openSettings();
+            }}
+            onOpenExport={() => {
+              setIsPaletteOpen(false);
+              setCollectionModalState(null);
+              setIsExportModalOpen(true);
             }}
             onToggleInstalledOnly={() => {
               setIsPaletteOpen(false);

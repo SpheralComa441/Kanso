@@ -779,7 +779,7 @@ export function sortGamesByTitle(games: DetectedGame[]): DetectedGame[] {
   return sortGames(games, "title");
 }
 
-/** Converts a saved `CustomCollection` into `LibraryFilters` for the filter bar. */
+/** Converts simple legacy `CustomCollection` fields into `LibraryFilters` for the filter bar. */
 export function filtersFromCollection(col: CustomCollection): LibraryFilters {
   const validStatus = GAME_STATUSES.includes(col.status as GameStatus)
     ? (col.status as GameStatus)
@@ -793,6 +793,207 @@ export function filtersFromCollection(col: CustomCollection): LibraryFilters {
   };
 }
 
+/** Returns `true` when the smart collection uses any boolean rule beyond simple single-field presets. */
+export function hasAdvancedCollectionRules(col: CustomCollection): boolean {
+  return Boolean(
+    col.matchMode === "any" ||
+      col.status === "none" ||
+      (col.platforms && col.platforms.length > 0) ||
+      (col.excludePlatforms && col.excludePlatforms.length > 0) ||
+      (col.genres && col.genres.length > 0) ||
+      (col.tags && col.tags.length > 0) ||
+      (col.excludeStatuses && col.excludeStatuses.length > 0) ||
+      (col.minPlaytimeMinutes !== undefined && col.minPlaytimeMinutes !== null) ||
+      (col.maxPlaytimeMinutes !== undefined && col.maxPlaytimeMinutes !== null) ||
+      (col.neverPlayed !== undefined && col.neverPlayed !== null) ||
+      (col.installed !== undefined && col.installed !== null)
+  );
+}
+
+function matchesTextQuery(game: DetectedGame, q: string): boolean {
+  if (!q) return true;
+  return (
+    game.title.toLowerCase().includes(q) ||
+    game.cleanTitle.toLowerCase().includes(q) ||
+    game.genres.some((genre) => genre.toLowerCase().includes(q)) ||
+    game.customGenres.some((genre) => genre.toLowerCase().includes(q)) ||
+    game.tags.some((tag) => tag.toLowerCase().includes(q)) ||
+    (game.notes !== null && game.notes.toLowerCase().includes(q))
+  );
+}
+
+function normalizePlatformToken(raw: string): string {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "battlenet" || lower === "battle.net") return "battle.net";
+  return lower;
+}
+
+/** Evaluates whether a single game matches a saved Smart Collection (simple or boolean rules). */
+export function matchesSmartCollectionGame(
+  game: DetectedGame,
+  col: CustomCollection,
+  installedOnly: boolean,
+  extraSearchQuery = ""
+): boolean {
+  const wantHidden = col.collection === "hidden";
+  if (game.isHidden !== wantHidden) return false;
+  if (col.collection === "favorites" && !game.isFavorite) return false;
+  if (col.collection === "recent" && !isRecentlyPlayed(game)) return false;
+
+  if (col.collection === "notInstalled") {
+    if (game.isInstalled) return false;
+  } else if (col.installed === true) {
+    if (!game.isInstalled) return false;
+  } else if (col.installed === false) {
+    if (game.isInstalled) return false;
+  } else if (!wantHidden && installedOnly && !game.isInstalled) {
+    return false;
+  }
+
+  const extraQ = extraSearchQuery.trim().toLowerCase();
+  if (extraQ && !matchesTextQuery(game, extraQ)) return false;
+
+  const clauses: boolean[] = [];
+
+  const includePlatforms = (
+    col.platforms && col.platforms.length > 0
+      ? col.platforms
+      : col.platform
+        ? [col.platform]
+        : []
+  ).map(normalizePlatformToken);
+  if (includePlatforms.length > 0) {
+    const gameSource = sourceOf(game).toLowerCase();
+    clauses.push(includePlatforms.includes(gameSource));
+  }
+
+  if (col.excludePlatforms && col.excludePlatforms.length > 0) {
+    const excluded = col.excludePlatforms.map(normalizePlatformToken);
+    clauses.push(!excluded.includes(sourceOf(game).toLowerCase()));
+  }
+
+  const includeGenres =
+    col.genres && col.genres.length > 0 ? col.genres : col.genre ? [col.genre] : [];
+  if (includeGenres.length > 0) {
+    const gameGenres = [...game.genres, ...(game.customGenres ?? [])];
+    const genreMatches = (raw: string) => {
+      const k = genreKey(raw);
+      const canon = canonicalGenreKey(raw);
+      return gameGenres.some(
+        (gg) => genreKey(gg) === k || canonicalGenreKey(gg) === canon
+      );
+    };
+    clauses.push(
+      col.genresMode === "all"
+        ? includeGenres.every(genreMatches)
+        : includeGenres.some(genreMatches)
+    );
+  }
+
+  const includeTags = col.tags && col.tags.length > 0 ? col.tags : col.tag ? [col.tag] : [];
+  if (includeTags.length > 0) {
+    const tagMatches = (raw: string) => {
+      const k = genreKey(raw);
+      return game.tags.some((gt) => genreKey(gt) === k);
+    };
+    clauses.push(
+      col.tagsMode === "all" ? includeTags.every(tagMatches) : includeTags.some(tagMatches)
+    );
+  }
+
+  if (col.status === "none") {
+    clauses.push(game.status === null);
+  } else if (col.status) {
+    clauses.push(game.status === col.status);
+  }
+
+  if (col.excludeStatuses && col.excludeStatuses.length > 0) {
+    const isExcluded = col.excludeStatuses.some((st) =>
+      st === "none" ? game.status === null : game.status === st
+    );
+    clauses.push(!isExcluded);
+  }
+
+  if (col.minPlaytimeMinutes !== undefined && col.minPlaytimeMinutes !== null) {
+    clauses.push((game.playtimeMinutes ?? 0) >= col.minPlaytimeMinutes);
+  }
+
+  if (col.maxPlaytimeMinutes !== undefined && col.maxPlaytimeMinutes !== null) {
+    clauses.push((game.playtimeMinutes ?? 0) <= col.maxPlaytimeMinutes);
+  }
+
+  if (col.neverPlayed === true) {
+    clauses.push(
+      (game.playtimeMinutes ?? 0) === 0 && game.playCount === 0 && game.lastPlayedAt === null
+    );
+  } else if (col.neverPlayed === false) {
+    clauses.push(
+      (game.playtimeMinutes ?? 0) > 0 || game.playCount > 0 || game.lastPlayedAt !== null
+    );
+  }
+
+  const colQ = col.query.trim().toLowerCase();
+  if (colQ) {
+    clauses.push(matchesTextQuery(game, colQ));
+  }
+
+  if (clauses.length === 0) return true;
+  return col.matchMode === "any" ? clauses.some(Boolean) : clauses.every(Boolean);
+}
+
+/** Selects the backing candidate list for evaluating a Smart Collection consistently across views/counts. */
+export function smartCollectionPool(
+  games: DetectedGame[],
+  emulatedGames: DetectedGame[],
+  allGames: DetectedGame[],
+  col: CustomCollection
+): DetectedGame[] {
+  const targetPlatforms = (
+    col.platforms && col.platforms.length > 0
+      ? col.platforms
+      : col.platform
+        ? [col.platform]
+        : []
+  ).map(normalizePlatformToken);
+  if (col.matchMode === "any" && hasAdvancedCollectionRules(col)) {
+    return allGames;
+  }
+  if (targetPlatforms.length === 1 && targetPlatforms[0] === "emulator") {
+    return emulatedGames;
+  }
+  if (
+    targetPlatforms.includes("emulator") ||
+    col.collection === "favorites" ||
+    col.collection === "hidden" ||
+    col.status !== null ||
+    (targetPlatforms.length === 0 && hasAdvancedCollectionRules(col))
+  ) {
+    return allGames;
+  }
+  return games;
+}
+
+/** Filters and sorts all games matching a saved Smart Collection. */
+export function evaluateSmartCollection(
+  games: DetectedGame[],
+  emulatedGames: DetectedGame[],
+  allGames: DetectedGame[],
+  col: CustomCollection,
+  installedOnly: boolean,
+  sort: LibrarySort = "title",
+  searchQuery = "",
+  locale = "it"
+): DetectedGame[] {
+  const pool = smartCollectionPool(games, emulatedGames, allGames, col);
+  const matched = pool.filter((g) =>
+    matchesSmartCollectionGame(g, col, installedOnly, searchQuery)
+  );
+  const effectiveSort: LibrarySort =
+    col.collection === "recent" && sort === "title" ? "recent" : sort;
+  return sortGames(matched, effectiveSort, locale);
+}
+
 /** Counts how many games currently match a saved Smart Collection. */
 export function countSmartCollection(
   games: DetectedGame[],
@@ -801,21 +1002,7 @@ export function countSmartCollection(
   col: CustomCollection,
   installedOnly: boolean
 ): number {
-  const filters = filtersFromCollection(col);
-  const includesEmulated =
-    filters.platform === null &&
-    (filters.collection === "favorites" || filters.status !== null);
-  const pool =
-    filters.platform === "emulator"
-      ? emulatedGames
-      : includesEmulated
-        ? allGames
-        : games;
-  const matched = applyLibraryFilters(pool, filters, col.query, installedOnly, "title");
-  if (col.status === "none") {
-    return matched.filter((g) => g.status === null).length;
-  }
-  return matched.length;
+  return evaluateSmartCollection(games, emulatedGames, allGames, col, installedOnly).length;
 }
 
 /** Generates a clean slug id for a newly created Smart Collection. */

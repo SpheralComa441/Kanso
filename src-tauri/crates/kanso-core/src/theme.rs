@@ -656,7 +656,7 @@ pub enum LibrarySort {
     Achievements,
 }
 
-/// How the game library grid arranges its sort bar by default.
+/// How the game library grid arranges its toolbar controls by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThemeLibrary {
@@ -664,6 +664,8 @@ pub struct ThemeLibrary {
     pub default_sort: LibrarySort,
     /// Whether the sort selector is shown in the library header bar.
     pub show_sort: bool,
+    /// Whether the quick "Export catalog" action is shown in the library header bar.
+    pub show_export: bool,
 }
 
 impl Default for ThemeLibrary {
@@ -671,6 +673,37 @@ impl Default for ThemeLibrary {
         Self {
             default_sort: LibrarySort::Title,
             show_sort: true,
+            show_export: true,
+        }
+    }
+}
+
+/// Default time horizon shown when opening the Statistics view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StatsDefaultRange {
+    #[default]
+    Weeks,
+    Year,
+}
+
+/// How the Statistics page is styled and initialized by a theme.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ThemeStats {
+    pub default_range: StatsDefaultRange,
+    pub show_heatmap: bool,
+    pub show_streaks: bool,
+    pub heatmap_color: Option<String>,
+}
+
+impl Default for ThemeStats {
+    fn default() -> Self {
+        Self {
+            default_range: StatsDefaultRange::Weeks,
+            show_heatmap: true,
+            show_streaks: true,
+            heatmap_color: None,
         }
     }
 }
@@ -883,6 +916,8 @@ pub struct Theme {
     pub categories: ThemeCategories,
     #[serde(default)]
     pub library: ThemeLibrary,
+    #[serde(default)]
+    pub stats: ThemeStats,
     #[serde(default)]
     pub store: ThemeStore,
     #[serde(default)]
@@ -1585,6 +1620,16 @@ impl Theme {
         let library = ThemeLibrary {
             default_sort: lib.choice("defaultSort", d.default_sort)?,
             show_sort: lib.flag("showSort", d.show_sort)?,
+            show_export: lib.flag("showExport", d.show_export)?,
+        };
+
+        let st = Fields::section(&root, "stats")?;
+        let d = ThemeStats::default();
+        let stats = ThemeStats {
+            default_range: st.choice("defaultRange", d.default_range)?,
+            show_heatmap: st.flag("showHeatmap", d.show_heatmap)?,
+            show_streaks: st.flag("showStreaks", d.show_streaks)?,
+            heatmap_color: st.color("heatmapColor")?,
         };
 
         let o = Fields::section(&root, "store")?;
@@ -1653,6 +1698,7 @@ impl Theme {
             nav,
             categories,
             library,
+            stats,
             store,
             news,
             font_files: parse_font_files(&root, fonts_dir)?,
@@ -1682,6 +1728,7 @@ impl Theme {
             "nav": self.nav,
             "categories": self.categories,
             "library": self.library,
+            "stats": self.stats,
             "store": self.store,
             "news": self.news,
             "fontFiles": self.font_files,
@@ -2784,6 +2831,7 @@ mod tests {
         assert_eq!(theme.nav, ThemeNav::default());
         assert_eq!(theme.categories, ThemeCategories::default());
         assert_eq!(theme.library, ThemeLibrary::default());
+        assert_eq!(theme.stats, ThemeStats::default());
         assert_eq!(theme.store, ThemeStore::default());
         assert_eq!(theme.news, ThemeNews::default());
         assert_eq!(theme.motion, ThemeMotion::default());

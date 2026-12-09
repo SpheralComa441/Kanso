@@ -234,6 +234,57 @@ const PLUGINS: PluginSeed[] = [
     ],
     enabledByDefault: false,
   },
+  {
+    id: "protondb",
+    name: "ProtonDB & Steam Deck",
+    version: "1.0.0",
+    author: "Kanso",
+    description:
+      "Livello di compatibilità Linux/Proton da ProtonDB e stato verificato Steam Deck per i giochi Steam.",
+    homepage: "https://www.protondb.com",
+    hosts: ["www.protondb.com", "store.steampowered.com"],
+    gameDetails: true,
+    home: false,
+    badge: true,
+    background: true,
+    commands: [],
+    settings: [
+      {
+        key: "badgeMode",
+        kind: "select",
+        label: "Formato etichetta sulla card",
+        help: "Scegli se mostrare il livello ProtonDB, lo stato Steam Deck o entrambi sulle copertine.",
+        default: "both",
+        options: [
+          { value: "both", label: "Livello + Deck" },
+          { value: "tier", label: "Solo livello ProtonDB" },
+          { value: "deck", label: "Solo stato Steam Deck" },
+        ],
+      },
+      {
+        key: "showDeck",
+        kind: "toggle",
+        label: "Controlla stato Steam Deck",
+        help: "Interroga anche la verifica ufficiale Steam Deck di Valve oltre ai report ProtonDB.",
+        default: "true",
+        options: [],
+      },
+      {
+        key: "minConfidence",
+        kind: "select",
+        label: "Affidabilità minima ProtonDB",
+        help: "Nasconde i livelli ProtonDB con pochi report della community.",
+        default: "any",
+        options: [
+          { value: "any", label: "Qualsiasi" },
+          { value: "low", label: "Bassa o superiore" },
+          { value: "good", label: "Buona o forte" },
+          { value: "strong", label: "Solo forte" },
+        ],
+      },
+    ],
+    enabledByDefault: false,
+  },
 ];
 
 export function previewPlugins(states: Record<string, PluginState>): PluginInfo[] {
@@ -372,6 +423,45 @@ function sampleData(pluginId: string, game: DetectedGame): PluginGameData {
             {
               type: "links",
               items: [{ label: "Apri su PCGamingWiki", url: "https://www.pcgamingwiki.com/wiki/Home" }],
+            },
+          ],
+        },
+      ],
+    };
+  }
+  if (pluginId === "protondb") {
+    const steamAppId =
+      game.platform === "steam"
+        ? game.platformAppId
+        : game.steamStoreAppid?.trim() || null;
+    if (!steamAppId || !/^\d+$/.test(steamAppId)) return { sections: [] };
+    const tiers = ["Platinum", "Gold", "Silver"] as const;
+    const tier = roll > 0.65 ? tiers[0] : roll > 0.35 ? tiers[1] : tiers[2];
+    const deck = roll > 0.45 ? "Verified" : "Playable";
+    return {
+      badge: {
+        text: `${tier} · ${deck}`,
+        label: "ProtonDB & Steam Deck",
+        tooltip: `ProtonDB: ${tier} · Steam Deck: ${deck}`,
+      },
+      sections: [
+        {
+          title: "ProtonDB & Steam Deck",
+          blocks: [
+            {
+              type: "stats",
+              items: [
+                { label: "ProtonDB", value: tier },
+                { label: "Affidabilità", value: roll > 0.5 ? "Alta" : "Buona" },
+                { label: "Steam Deck", value: deck },
+              ],
+            },
+            {
+              type: "links",
+              items: [
+                { label: "ProtonDB", url: `https://www.protondb.com/app/${steamAppId}` },
+                { label: "Steam Deck", url: `https://store.steampowered.com/app/${steamAppId}` },
+              ],
             },
           ],
         },

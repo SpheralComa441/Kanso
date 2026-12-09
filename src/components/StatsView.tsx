@@ -1,17 +1,22 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Flame, Calendar, TrendingDown, TrendingUp } from "lucide-react";
 import { useI18n } from "../i18n";
 import { getPlaySessions } from "../lib/backend";
-import { GAME_STATUSES } from "../lib/library";
-import { sourceGroupLabel } from "../lib/platforms";
+import { GAME_STATUSES, genreKey } from "../lib/library";
+import { PLATFORM_ORDER, platformLabel, sourceGroupLabel, sourceOf } from "../lib/platforms";
 import {
-  historyStart,
+  filterSessionsByLibrary,
   niceCeiling,
   secondsWithin,
+  sessionYears,
   summarizeLibrary,
+  summarizeYearStats,
   weeklyBuckets,
+  type DayHeatmapCell,
   type WeekBucket,
+  type YearStatsSummary,
 } from "../lib/stats";
-import type { DetectedGame, PlaySession } from "../types/game";
+import type { DetectedGame, GameSource, PlaySession, ThemeStats } from "../types/game";
 import { STATUS_LABEL_KEYS, StatusIcon } from "./StatusIcon";
 
 const WEEKS = 12;
@@ -19,6 +24,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface StatsViewProps {
   games: DetectedGame[];
+  statsTheme?: ThemeStats;
   onOpenGame: (game: DetectedGame) => void;
   onError: (message: string) => void;
 }
@@ -212,31 +218,218 @@ function WeeklyChart({ buckets }: { buckets: WeekBucket[] }) {
   );
 }
 
+const HEATMAP_OPACITY: Record<number, string> = {
+  1: "28%",
+  2: "52%",
+  3: "76%",
+  4: "100%",
+};
+
+function YearHeatmap({
+  summary,
+  locale,
+}: {
+  summary: YearStatsSummary;
+  locale: string;
+}) {
+  const { t, duration } = useI18n();
+  const monthFormatter = useMemo(
+    () => new Intl.DateTimeFormat(locale, { month: "short" }),
+    [locale]
+  );
+
+  return (
+    <div id="stats-year-heatmap" className="space-y-3">
+      <div className="scroll-area overflow-x-auto pb-1">
+        <div className="min-w-[640px] space-y-1.5">
+          <div
+            className="grid gap-1 text-3xs text-zinc-500"
+            style={{ gridTemplateColumns: `repeat(${summary.weeksCount}, minmax(0, 1fr))` }}
+          >
+            {summary.monthLabels.map((m) => (
+              <span
+                key={`${m.month}-${m.weekIndex}`}
+                style={{ gridColumnStart: m.weekIndex + 1 }}
+                className="overflow-visible whitespace-nowrap"
+              >
+                {monthFormatter.format(new Date(summary.year, m.month, 1))}
+              </span>
+            ))}
+          </div>
+
+          <div
+            role="grid"
+            aria-label={t("stats.heatmapLabel", { year: summary.year })}
+            className="grid grid-rows-7 gap-1"
+            style={{ gridTemplateColumns: `repeat(${summary.weeksCount}, minmax(0, 1fr))` }}
+          >
+            {summary.cells.map((cell: DayHeatmapCell) => {
+              const mins = Math.round(cell.seconds / 60);
+              const tip =
+                cell.seconds > 0
+                  ? `${cell.dateKey} · ${duration(Math.max(1, mins))}`
+                  : `${cell.dateKey} · 0m`;
+              const pct = HEATMAP_OPACITY[cell.level];
+              return (
+                <div
+                  key={cell.dateKey}
+                  role="gridcell"
+                  title={tip}
+                  aria-label={tip}
+                  data-level={cell.level}
+                  style={{
+                    gridColumnStart: cell.weekIndex + 1,
+                    gridRowStart: cell.weekday + 1,
+                    ...(pct
+                      ? {
+                          backgroundColor: `color-mix(in srgb, var(--stats-heatmap-color) ${pct}, transparent)`,
+                        }
+                      : undefined),
+                  }}
+                  className={`aspect-square w-full rounded-[2px] border border-oled-border/40 ${
+                    cell.level === 0 ? "bg-oled-elevated/50" : ""
+                  }`}
+                />
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 text-3xs text-zinc-500">
+        <span>{t("stats.activeDaysCount", { count: summary.activeDays })}</span>
+        <div className="flex items-center gap-1.5">
+          <span>{t("stats.heatmapLess")}</span>
+          {[0, 1, 2, 3, 4].map((lvl) => (
+            <span
+              key={lvl}
+              aria-hidden="true"
+              style={
+                HEATMAP_OPACITY[lvl]
+                  ? {
+                      backgroundColor: `color-mix(in srgb, var(--stats-heatmap-color) ${HEATMAP_OPACITY[lvl]}, transparent)`,
+                    }
+                  : undefined
+              }
+              className={`h-2.5 w-2.5 rounded-[2px] border border-oled-border/40 ${
+                lvl === 0 ? "bg-oled-elevated/50" : ""
+              }`}
+            />
+          ))}
+          <span>{t("stats.heatmapMore")}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Numbers about the library: how much was played, when, of what. */
-export function StatsView({ games, onOpenGame, onError }: StatsViewProps) {
-  const { t, plural, duration, number } = useI18n();
+export function StatsView({ games, statsTheme, onOpenGame, onError }: StatsViewProps) {
+  const { t, plural, duration, number, lang } = useI18n();
   const [sessions, setSessions] = useState<PlaySession[]>([]);
   const [now] = useState(() => Date.now());
+  const themeDefaultRange = statsTheme?.defaultRange ?? "weeks";
+  const lastThemeDefaultRef = useRef(themeDefaultRange);
+  const [range, setRange] = useState<"weeks" | "year">(themeDefaultRange);
+  const [selectedYear, setSelectedYear] = useState<number>(() => new Date(now).getFullYear());
+  const [platformFilter, setPlatformFilter] = useState<GameSource | null>(null);
+  const [genreFilter, setGenreFilter] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (themeDefaultRange !== lastThemeDefaultRef.current) {
+      lastThemeDefaultRef.current = themeDefaultRange;
+      setRange(themeDefaultRange);
+    }
+  }, [themeDefaultRange]);
 
   useEffect(() => {
     let alive = true;
-    // Enough history for the weekly chart, which reaches further back than the 30-day tile
-    getPlaySessions(Math.min(historyStart(WEEKS, now), now - 31 * DAY_MS))
+    // Load all logged sessions so multi-year history, streaks, and YoY comparison work cleanly
+    getPlaySessions(0)
       .then((loaded) => alive && setSessions(loaded))
-      .catch((error) => onError(typeof error === "string" ? error : t("stats.loadError")));
+      .catch((error) => {
+        if (alive) onError(typeof error === "string" ? error : t("stats.loadError"));
+      });
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now]);
 
-  const stats = useMemo(() => summarizeLibrary(games), [games]);
-  const buckets = useMemo(() => weeklyBuckets(sessions, WEEKS, now), [sessions, now]);
+  const platformOptions = useMemo(() => {
+    const present = new Set<GameSource>();
+    for (const g of games) {
+      if (!g.isHidden) present.add(sourceOf(g));
+    }
+    const ordered: GameSource[] = [];
+    for (const p of PLATFORM_ORDER) {
+      if (present.delete(p)) ordered.push(p);
+    }
+    const rest = [...present].sort((a, b) => platformLabel(a, t).localeCompare(platformLabel(b, t), lang));
+    return [...ordered, ...rest];
+  }, [games, lang, t]);
+
+  const genreOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const g of games) {
+      if (g.isHidden) continue;
+      for (const raw of [...g.genres, ...(g.customGenres ?? [])]) {
+        const key = genreKey(raw);
+        if (key && !map.has(key)) map.set(key, raw);
+      }
+    }
+    return [...map.entries()]
+      .map(([key, label]) => ({ key, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, lang));
+  }, [games, lang]);
+
+  const filteredGames = useMemo(() => {
+    if (!platformFilter && !genreFilter) return games;
+    return games.filter((g) => {
+      if (platformFilter && sourceOf(g) !== platformFilter) return false;
+      if (
+        genreFilter &&
+        ![...g.genres, ...(g.customGenres ?? [])].some((raw) => genreKey(raw) === genreFilter)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [games, platformFilter, genreFilter]);
+
+  const filteredSessions = useMemo(
+    () =>
+      filterSessionsByLibrary(sessions, games, {
+        platform: platformFilter,
+        genre: genreFilter,
+      }),
+    [sessions, games, platformFilter, genreFilter]
+  );
+
+  const stats = useMemo(() => summarizeLibrary(filteredGames), [filteredGames]);
+  const buckets = useMemo(() => weeklyBuckets(filteredSessions, WEEKS, now), [filteredSessions, now]);
+  const availableYears = useMemo(
+    () => sessionYears(filteredSessions, now),
+    [filteredSessions, now]
+  );
+  const yearSummary = useMemo(
+    () => summarizeYearStats(filteredSessions, selectedYear, now),
+    [filteredSessions, selectedYear, now]
+  );
+
+  useEffect(() => {
+    if (!availableYears.includes(selectedYear)) {
+      setSelectedYear(availableYears[0] ?? new Date(now).getFullYear());
+    }
+  }, [availableYears, selectedYear, now]);
+
   const last30Minutes = useMemo(
-    () => Math.round(secondsWithin(sessions, now - 30 * DAY_MS, now + DAY_MS) / 60),
-    [sessions, now]
+    () => Math.round(secondsWithin(filteredSessions, now - 30 * DAY_MS, now + DAY_MS) / 60),
+    [filteredSessions, now]
   );
   const hasHistory = buckets.some((bucket) => bucket.seconds > 0);
+  const showStreaks = statsTheme?.showStreaks !== false;
+  const showHeatmap = statsTheme?.showHeatmap !== false;
 
   /** Long times in whole hours, short ones with their minutes. */
   const compact = (minutes: number) =>
@@ -258,11 +451,97 @@ export function StatsView({ games, onOpenGame, onError }: StatsViewProps) {
     },
   ];
 
+  const selectClass =
+    "rounded-md border border-oled-border bg-oled-surface px-2.5 py-1 text-2xs text-zinc-200 transition-colors hover:border-zinc-700 focus:border-accent/60 focus:outline-none";
+
   return (
     <div id="stats-view" className="space-y-4">
-      <header>
-        <h1 className="text-lg font-semibold tracking-tight text-zinc-50">{t("stats.title")}</h1>
-        <p className="mt-0.5 text-xs text-zinc-500">{t("stats.subtitle")}</p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight text-zinc-50">{t("stats.title")}</h1>
+          <p className="mt-0.5 text-xs text-zinc-500">{t("stats.subtitle")}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            id="stats-platform-filter"
+            aria-label={t("stats.filterPlatform")}
+            value={platformFilter ?? ""}
+            onChange={(e) => setPlatformFilter((e.target.value || null) as GameSource | null)}
+            className={selectClass}
+          >
+            <option value="">{t("stats.allPlatforms")}</option>
+            {platformOptions.map((src) => (
+              <option key={src} value={src}>
+                {platformLabel(src, t)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            id="stats-genre-filter"
+            aria-label={t("stats.filterGenre")}
+            value={genreFilter ?? ""}
+            onChange={(e) => setGenreFilter(e.target.value || null)}
+            className={selectClass}
+          >
+            <option value="">{t("stats.allGenres")}</option>
+            {genreOptions.map((g) => (
+              <option key={g.key} value={g.key}>
+                {g.label}
+              </option>
+            ))}
+          </select>
+
+          <div
+            role="group"
+            aria-label={t("stats.rangeToggle")}
+            className="inline-flex rounded-md border border-oled-border bg-oled-surface p-0.5 text-2xs"
+          >
+            <button
+              id="stats-range-weeks"
+              type="button"
+              onClick={() => setRange("weeks")}
+              aria-pressed={range === "weeks"}
+              className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                range === "weeks"
+                  ? "bg-accent text-zinc-950"
+                  : "text-zinc-400 hover:text-zinc-100"
+              }`}
+            >
+              {t("stats.rangeWeeks")}
+            </button>
+            <button
+              id="stats-range-year"
+              type="button"
+              onClick={() => setRange("year")}
+              aria-pressed={range === "year"}
+              className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                range === "year"
+                  ? "bg-accent text-zinc-950"
+                  : "text-zinc-400 hover:text-zinc-100"
+              }`}
+            >
+              {t("stats.rangeYear")}
+            </button>
+          </div>
+
+          {range === "year" && (
+            <select
+              id="stats-year-select"
+              aria-label={t("stats.yearSelect")}
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              className={selectClass}
+            >
+              {availableYears.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
       </header>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -271,7 +550,23 @@ export function StatsView({ games, onOpenGame, onError }: StatsViewProps) {
           label={t("stats.totalHours")}
           value={t("time.hours", { count: number(Math.round(stats.totalMinutes / 60)) })}
         />
-        <StatTile id="stat-last-30" label={t("stats.last30")} value={duration(last30Minutes)} />
+        <StatTile
+          id="stat-last-30"
+          label={range === "year" ? t("stats.yearHours", { year: selectedYear }) : t("stats.last30")}
+          value={
+            range === "year"
+              ? duration(Math.round(yearSummary.totalSeconds / 60))
+              : duration(last30Minutes)
+          }
+          detail={
+            range === "year" && yearSummary.yoyDeltaPercent !== null
+              ? t("stats.yoyDelta", {
+                  delta: `${yearSummary.yoyDeltaPercent > 0 ? "+" : ""}${yearSummary.yoyDeltaPercent}%`,
+                  prevYear: selectedYear - 1,
+                })
+              : undefined
+          }
+        />
         <StatTile
           id="stat-games-played"
           label={t("stats.gamesPlayed")}
@@ -293,19 +588,74 @@ export function StatsView({ games, onOpenGame, onError }: StatsViewProps) {
         />
       </div>
 
-      {stats.totalMinutes === 0 && !hasHistory ? (
+      {range === "year" && showStreaks && (
+        <div id="stats-streaks-row" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="flex items-center gap-3 rounded-xl border border-oled-border bg-oled-surface/50 px-4 py-3">
+            <Flame className="h-4 w-4 shrink-0 text-accent" />
+            <div className="min-w-0">
+              <p className="text-2xs text-zinc-500">{t("stats.currentStreak")}</p>
+              <p className="text-base font-semibold text-zinc-100">
+                {t("stats.daysCount", { count: yearSummary.currentStreak })}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 rounded-xl border border-oled-border bg-oled-surface/50 px-4 py-3">
+            <Calendar className="h-4 w-4 shrink-0 text-accent" />
+            <div className="min-w-0">
+              <p className="text-2xs text-zinc-500">{t("stats.longestStreak")}</p>
+              <p className="text-base font-semibold text-zinc-100">
+                {t("stats.daysCount", { count: yearSummary.longestStreak })}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 rounded-xl border border-oled-border bg-oled-surface/50 px-4 py-3">
+            {yearSummary.yoyDeltaPercent !== null && yearSummary.yoyDeltaPercent < 0 ? (
+              <TrendingDown className="h-4 w-4 shrink-0 text-zinc-400" />
+            ) : yearSummary.yoyDeltaPercent === null && yearSummary.prevYearSeconds < 60 ? (
+              <Calendar className="h-4 w-4 shrink-0 text-zinc-500" />
+            ) : (
+              <TrendingUp className="h-4 w-4 shrink-0 text-accent" />
+            )}
+            <div className="min-w-0">
+              <p className="text-2xs text-zinc-500">
+                {t("stats.vsPrevYear", { prevYear: selectedYear - 1 })}
+              </p>
+              <p className="text-base font-semibold text-zinc-100">
+                {yearSummary.yoyDeltaPercent === null
+                  ? yearSummary.prevYearSeconds >= 60
+                    ? duration(Math.round(yearSummary.prevYearSeconds / 60))
+                    : "—"
+                  : `${yearSummary.yoyDeltaPercent > 0 ? "+" : ""}${yearSummary.yoyDeltaPercent}%`}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {stats.totalMinutes === 0 && !hasHistory && yearSummary.totalSeconds === 0 ? (
         <p className="rounded-xl border border-oled-border bg-oled-surface/40 px-6 py-10 text-center text-sm leading-relaxed text-zinc-400">
           {t("stats.empty")}
         </p>
       ) : (
         <>
-          <Card title={t("stats.activity")} hint={t("stats.activityHint")}>
-            {hasHistory ? (
-              <WeeklyChart buckets={buckets} />
-            ) : (
-              <p className="py-6 text-center text-xs text-zinc-500">{t("stats.noHistory")}</p>
-            )}
-          </Card>
+          {range === "year" ? (
+            showHeatmap && (
+              <Card
+                title={t("stats.heatmapTitle", { year: selectedYear })}
+                hint={t("stats.heatmapHint")}
+              >
+                <YearHeatmap summary={yearSummary} locale={lang} />
+              </Card>
+            )
+          ) : (
+            <Card title={t("stats.activity")} hint={t("stats.activityHint")}>
+              {hasHistory ? (
+                <WeeklyChart buckets={buckets} />
+              ) : (
+                <p className="py-6 text-center text-xs text-zinc-500">{t("stats.noHistory")}</p>
+              )}
+            </Card>
+          )}
 
           <div className="grid items-start gap-4 xl:grid-cols-2">
             {stats.mostPlayed.length > 0 && (

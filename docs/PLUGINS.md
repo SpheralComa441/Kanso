@@ -15,6 +15,7 @@ I plugin ufficiali stanno in [`plugins/`](../plugins/) e sono il miglior punto d
 aggiungere qualcosa alla Home),
 [`steam-news`](../plugins/steam-news/) (una richiesta, un elenco),
 [`steam-reviews`](../plugins/steam-reviews/) (etichetta sulle card),
+[`protondb`](../plugins/protondb/) (compatibilità Linux e Steam Deck),
 [`howlongtobeat`](../plugins/howlongtobeat/) (più richieste, `kanso.storage`),
 [`price-history`](../plugins/price-history/) (impostazioni con chiave API),
 [`itch-library`](../plugins/itch-library/) (una libreria di giochi: quelli dell'account di
@@ -119,8 +120,8 @@ people you have reason to trust.
 | `commands` | Up to 8 entries for the Plugins menu; each `id` is a function under `commands` in `main.js`. |
 | `settings` | Up to 12 values the user edits in *Settings → Plugins*. Types: `text`, `secret` (masked), `toggle` (`"true"`/`"false"`), `select`. |
 
-A plugin must provide `gameDetails`, `home`, or at least one command; any mix of the three is
-fine. A wrong manifest is refused with a message that names the field to fix.
+A plugin must provide `gameDetails`, `home`, `library`, or at least one command; any mix of these
+is fine. A wrong manifest is refused with a message that names the field to fix.
 
 ## `main.js`
 
@@ -180,8 +181,8 @@ when the answer arrived), so plain sequential code is all you need.
   id: "steam:990080",        // stable id inside Kanso
   title: "Hogwarts Legacy",
   cleanTitle: "Hogwarts Legacy",   // without edition suffixes and ® ™, better for searches
-  platform: "steam",         // steam, epic, gog, ea, ubisoft, xbox, Battle.net, standalone,
-                             // or emulator for a game file run by one of the user's emulators
+  platform: "steam",         // steam, epic, gog, ea, ubisoft, xbox, Battle.net, amazon,
+                             // rockstar, riot, hoyoplay, standalone, emulator, or plugin
   steamAppId: "990080",      // Steam store page: the game's own, or the one matched to a game
                              // from another store; null when there is none
   description: "…",          // may be null
@@ -189,6 +190,9 @@ when the answer arrived), so plain sequential code is all you need.
   tags: ["Mondo aperto"],    // Steam community tags
   isFavorite: false,
   installed: true,           // false for a game in the library that is not on disk
+  version: "1.0.2",          // installed client/file version string, or null
+  isFamilyShared: false,     // true for Steam Family Sharing copies
+  launchProfiles: [{ id: "dx12", name: "DX12" }], // profile IDs & display names only
   status: "playing",         // backlog, playing, finished, abandoned, or null
   playtimeMinutes: 754,      // may be null
   lastPlayedAt: 1731000000000, // ms, may be null

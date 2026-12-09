@@ -1,3 +1,4 @@
+pub mod amazon;
 pub mod battlenet;
 pub mod ea;
 pub mod epic;
@@ -5,7 +6,9 @@ pub mod epic_catalog;
 pub mod exe_pick;
 pub mod gog;
 pub mod gog_galaxy;
+pub mod hoyo_riot;
 pub mod registry;
+pub mod rockstar;
 pub mod standalone;
 pub mod steam;
 pub mod steam_licenses;
@@ -71,44 +74,84 @@ pub fn scan_library(
 ) -> (ScanReport, Vec<Emulator>) {
     let mut sources: Vec<SourceScanOutput> = Vec::new();
 
-    if let Some(steam_root) = steam::detect_steam_root() {
-        sources.push(steam::scan_steam_from_root(&steam_root));
+    if !config.is_scanner_disabled("steam") {
+        if let Some(steam_root) = steam::detect_steam_root() {
+            sources.push(steam::scan_steam_from_root(&steam_root));
+        }
     }
-    if let Some(epic_dir) = epic::default_epic_manifests_dir() {
-        sources.push(epic::scan_epic_manifests_dir(&epic_dir));
+    if !config.is_scanner_disabled("epic") {
+        if let Some(epic_dir) = epic::default_epic_manifests_dir() {
+            sources.push(epic::scan_epic_manifests_dir(&epic_dir));
+        }
     }
-    sources.push(gog::scan_gog_installed());
-    sources.push(ubisoft::scan_ubisoft_installed());
-    sources.push(ea::scan_ea_installed());
-    sources.push(battlenet::scan_battlenet_installed());
-    sources.push(xbox::scan_xbox_installed());
+    if !config.is_scanner_disabled("gog") {
+        sources.push(gog::scan_gog_installed());
+    }
+    if !config.is_scanner_disabled("ubisoft") {
+        sources.push(ubisoft::scan_ubisoft_installed());
+    }
+    if !config.is_scanner_disabled("ea") {
+        sources.push(ea::scan_ea_installed());
+    }
+    if !config.is_scanner_disabled("Battle.net") {
+        sources.push(battlenet::scan_battlenet_installed());
+    }
+    if !config.is_scanner_disabled("xbox") {
+        sources.push(xbox::scan_xbox_installed());
+    }
+    if !config.is_scanner_disabled("amazon") {
+        sources.push(amazon::scan_amazon_installed());
+    }
+    if !config.is_scanner_disabled("rockstar") {
+        sources.push(rockstar::scan_rockstar_installed());
+    }
+    if !config.is_scanner_disabled("riot") {
+        sources.push(hoyo_riot::scan_riot_installed());
+    }
+    if !config.is_scanner_disabled("hoyoplay") {
+        sources.push(hoyo_riot::scan_hoyoplay_installed());
+    }
 
     let mut report = merge_scan_sources(sources);
 
     // Custom folders come last so they never duplicate what a store already reported
-    let known_dirs: Vec<String> = report.games.iter().map(|g| g.install_dir.clone()).collect();
-    let mut standalone_out = standalone::scan_custom_folders(&config.custom_folders, &known_dirs);
-    // An emulator kept in a games folder is an emulator, not a game
-    let (emulator_exes, loose_games) = split_off_emulators(std::mem::take(&mut standalone_out.games));
-    // A loose program says its own version; a store's game is given one by its store
-    let mut loose_games = loose_games;
-    for game in &mut loose_games {
-        game.version = game
-            .executable_path
-            .as_deref()
-            .and_then(|exe| crate::pe_version::file_version(std::path::Path::new(exe)))
-            .map(|version| version.short());
+    let mut emulator_exes = Vec::new();
+    if !config.is_scanner_disabled("customFolders") {
+        let known_dirs: Vec<String> = report.games.iter().map(|g| g.install_dir.clone()).collect();
+        let mut standalone_out =
+            standalone::scan_custom_folders(&config.custom_folders, &known_dirs);
+        // An emulator kept in a games folder is an emulator, not a game
+        let (found_emulators, loose_games) =
+            split_off_emulators(std::mem::take(&mut standalone_out.games));
+        emulator_exes = found_emulators;
+        // A loose program says its own version; a store's game is given one by its store
+        let mut loose_games = loose_games;
+        for game in &mut loose_games {
+            game.version = game
+                .executable_path
+                .as_deref()
+                .and_then(|exe| crate::pe_version::file_version(std::path::Path::new(exe)))
+                .map(|version| version.short());
+        }
+        report.games.extend(loose_games);
+        report.warnings.extend(standalone_out.warnings);
     }
-    report.games.extend(loose_games);
-    report.warnings.extend(standalone_out.warnings);
 
-    let places = Places::of_this_pc();
-    let mut found = emulator_exes;
-    found.extend(emulators::find::find(&places, &emulator_search(emulators_file, thorough)));
-    let emulators = emulators::resolve(&config.emulators, &found, &places);
-    let emulated = emulators::scan_games(&emulators);
-    report.games.extend(emulated.games);
-    report.warnings.extend(emulated.warnings);
+    let emulators = if !config.is_scanner_disabled("emulators") {
+        let places = Places::of_this_pc();
+        let mut found = emulator_exes;
+        found.extend(emulators::find::find(
+            &places,
+            &emulator_search(emulators_file, thorough),
+        ));
+        let emulators = emulators::resolve(&config.emulators, &found, &places);
+        let emulated = emulators::scan_games(&emulators);
+        report.games.extend(emulated.games);
+        report.warnings.extend(emulated.warnings);
+        emulators
+    } else {
+        Vec::new()
+    };
 
     sort_games_by_title(&mut report.games);
     (report, emulators)
@@ -144,14 +187,25 @@ fn split_off_emulators(games: Vec<DetectedGame>) -> (Vec<std::path::PathBuf>, Ve
 /// the clients' own local records: no sign-in, no network. Steam is not here: its records
 /// give ids only, and [`crate::owned::sync_steam_library`] asks the store for the rest.
 pub fn read_owned_games_from_clients() -> Vec<crate::owned::OwnedGame> {
+    read_owned_games_from_clients_for(&AppConfig::default())
+}
+
+/// Same as [`read_owned_games_from_clients`], skipping stores in `config.disabled_scanners`.
+pub fn read_owned_games_from_clients_for(config: &AppConfig) -> Vec<crate::owned::OwnedGame> {
     let mut owned = Vec::new();
-    if let Some(path) = epic_catalog::detect_epic_catalog_cache() {
-        owned.extend(epic_catalog::read_owned_epic_games(&path));
+    if !config.is_scanner_disabled("epic") {
+        if let Some(path) = epic_catalog::detect_epic_catalog_cache() {
+            owned.extend(epic_catalog::read_owned_epic_games(&path));
+        }
     }
-    if let Some(path) = gog_galaxy::detect_gog_galaxy_db() {
-        owned.extend(gog_galaxy::read_owned_gog_games(&path));
+    if !config.is_scanner_disabled("gog") {
+        if let Some(path) = gog_galaxy::detect_gog_galaxy_db() {
+            owned.extend(gog_galaxy::read_owned_gog_games(&path));
+        }
     }
-    owned.extend(ubisoft_cache::read_owned_ubisoft_games_of_this_pc());
+    if !config.is_scanner_disabled("ubisoft") {
+        owned.extend(ubisoft_cache::read_owned_ubisoft_games_of_this_pc());
+    }
     owned
 }
 

@@ -5,14 +5,17 @@ import {
   FolderOpen,
   ImagePlus,
   Loader2,
+  Plus,
   Search,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import {
   applySteamGridDbMatch,
   isRunningInTauri,
   pickCoverImageFile,
+  pickDirectoryPath,
   pickExecutableFile,
   resolveCoverUrl,
   searchSteamGridDbGames,
@@ -21,7 +24,7 @@ import {
 } from "../lib/backend";
 import { useI18n } from "../i18n";
 import { platformLabel, sourceOf } from "../lib/platforms";
-import type { DetectedGame, SgdbGameMatch } from "../types/game";
+import type { DetectedGame, LaunchProfile, SgdbGameMatch } from "../types/game";
 
 interface EditGameModalProps {
   game: DetectedGame | null;
@@ -32,13 +35,161 @@ interface EditGameModalProps {
   onOpenSettings: () => void;
 }
 
+const MAX_PROFILES = 8;
+const MAX_ENV_VARS = 24;
+
+const BLOCKED_ENV_KEYS = new Set([
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "LD_AUDIT",
+  "LD_DEBUG",
+  "LD_DYNAMIC_WEAK",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  "DYLD_FALLBACK_LIBRARY_PATH",
+  "GLIBC_TUNABLES",
+  "GCONV_PATH",
+  "HOME",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "PATH",
+  "PATHEXT",
+  "COMSPEC",
+  "SYSTEMROOT",
+  "WINDIR",
+  "IFS",
+  "ENV",
+  "BASH_ENV",
+  "ZDOTDIR",
+  "PROMPT_COMMAND",
+  "SHELL",
+  "NODE_OPTIONS",
+  "PYTHONINSPECT",
+  "PYTHONSTARTUP",
+  "PYTHONPATH",
+  "PYTHONHOME",
+  "PERL5OPT",
+  "PERL5LIB",
+  "RUBYOPT",
+  "RUBYLIB",
+  "JAVA_TOOL_OPTIONS",
+  "_JAVA_OPTIONS",
+  "JDK_JAVA_OPTIONS",
+  "COR_ENABLE_PROFILING",
+  "COR_PROFILER",
+  "COR_PROFILER_PATH",
+  "CORECLR_ENABLE_PROFILING",
+  "CORECLR_PROFILER",
+  "CORECLR_PROFILER_PATH",
+  "DOTNET_STARTUP_HOOKS",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "PROGRAMW6432",
+  "SYSTEMDRIVE",
+  "TEMP",
+  "TMP",
+]);
+
+interface ProfileDraft {
+  id: string;
+  name: string;
+  executablePath: string;
+  args: string;
+  envText: string;
+  workingDir: string;
+}
+
+function formatEnvMap(env: Record<string, string> | undefined): string {
+  if (!env) return "";
+  return Object.entries(env)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n");
+}
+
+function parseEnvLines(raw: string): {
+  env: Record<string, string>;
+  invalidKeys: string[];
+  tooMany: boolean;
+} {
+  const env: Record<string, string> = {};
+  const seenUpper = new Map<string, string>();
+  const invalidKeys: string[] = [];
+  let tooMany = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) {
+      invalidKeys.push(trimmed.slice(0, 32));
+      continue;
+    }
+    const key = trimmed.slice(0, eq).trim();
+    const val = trimmed.slice(eq + 1);
+    if (
+      !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key) ||
+      BLOCKED_ENV_KEYS.has(key.toUpperCase())
+    ) {
+      invalidKeys.push(key);
+      continue;
+    }
+    const upper = key.toUpperCase();
+    const existingKey = seenUpper.get(upper);
+    if (existingKey) {
+      delete env[existingKey];
+    } else if (Object.keys(env).length >= MAX_ENV_VARS) {
+      tooMany = true;
+      continue;
+    }
+    seenUpper.set(upper, key);
+    env[key] = val.slice(0, 1024);
+  }
+  return { env, invalidKeys, tooMany };
+}
+
+function toDrafts(profiles: LaunchProfile[] | undefined): ProfileDraft[] {
+  return (profiles ?? []).slice(0, MAX_PROFILES).map((p) => ({
+    id: p.id,
+    name: p.name,
+    executablePath: p.executablePath ?? "",
+    args: p.args ?? "",
+    envText: formatEnvMap(p.env),
+    workingDir: p.workingDir ?? "",
+  }));
+}
+
+function nextProfileId(name: string, usedIds: readonly string[]): string {
+  const base =
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 36) || "profile";
+  if (!usedIds.includes(base)) return base;
+  let n = 2;
+  while (usedIds.includes(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+}
+
 /** Matches `launch_game_inner`: when Kanso runs `executablePath` instead of `launchUri`. */
 function prefersExecutable(game: DetectedGame): boolean {
   return (
     !game.launchUri ||
-    game.customOverride ||
+    Boolean(game.customLaunch) ||
+    Boolean(game.launchProfiles && game.launchProfiles.length > 0) ||
     Boolean(game.launchArgs?.trim()) ||
-    ((game.platform === "xbox" || game.platform === "Battle.net") && Boolean(game.executablePath))
+    ((game.platform === "xbox" ||
+      game.platform === "Battle.net" ||
+      game.platform === "amazon" ||
+      game.platform === "rockstar" ||
+      game.platform === "riot" ||
+      game.platform === "hoyoplay") &&
+      Boolean(game.executablePath))
   );
 }
 
@@ -56,6 +207,12 @@ export function EditGameModal({
     game && prefersExecutable(game) ? (game.executablePath ?? "") : ""
   );
   const [launchArgs, setLaunchArgs] = useState("");
+  const [profileDrafts, setProfileDrafts] = useState<ProfileDraft[]>(() =>
+    toDrafts(game?.launchProfiles)
+  );
+  const [defaultProfileId, setDefaultProfileId] = useState<string>(
+    () => game?.activeLaunchProfile ?? ""
+  );
   const [genresText, setGenresText] = useState("");
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
@@ -80,6 +237,8 @@ export function EditGameModal({
       setTitle(game.title);
       setExePath(prefersExecutable(game) ? (game.executablePath ?? "") : "");
       setLaunchArgs(game.launchArgs ?? "");
+      setProfileDrafts(toDrafts(game.launchProfiles));
+      setDefaultProfileId(game.activeLaunchProfile ?? "");
       setGenresText(game.genres.join(", "));
       setDescription(game.shortDescription ?? "");
       setNotes(game.notes ?? "");
@@ -198,6 +357,61 @@ export function EditGameModal({
     setIsSaving(true);
     setFeedbackMsg(null);
     try {
+      const cleanTopExe = exePath.trim();
+      if (cleanTopExe.startsWith("\\\\") || cleanTopExe.startsWith("//")) {
+        setFeedbackMsg({ type: "error", text: t("edit.profileUncError") });
+        setIsSaving(false);
+        return;
+      }
+      const parsedProfiles: LaunchProfile[] = [];
+      for (let i = 0; i < profileDrafts.length && i < MAX_PROFILES; i += 1) {
+        const draft = profileDrafts[i];
+        const cleanName = draft.name.trim().slice(0, 48);
+        if (!cleanName) continue;
+        const cleanExe = draft.executablePath.trim();
+        const cleanDir = draft.workingDir.trim();
+        if (cleanExe.startsWith("\\\\") || cleanExe.startsWith("//")) {
+          setFeedbackMsg({ type: "error", text: t("edit.profileUncError") });
+          setIsSaving(false);
+          return;
+        }
+        if (cleanDir.startsWith("\\\\") || cleanDir.startsWith("//")) {
+          setFeedbackMsg({ type: "error", text: t("edit.profileUncError") });
+          setIsSaving(false);
+          return;
+        }
+        const { env, invalidKeys, tooMany } = parseEnvLines(draft.envText);
+        if (invalidKeys.length > 0) {
+          setFeedbackMsg({
+            type: "error",
+            text: t("edit.profileEnvError", { keys: invalidKeys.join(", ") }),
+          });
+          setIsSaving(false);
+          return;
+        }
+        if (tooMany) {
+          setFeedbackMsg({
+            type: "error",
+            text: t("edit.profileEnvLimitError", { max: MAX_ENV_VARS }),
+          });
+          setIsSaving(false);
+          return;
+        }
+        parsedProfiles.push({
+          id: draft.id,
+          name: cleanName,
+          executablePath: cleanExe ? cleanExe.slice(0, 520) : null,
+          args: draft.args.trim() ? draft.args.trim().slice(0, 400) : null,
+          env,
+          workingDir: cleanDir ? cleanDir.slice(0, 520) : null,
+        });
+      }
+
+      const validDefault =
+        defaultProfileId && parsedProfiles.some((p) => p.id === defaultProfileId)
+          ? defaultProfileId
+          : "";
+
       const parsedGenres = genresText
         .split(",")
         .map((g) => g.trim())
@@ -206,11 +420,13 @@ export function EditGameModal({
       const updated = await updateGameDetails({
         id: game.id,
         title: title.trim() || game.title,
-        executablePath: exePath.trim() || null,
+        executablePath: cleanTopExe || null,
         shortDescription: description.trim() || null,
         genres: parsedGenres,
         notes,
         launchArgs,
+        launchProfiles: parsedProfiles,
+        activeLaunchProfile: validDefault,
       });
       onGameUpdated(updated);
       onClose();
@@ -589,6 +805,218 @@ export function EditGameModal({
                 placeholder={t("edit.notesPlaceholder")}
                 className="w-full resize-y rounded-lg border border-oled-border bg-oled-bg px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
               />
+            </div>
+
+            {/* Per-game Launch Profiles (up to 8) */}
+            <div className="space-y-2.5 border-t border-oled-border/60 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="block text-xs font-medium text-zinc-200">
+                    {t("edit.launchProfiles")} ({profileDrafts.length}/{MAX_PROFILES})
+                  </span>
+                  <p className="text-2xs text-zinc-500">{t("edit.launchProfilesHelp")}</p>
+                </div>
+                <button
+                  id="edit-add-launch-profile-button"
+                  type="button"
+                  disabled={profileDrafts.length >= MAX_PROFILES}
+                  onClick={() => {
+                    const defaultName = t("edit.profileDefaultName", {
+                      index: profileDrafts.length + 1,
+                    });
+                    const id = nextProfileId(
+                      defaultName,
+                      profileDrafts.map((p) => p.id)
+                    );
+                    setProfileDrafts((prev) => [
+                      ...prev,
+                      {
+                        id,
+                        name: defaultName,
+                        executablePath: "",
+                        args: "",
+                        envText: "",
+                        workingDir: "",
+                      },
+                    ]);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-oled-border bg-oled-elevated px-2.5 py-1 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5 text-accent" />
+                  <span>{t("edit.addLaunchProfile")}</span>
+                </button>
+              </div>
+
+              {profileDrafts.length > 0 && (
+                <div className="space-y-2.5">
+                  <label className="flex items-center gap-2 text-2xs text-zinc-400">
+                    <input
+                      type="radio"
+                      name="default-launch-profile"
+                      checked={!defaultProfileId}
+                      onChange={() => setDefaultProfileId("")}
+                      className="accent-accent"
+                    />
+                    <span>{t("edit.profileDefaultStandard")}</span>
+                  </label>
+
+                  {profileDrafts.map((profile, idx) => (
+                    <div
+                      key={profile.id}
+                      data-launch-profile={profile.id}
+                      className="space-y-2 rounded-lg border border-oled-border bg-oled-bg/70 p-3"
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="radio"
+                          name="default-launch-profile"
+                          checked={defaultProfileId === profile.id}
+                          onChange={() => setDefaultProfileId(profile.id)}
+                          aria-label={t("edit.profileSetDefault")}
+                          title={t("edit.profileSetDefault")}
+                          className="shrink-0 accent-accent"
+                        />
+                        <input
+                          type="text"
+                          maxLength={48}
+                          value={profile.name}
+                          onChange={(e) =>
+                            setProfileDrafts((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, name: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder={t("edit.profileNamePlaceholder")}
+                          aria-label={t("edit.profileNamePlaceholder")}
+                          className="min-w-0 flex-1 rounded-md border border-oled-border bg-oled-surface px-2.5 py-1 text-xs font-medium text-zinc-100 focus:border-accent/60 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (defaultProfileId === profile.id) setDefaultProfileId("");
+                            setProfileDrafts((prev) => prev.filter((_, i) => i !== idx));
+                          }}
+                          aria-label={t("common.delete")}
+                          title={t("common.delete")}
+                          className="rounded p-1 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={520}
+                            value={profile.executablePath}
+                            onChange={(e) =>
+                              setProfileDrafts((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, executablePath: e.target.value } : item
+                                )
+                              )
+                            }
+                            placeholder={t("edit.profileExePlaceholder")}
+                            className="min-w-0 flex-1 rounded-md border border-oled-border bg-oled-surface px-2 py-1 font-mono text-2xs text-zinc-200 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+                          />
+                          {isRunningInTauri() && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void pickExecutableFile().then((picked) => {
+                                  if (picked) {
+                                    setProfileDrafts((prev) =>
+                                      prev.map((item, i) =>
+                                        i === idx ? { ...item, executablePath: picked } : item
+                                      )
+                                    );
+                                  }
+                                })
+                              }
+                              title={t("common.browse")}
+                              aria-label={t("common.browse")}
+                              className="shrink-0 rounded-md border border-oled-border bg-oled-elevated px-2 py-1 text-zinc-300 hover:border-zinc-600"
+                            >
+                              <FolderOpen className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={520}
+                            value={profile.workingDir}
+                            onChange={(e) =>
+                              setProfileDrafts((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, workingDir: e.target.value } : item
+                                )
+                              )
+                            }
+                            placeholder={t("edit.profileWorkDirPlaceholder")}
+                            className="min-w-0 flex-1 rounded-md border border-oled-border bg-oled-surface px-2 py-1 font-mono text-2xs text-zinc-200 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+                          />
+                          {isRunningInTauri() && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void pickDirectoryPath(profile.workingDir || game.installDir).then(
+                                  (picked) => {
+                                    if (picked) {
+                                      setProfileDrafts((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, workingDir: picked } : item
+                                        )
+                                      );
+                                    }
+                                  }
+                                )
+                              }
+                              title={t("common.browse")}
+                              aria-label={t("common.browse")}
+                              className="shrink-0 rounded-md border border-oled-border bg-oled-elevated px-2 py-1 text-zinc-300 hover:border-zinc-600"
+                            >
+                              <FolderOpen className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <input
+                        type="text"
+                        maxLength={400}
+                        value={profile.args}
+                        onChange={(e) =>
+                          setProfileDrafts((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, args: e.target.value } : item
+                            )
+                          )
+                        }
+                        placeholder={t("edit.profileArgsPlaceholder")}
+                        className="w-full rounded-md border border-oled-border bg-oled-surface px-2 py-1 font-mono text-2xs text-zinc-200 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+                      />
+
+                      <textarea
+                        rows={2}
+                        value={profile.envText}
+                        onChange={(e) =>
+                          setProfileDrafts((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, envText: e.target.value } : item
+                            )
+                          )
+                        }
+                        placeholder={t("edit.profileEnvPlaceholder")}
+                        className="w-full resize-y rounded-md border border-oled-border bg-oled-surface px-2 py-1 font-mono text-2xs text-zinc-200 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </form>
         </div>

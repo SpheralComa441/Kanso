@@ -23,6 +23,31 @@ pub enum GamePlatform {
         alias = "BattleNet"
     )]
     BattleNet,
+    #[serde(
+        rename = "amazon",
+        alias = "Amazon",
+        alias = "amazon games",
+        alias = "Amazon Games"
+    )]
+    Amazon,
+    #[serde(
+        rename = "rockstar",
+        alias = "Rockstar",
+        alias = "rockstar games",
+        alias = "Rockstar Games"
+    )]
+    Rockstar,
+    #[serde(
+        rename = "riot",
+        alias = "Riot",
+        alias = "riot games",
+        alias = "Riot Games",
+        alias = "riot client",
+        alias = "Riot Client"
+    )]
+    Riot,
+    #[serde(rename = "hoyoplay", alias = "HoYoPlay", alias = "hoyo", alias = "HoYo")]
+    HoYoPlay,
     #[serde(rename = "standalone", alias = "Standalone", alias = "locale")]
     Standalone,
     /// A game file (a ROM, a disc image) that one of the user's emulators runs. The emulator
@@ -46,6 +71,10 @@ impl GamePlatform {
             GamePlatform::Ubisoft => "ubisoft",
             GamePlatform::Xbox => "xbox",
             GamePlatform::BattleNet => "Battle.net",
+            GamePlatform::Amazon => "amazon",
+            GamePlatform::Rockstar => "rockstar",
+            GamePlatform::Riot => "riot",
+            GamePlatform::HoYoPlay => "hoyoplay",
             GamePlatform::Standalone => "standalone",
             GamePlatform::Emulator => "emulator",
             GamePlatform::Plugin => "plugin",
@@ -58,6 +87,20 @@ impl GamePlatform {
         if trimmed.eq_ignore_ascii_case("battlenet") {
             return Some(GamePlatform::BattleNet);
         }
+        if trimmed.eq_ignore_ascii_case("amazon games") {
+            return Some(GamePlatform::Amazon);
+        }
+        if trimmed.eq_ignore_ascii_case("rockstar games") {
+            return Some(GamePlatform::Rockstar);
+        }
+        if trimmed.eq_ignore_ascii_case("riot games")
+            || trimmed.eq_ignore_ascii_case("riot client")
+        {
+            return Some(GamePlatform::Riot);
+        }
+        if trimmed.eq_ignore_ascii_case("hoyo") {
+            return Some(GamePlatform::HoYoPlay);
+        }
         [
             GamePlatform::Steam,
             GamePlatform::Epic,
@@ -66,6 +109,10 @@ impl GamePlatform {
             GamePlatform::Ubisoft,
             GamePlatform::Xbox,
             GamePlatform::BattleNet,
+            GamePlatform::Amazon,
+            GamePlatform::Rockstar,
+            GamePlatform::Riot,
+            GamePlatform::HoYoPlay,
             GamePlatform::Standalone,
             GamePlatform::Emulator,
             GamePlatform::Plugin,
@@ -179,6 +226,10 @@ pub struct DetectedGame {
     /// Whether the user manually customized fields or selected a specific SteamGridDB entry.
     #[serde(default)]
     pub custom_override: bool,
+    /// Whether the user explicitly customized the executable launch path (separating cover/title
+    /// edits from bypassing store launcher URIs or Riot Client).
+    #[serde(default)]
+    pub custom_launch: bool,
     /// `true` while `title` is only a local best guess (the Steam manifest carried an
     /// `appid_<id>` placeholder instead of the game's name). Metadata sync replaces it with
     /// the official name and clears the flag.
@@ -249,6 +300,12 @@ pub struct DetectedGame {
     /// Optional command-line arguments passed when Kanso spawns the game's executable directly.
     #[serde(default)]
     pub launch_args: Option<String>,
+    /// Saved custom launch configurations (alternative exe, args, env vars, working directory).
+    #[serde(default)]
+    pub launch_profiles: Vec<LaunchProfile>,
+    /// ID of the profile selected by default when launching this game (`None` = standard launch).
+    #[serde(default)]
+    pub active_launch_profile: Option<String>,
     /// Last metadata/cover update timestamp in ms (also used for UI image cache busting).
     #[serde(default)]
     pub updated_at: u64,
@@ -283,6 +340,7 @@ impl DetectedGame {
             is_favorite: false,
             metadata_synced: false,
             custom_override: false,
+            custom_launch: false,
             title_provisional: false,
             app_type: None,
             is_hidden: false,
@@ -303,6 +361,8 @@ impl DetectedGame {
             is_family_shared: false,
             notes: None,
             launch_args: None,
+            launch_profiles: Vec::new(),
+            active_launch_profile: None,
             updated_at: now_timestamp_ms(),
         }
     }
@@ -331,7 +391,13 @@ impl DetectedGame {
             GamePlatform::Ea => Some("origin2://library/open".to_string()),
             GamePlatform::BattleNet => Some("battlenet://".to_string()),
             GamePlatform::Xbox => Some("ms-settings:appsfeatures".to_string()),
-            GamePlatform::Standalone | GamePlatform::Emulator | GamePlatform::Plugin => None,
+            GamePlatform::Amazon
+            | GamePlatform::Rockstar
+            | GamePlatform::Riot
+            | GamePlatform::HoYoPlay
+            | GamePlatform::Standalone
+            | GamePlatform::Emulator
+            | GamePlatform::Plugin => None,
         }
     }
 
@@ -378,7 +444,13 @@ impl DetectedGame {
             // where it is got before. Whoever opens it checks it against the plugin's
             // manifest first ([`crate::plugins::library::is_allowed_address`])
             GamePlatform::Plugin => self.launch_uri.clone().filter(|uri| !uri.trim().is_empty()),
-            GamePlatform::Ea | GamePlatform::Standalone | GamePlatform::Emulator => None,
+            GamePlatform::Ea
+            | GamePlatform::Amazon
+            | GamePlatform::Rockstar
+            | GamePlatform::Riot
+            | GamePlatform::HoYoPlay
+            | GamePlatform::Standalone
+            | GamePlatform::Emulator => None,
         }
     }
 
@@ -407,9 +479,252 @@ pub struct SgdbGameMatch {
     pub types: Vec<String>,
 }
 
+/// Maximum number of saved custom launch profiles allowed per game.
+pub const MAX_LAUNCH_PROFILES: usize = 8;
+/// Longest display name allowed on a launch profile (in Unicode scalar values).
+pub const MAX_LAUNCH_PROFILE_NAME_CHARS: usize = 48;
+/// Maximum number of custom environment variable overrides per launch profile.
+pub const MAX_LAUNCH_PROFILE_ENV_VARS: usize = 24;
+/// Longest environment variable key or value stored on a launch profile.
+const MAX_ENV_KEY_CHARS: usize = 64;
+const MAX_ENV_VAL_CHARS: usize = 512;
+
+/// Validates that a `launch_uri` matches an expected launcher scheme for `platform`.
+/// Never allows arbitrary execution schemes like `file:`, `ms-msdt:`, or `javascript:`.
+pub fn sanitize_launch_uri(platform: &GamePlatform, raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty() || trimmed.len() > 1024 || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let allowed = match platform {
+        GamePlatform::Steam => lower.starts_with("steam://"),
+        GamePlatform::Epic => lower.starts_with("com.epicgames.launcher://"),
+        GamePlatform::Gog => lower.starts_with("goggalaxy://"),
+        GamePlatform::Ea => {
+            lower.starts_with("origin://")
+                || lower.starts_with("origin2://")
+                || lower.starts_with("link2ea://")
+        }
+        GamePlatform::Ubisoft => lower.starts_with("uplay://"),
+        GamePlatform::Xbox => {
+            lower.starts_with("msxbox://") || lower.starts_with("ms-windows-store://")
+        }
+        GamePlatform::BattleNet => lower.starts_with("battlenet://"),
+        GamePlatform::Plugin => lower.starts_with("https://") || lower.starts_with("http://"),
+        GamePlatform::Standalone
+        | GamePlatform::Amazon
+        | GamePlatform::Rockstar
+        | GamePlatform::Riot
+        | GamePlatform::HoYoPlay
+        | GamePlatform::Emulator => false,
+    };
+    allowed.then(|| trimmed.to_string())
+}
+
+/// Returns `true` when `path` is a Windows/POSIX UNC network path (`\\server\share` or `//host`).
+pub fn is_unc_path_str(path: &str) -> bool {
+    let trimmed = path.trim();
+    trimmed.starts_with(r"\\") || trimmed.starts_with("//")
+}
+
+/// A named per-game launch configuration (alternative executable, custom flags, env vars, working directory).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LaunchProfile {
+    pub id: String,
+    pub name: String,
+    pub executable_path: Option<String>,
+    pub args: Option<String>,
+    pub env: std::collections::BTreeMap<String, String>,
+    pub working_dir: Option<String>,
+}
+
+/// Environment variable names blocked from user launch profiles to prevent loader/interpreter hijacking
+/// or breaking system paths.
+const BLOCKED_PROFILE_ENV_KEYS: &[&str] = &[
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "LD_AUDIT",
+    "LD_DEBUG",
+    "LD_DYNAMIC_WEAK",
+    "GLIBC_TUNABLES",
+    "GCONV_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+    "DYLD_FALLBACK_LIBRARY_PATH",
+    "PATH",
+    "PATHEXT",
+    "COMSPEC",
+    "SYSTEMROOT",
+    "WINDIR",
+    "IFS",
+    "ENV",
+    "BASH_ENV",
+    "PROMPT_COMMAND",
+    "SHELL",
+    "NODE_OPTIONS",
+    "PYTHONSTARTUP",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PERL5OPT",
+    "PERL5LIB",
+    "RUBYOPT",
+    "RUBYLIB",
+    "JAVA_TOOL_OPTIONS",
+    "_JAVA_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "COR_PROFILER",
+    "COR_PROFILER_PATH",
+    "CORECLR_PROFILER",
+    "CORECLR_PROFILER_PATH",
+    "DOTNET_STARTUP_HOOKS",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "SYSTEMDRIVE",
+    "TEMP",
+    "TMP",
+];
+
+/// Returns `true` if `key` is a valid, safe environment variable name allowed in launch profiles.
+pub fn is_allowed_profile_env_key(key: &str) -> bool {
+    let trimmed = key.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > MAX_ENV_KEY_CHARS {
+        return false;
+    }
+    let mut chars = trimmed.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return false;
+    }
+    !BLOCKED_PROFILE_ENV_KEYS
+        .iter()
+        .any(|blocked| blocked.eq_ignore_ascii_case(trimmed))
+}
+
+fn sanitize_profile_path(raw: Option<&str>) -> Option<String> {
+    let cleaned: String = raw?
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(520)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() || is_unc_path_str(trimmed) {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn slugify_profile_id(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+        if out.len() >= 40 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "profile".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Validates and normalizes a game's list of [`LaunchProfile`] entries:
+/// - caps at [`MAX_LAUNCH_PROFILES`]
+/// - drops empty names and strips control chars
+/// - rejects UNC paths (`\\...` / `//...`) on `executable_path` and `working_dir`
+/// - enforces safe environment variable keys (blocking loader/shell/system vars)
+/// - guarantees unique non-empty ASCII profile IDs.
+pub fn sanitize_launch_profiles(raw: &[LaunchProfile]) -> Vec<LaunchProfile> {
+    let mut used_ids = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for profile in raw {
+        if out.len() >= MAX_LAUNCH_PROFILES {
+            break;
+        }
+        let clean_name: String = profile
+            .name
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_LAUNCH_PROFILE_NAME_CHARS)
+            .collect();
+        let clean_name = clean_name.trim().to_string();
+        if clean_name.is_empty() {
+            continue;
+        }
+        let base_id = if profile.id.trim().is_empty() {
+            slugify_profile_id(&clean_name)
+        } else {
+            slugify_profile_id(&profile.id)
+        };
+        let mut unique_id = base_id.clone();
+        let mut suffix = 2u32;
+        while !used_ids.insert(unique_id.to_ascii_lowercase()) {
+            unique_id = format!("{base_id}-{suffix}");
+            suffix = suffix.saturating_add(1);
+        }
+        let mut clean_env = std::collections::BTreeMap::new();
+        for (raw_k, raw_v) in &profile.env {
+            if clean_env.len() >= MAX_LAUNCH_PROFILE_ENV_VARS {
+                break;
+            }
+            let key = raw_k.trim();
+            if !is_allowed_profile_env_key(key) {
+                continue;
+            }
+            if clean_env
+                .keys()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(key))
+            {
+                continue;
+            }
+            let val: String = raw_v
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_ENV_VAL_CHARS)
+                .collect();
+            clean_env.insert(key.to_string(), val);
+        }
+        out.push(LaunchProfile {
+            id: unique_id,
+            name: clean_name,
+            executable_path: sanitize_profile_path(profile.executable_path.as_deref()),
+            args: sanitize_launch_args(profile.args.as_deref()),
+            env: clean_env,
+            working_dir: sanitize_profile_path(profile.working_dir.as_deref()),
+        });
+    }
+    out
+}
+
 /// Payload used when manually editing a single game's fields in the UI.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct GameManualUpdate {
     pub id: String,
     pub title: String,
@@ -421,6 +736,10 @@ pub struct GameManualUpdate {
     pub notes: Option<String>,
     #[serde(default)]
     pub launch_args: Option<String>,
+    #[serde(default)]
+    pub launch_profiles: Option<Vec<LaunchProfile>>,
+    #[serde(default)]
+    pub active_launch_profile: Option<String>,
 }
 
 /// Longest personal note stored for a single game (in Unicode scalar values).
@@ -570,5 +889,59 @@ mod tests {
             sanitize_game_notes(Some("  # Build\r\n- Spada\u{0007} +10\r\n- Scudo  ")),
             Some("# Build\n- Spada +10\n- Scudo".to_string())
         );
+    }
+
+    #[test]
+    fn parses_new_windows_platforms_and_aliases() {
+        assert_eq!(GamePlatform::parse("amazon"), Some(GamePlatform::Amazon));
+        assert_eq!(GamePlatform::parse("Amazon Games"), Some(GamePlatform::Amazon));
+        assert_eq!(GamePlatform::parse("rockstar games"), Some(GamePlatform::Rockstar));
+        assert_eq!(GamePlatform::parse("riot"), Some(GamePlatform::Riot));
+        assert_eq!(GamePlatform::parse("Riot Client"), Some(GamePlatform::Riot));
+        assert_eq!(GamePlatform::parse("hoyoplay"), Some(GamePlatform::HoYoPlay));
+        assert_eq!(GamePlatform::parse("HoYo"), Some(GamePlatform::HoYoPlay));
+    }
+
+    #[test]
+    fn sanitizes_launch_profiles_rejecting_unc_and_blocked_env_vars() {
+        let mut bad_env = std::collections::BTreeMap::new();
+        bad_env.insert("LD_PRELOAD".to_string(), "/evil.so".to_string());
+        bad_env.insert("PATH".to_string(), r"C:\evil".to_string());
+        bad_env.insert("DXVK_HUD".to_string(), "fps,devinfo\n".to_string());
+        bad_env.insert("BAD KEY".to_string(), "1".to_string());
+
+        let sanitized = sanitize_launch_profiles(&[
+            LaunchProfile {
+                id: String::new(),
+                name: "   ".to_string(),
+                ..Default::default()
+            },
+            LaunchProfile {
+                id: "Modded".to_string(),
+                name: "Modded DirectX 12".to_string(),
+                executable_path: Some(r"\\server\share\game.exe".to_string()),
+                args: Some("-dx12  \r\n -novid".to_string()),
+                env: bad_env.clone(),
+                working_dir: Some(r"D:\Games\Sub".to_string()),
+            },
+            LaunchProfile {
+                id: "Modded".to_string(),
+                name: "Modded Vulkan".to_string(),
+                executable_path: Some(r"D:\Games\vk.exe".to_string()),
+                args: None,
+                env: bad_env,
+                working_dir: Some("//nas/share/dir".to_string()),
+            },
+        ]);
+
+        assert_eq!(sanitized.len(), 2);
+        assert_eq!(sanitized[0].id, "modded");
+        assert_eq!(sanitized[0].executable_path, None, "UNC exe must be stripped");
+        assert_eq!(sanitized[0].working_dir.as_deref(), Some(r"D:\Games\Sub"));
+        assert_eq!(sanitized[0].args.as_deref(), Some("-dx12   -novid"));
+        assert_eq!(sanitized[0].env.len(), 1);
+        assert_eq!(sanitized[0].env.get("DXVK_HUD").map(String::as_str), Some("fps,devinfo"));
+        assert_eq!(sanitized[1].id, "modded-2");
+        assert_eq!(sanitized[1].working_dir, None, "UNC workingDir must be stripped");
     }
 }

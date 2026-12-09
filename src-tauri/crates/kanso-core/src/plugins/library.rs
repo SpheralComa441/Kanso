@@ -346,8 +346,12 @@ fn is_remote(path: &str) -> bool {
 /// not be made to stay by what its own plugin says about it.
 fn is_kept_for_user(game: &DetectedGame) -> bool {
     game.is_favorite
+        || game.is_hidden
         || game.status.is_some()
         || !game.custom_genres.is_empty()
+        || game.notes.is_some()
+        || game.launch_args.is_some()
+        || !game.launch_profiles.is_empty()
         || game.custom_override
         || game.play_count > 0
 }

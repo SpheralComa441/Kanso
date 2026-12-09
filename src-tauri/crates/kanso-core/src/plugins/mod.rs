@@ -231,6 +231,11 @@ pub fn game_payload(game: &DetectedGame) -> Value {
             merged_genres.push(g.as_str());
         }
     }
+    let profiles: Vec<Value> = game
+        .launch_profiles
+        .iter()
+        .map(|p| json!({ "id": p.id, "name": p.name }))
+        .collect();
     json!({
         "id": game.id,
         "title": game.title,
@@ -242,6 +247,9 @@ pub fn game_payload(game: &DetectedGame) -> Value {
         "tags": game.tags,
         "isFavorite": game.is_favorite,
         "installed": game.is_installed,
+        "version": game.version,
+        "isFamilyShared": game.is_family_shared,
+        "launchProfiles": profiles,
         "status": game.status.map(|status| status.as_str()),
         "playtimeMinutes": game.playtime_minutes,
         "lastPlayedAt": game.last_played_at,
@@ -862,14 +870,37 @@ mod tests {
         portal.achievements_total = Some(50);
         portal.achievements_unlocked = Some(7);
         portal.tags = vec!["Puzzle".to_string()];
+        portal.version = Some("2.1.0".to_string());
+        portal.is_family_shared = true;
+        portal.launch_profiles = vec![crate::models::LaunchProfile {
+            id: "vk".to_string(),
+            name: "Vulkan Mode".to_string(),
+            executable_path: Some(r"C:\Secret\custom-vk.exe".to_string()),
+            args: Some("--secret-token".to_string()),
+            env: std::collections::BTreeMap::from([("SECRET_VAR".to_string(), "1".to_string())]),
+            working_dir: Some(r"C:\SecretDir".to_string()),
+        }];
 
         let payload = game_payload(&portal);
         assert_eq!(payload["steamAppId"], "620");
         assert_eq!(payload["platform"], "epic");
         assert_eq!(payload["status"], "playing");
+        assert_eq!(payload["version"], "2.1.0");
+        assert_eq!(payload["isFamilyShared"], true);
+        assert_eq!(payload["launchProfiles"], json!([{"id": "vk", "name": "Vulkan Mode"}]));
         assert_eq!(payload["achievements"], json!({"unlocked": 7, "total": 50}));
         let text = payload.to_string();
-        for private in ["Secret Folder", "someone", "game.exe", "epicgames.launcher", "internal-name"] {
+        for private in [
+            "Secret Folder",
+            "someone",
+            "game.exe",
+            "epicgames.launcher",
+            "internal-name",
+            "custom-vk.exe",
+            "--secret-token",
+            "SECRET_VAR",
+            "SecretDir",
+        ] {
             assert!(!text.contains(private), "{private} leaked: {text}");
         }
 

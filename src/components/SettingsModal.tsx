@@ -38,6 +38,9 @@ import {
 } from "../i18n";
 import {
   APP_VERSION,
+  DEFAULT_EXPORT_COLUMNS,
+  EXPORT_COLUMNS,
+  SCANNABLE_PLATFORMS,
   deleteTheme,
   exportBackupToFile,
   exportCollectionsToFile,
@@ -46,11 +49,19 @@ import {
   importCollectionsFromFile,
   importThemeFromFile,
   isRunningInTauri,
+  listAutoBackupSnapshots,
+  openAutoBackupFolder,
   openThemesFolder,
   pickCustomFolder,
+  pickDirectoryPath,
+  restoreAutoBackupSnapshot,
+  runAutoBackupNow,
   searchWeatherPlaces,
   DEAL_STORES,
   homePluginPart,
+  withAutoBackup,
+  withDisabledScanners,
+  withExportDefaults,
 } from "../lib/backend";
 import {
   BUILTIN_THEMES,
@@ -65,7 +76,12 @@ import type {
   AccessibilityConfig,
   AnimationsChoice,
   AppConfig,
+  AutoBackupConfig,
+  AutoBackupEntry,
+  BackupImportReport,
   CustomCollection,
+  ExportDefaultsConfig,
+  ExportFormat,
   HomeSection,
   PlaceMatch,
   PluginInfo,
@@ -74,6 +90,7 @@ import type {
   UpdateCheckResult,
 } from "../types/game";
 import { CARD_INFO_CHOICES } from "../lib/cardInfo";
+import { platformLabel } from "../lib/platforms";
 import { DlssSettings } from "./DlssSettings";
 import { KansoMark } from "./KansoMark";
 import { NewsSettings } from "./NewsSettings";
@@ -250,6 +267,29 @@ export function SettingsModal({
   const [hasGamePass, setHasGamePass] = useState(initialConfig.hasGamePass);
   const [gamePassCatalog, setGamePassCatalog] = useState(initialConfig.gamePassCatalog);
   const [collections, setCollections] = useState<CustomCollection[]>(initialConfig.collections);
+  const [disabledScanners, setDisabledScanners] = useState<string[]>(() =>
+    withDisabledScanners(initialConfig.disabledScanners)
+  );
+  const [autoBackup, setAutoBackup] = useState<AutoBackupConfig>(() =>
+    withAutoBackup(initialConfig.autoBackup)
+  );
+  const [autoSnapshots, setAutoSnapshots] = useState<AutoBackupEntry[]>([]);
+  const [isRunningAutoBackup, setIsRunningAutoBackup] = useState(false);
+  const [intervalDraft, setIntervalDraft] = useState<string>(() =>
+    String(withAutoBackup(initialConfig.autoBackup).intervalHours)
+  );
+  const [keepDraft, setKeepDraft] = useState<string>(() =>
+    String(withAutoBackup(initialConfig.autoBackup).maxSnapshots)
+  );
+  const [exportDefaults, setExportDefaults] = useState<ExportDefaultsConfig>(() =>
+    withExportDefaults(initialConfig.exportDefaults)
+  );
+  const [pluginBackgroundFill, setPluginBackgroundFill] = useState<boolean>(
+    initialConfig.pluginBackgroundFill !== false
+  );
+  const [pluginBatchPauseMs, setPluginBatchPauseMs] = useState<number>(
+    initialConfig.pluginBatchPauseMs ?? 850
+  );
   const [pluginStates, setPluginStates] = useState<Record<string, PluginState>>(
     initialConfig.plugins
   );
@@ -291,12 +331,23 @@ export function SettingsModal({
       setHasGamePass(initialConfig.hasGamePass);
       setGamePassCatalog(initialConfig.gamePassCatalog);
       setCollections(initialConfig.collections);
+      setDisabledScanners(withDisabledScanners(initialConfig.disabledScanners));
+      const cleanAutoBackup = withAutoBackup(initialConfig.autoBackup);
+      setAutoBackup(cleanAutoBackup);
+      setIntervalDraft(String(cleanAutoBackup.intervalHours));
+      setKeepDraft(String(cleanAutoBackup.maxSnapshots));
+      setExportDefaults(withExportDefaults(initialConfig.exportDefaults));
+      setPluginBackgroundFill(initialConfig.pluginBackgroundFill !== false);
+      setPluginBatchPauseMs(initialConfig.pluginBatchPauseMs ?? 850);
       setPluginStates(initialConfig.plugins);
       setManualFolderInput("");
       setShowKey(false);
       setErrorMsg(null);
       setThemeNotice(null);
       setLibraryNotice(null);
+      void listAutoBackupSnapshots()
+        .then(setAutoSnapshots)
+        .catch(() => setAutoSnapshots([]));
     }
     // Only when the dialog opens: edits in progress must survive background updates
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -452,47 +503,109 @@ export function SettingsModal({
     }
   };
 
+  const applyRestoredBackupReport = async (report: BackupImportReport) => {
+    const saved = report.config;
+    setApiKey(saved.steamgriddbApiKey);
+    setFolders(saved.customFolders);
+    setMinimizeOnLaunch(saved.minimizeToTrayOnLaunch);
+    if (isLanguageCode(saved.language)) setLanguage(saved.language);
+    setThemeId(saved.themeId);
+    setAccessibility(saved.accessibility);
+    setTrackPlaytime(saved.trackPlaytime);
+    setGamepadNavigation(saved.gamepadNavigation);
+    setExpandGenresOnClick(saved.expandGenresOnClick);
+    setCheckForUpdates(saved.checkForUpdates);
+    setAnimations(saved.animations);
+    setCardInfo(saved.cardInfo);
+    setHiddenSections(saved.hiddenSections);
+    setHome(saved.home);
+    setStore(saved.store);
+    setDlssUpdates(saved.dlssUpdates);
+    setNewsSourcesChosen(saved.newsSources);
+    setNewsFeeds(saved.newsFeeds);
+    setEmulators(saved.emulators);
+    setHasGamePass(saved.hasGamePass);
+    setGamePassCatalog(saved.gamePassCatalog);
+    setCollections(saved.collections);
+    setDisabledScanners(withDisabledScanners(saved.disabledScanners));
+    const restoredAuto = withAutoBackup(saved.autoBackup);
+    setAutoBackup(restoredAuto);
+    setIntervalDraft(String(restoredAuto.intervalHours));
+    setKeepDraft(String(restoredAuto.maxSnapshots));
+    setExportDefaults(withExportDefaults(saved.exportDefaults));
+    setPluginBackgroundFill(saved.pluginBackgroundFill !== false);
+    setPluginBatchPauseMs(saved.pluginBatchPauseMs ?? 850);
+    setPluginStates(saved.plugins);
+    onPreviewTheme(null);
+    onPreviewAccessibility(null);
+    onPreviewAnimations(null);
+    await onBackupImported?.(saved);
+    setLibraryNotice({
+      type: "success",
+      text: t("settings.backupImported", {
+        games: report.gamesImported,
+        sessions: report.sessionsImported,
+        themes: report.themesImported,
+      }),
+    });
+  };
+
   const handleImportBackup = async () => {
     setLibraryNotice(null);
     try {
       const report = await importBackupFromFile();
       if (!report) return;
-      const saved = report.config;
-      setApiKey(saved.steamgriddbApiKey);
-      setFolders(saved.customFolders);
-      setMinimizeOnLaunch(saved.minimizeToTrayOnLaunch);
-      if (isLanguageCode(saved.language)) setLanguage(saved.language);
-      setThemeId(saved.themeId);
-      setAccessibility(saved.accessibility);
-      setTrackPlaytime(saved.trackPlaytime);
-      setGamepadNavigation(saved.gamepadNavigation);
-      setExpandGenresOnClick(saved.expandGenresOnClick);
-      setCheckForUpdates(saved.checkForUpdates);
-      setAnimations(saved.animations);
-      setCardInfo(saved.cardInfo);
-      setHiddenSections(saved.hiddenSections);
-      setHome(saved.home);
-      setStore(saved.store);
-      setDlssUpdates(saved.dlssUpdates);
-      setNewsSourcesChosen(saved.newsSources);
-      setNewsFeeds(saved.newsFeeds);
-      setEmulators(saved.emulators);
-      setHasGamePass(saved.hasGamePass);
-      setGamePassCatalog(saved.gamePassCatalog);
-      setCollections(saved.collections);
-      setPluginStates(saved.plugins);
-      onPreviewTheme(null);
-      onPreviewAccessibility(null);
-      onPreviewAnimations(null);
-      await onBackupImported?.(saved);
-      setLibraryNotice({
-        type: "success",
-        text: t("settings.backupImported", {
-          games: report.gamesImported,
-          sessions: report.sessionsImported,
-          themes: report.themesImported,
-        }),
-      });
+      await applyRestoredBackupReport(report);
+    } catch (err) {
+      reportLibraryError(err);
+    }
+  };
+
+  const handleRunAutoBackupNow = async () => {
+    setLibraryNotice(null);
+    setIsRunningAutoBackup(true);
+    try {
+      const created = await runAutoBackupNow();
+      const updated = await listAutoBackupSnapshots();
+      setAutoSnapshots(updated);
+      if (created) {
+        setLibraryNotice({
+          type: "success",
+          text: t("settings.autoBackupCreated"),
+        });
+      }
+    } catch (err) {
+      reportLibraryError(err);
+    } finally {
+      setIsRunningAutoBackup(false);
+    }
+  };
+
+  const handleRestoreSnapshot = async (path: string) => {
+    setLibraryNotice(null);
+    try {
+      const report = await restoreAutoBackupSnapshot(path);
+      await applyRestoredBackupReport(report);
+    } catch (err) {
+      reportLibraryError(err);
+    }
+  };
+
+  const handlePickAutoBackupDir = async () => {
+    try {
+      const picked = await pickDirectoryPath(autoBackup.customDir);
+      if (picked) {
+        setAutoBackup((prev) => ({ ...prev, customDir: picked }));
+      }
+    } catch (err) {
+      reportLibraryError(err);
+    }
+  };
+
+  const handleOpenAutoBackupDir = async () => {
+    setLibraryNotice(null);
+    try {
+      await openAutoBackupFolder();
     } catch (err) {
       reportLibraryError(err);
     }
@@ -554,6 +667,11 @@ export function SettingsModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanAutoDir = autoBackup.customDir?.trim() ?? "";
+    if (cleanAutoDir.startsWith("\\\\") || cleanAutoDir.startsWith("//")) {
+      setErrorMsg(t("settings.autoBackupUncError"));
+      return;
+    }
     setIsSaving(true);
     setErrorMsg(null);
     try {
@@ -586,6 +704,11 @@ export function SettingsModal({
         collections,
         gamepadNavigation,
         expandGenresOnClick,
+        disabledScanners,
+        autoBackup: withAutoBackup(autoBackup),
+        exportDefaults: withExportDefaults(exportDefaults),
+        pluginBackgroundFill,
+        pluginBatchPauseMs,
       });
       onPreviewTheme(null);
       onPreviewAccessibility(null);
@@ -1619,6 +1742,51 @@ export function SettingsModal({
                 </p>
               </section>
 
+              {/* Active platform / source scanners */}
+              <section id="settings-scanners" className="space-y-2.5 border-t border-oled-border/70 pt-5">
+                <div>
+                  <span className="block text-xs font-medium text-zinc-200">
+                    {t("settings.scannersTitle")}
+                  </span>
+                  <p className="mt-0.5 text-2xs leading-relaxed text-zinc-500">
+                    {t("settings.scannersHelp")}
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                  {SCANNABLE_PLATFORMS.map((scannerId) => {
+                    const checked = !disabledScanners.includes(scannerId);
+                    const label =
+                      scannerId === "emulators"
+                        ? t("sidebar.emulators")
+                        : scannerId === "customFolders"
+                          ? t("settings.folders")
+                          : platformLabel(scannerId, t);
+                    return (
+                      <label
+                        key={scannerId}
+                        htmlFor={`scanner-toggle-${scannerId}`}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-oled-border bg-oled-bg px-3 py-2 text-xs text-zinc-200 transition-colors hover:border-zinc-700"
+                      >
+                        <span className="truncate">{label}</span>
+                        <input
+                          id={`scanner-toggle-${scannerId}`}
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setDisabledScanners((prev) =>
+                              e.target.checked
+                                ? prev.filter((item) => item !== scannerId)
+                                : [...prev, scannerId]
+                            )
+                          }
+                          className="h-3.5 w-3.5 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </section>
+
               {/* SteamGridDB API Key */}
               <section className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -1783,6 +1951,271 @@ export function SettingsModal({
                   </p>
                 )}
               </section>
+
+              {/* Periodic Auto-Backup & Snapshots */}
+              <section id="settings-auto-backup" className="space-y-3 border-t border-oled-border/70 pt-5">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <label htmlFor="auto-backup-enabled-checkbox" className="block text-xs font-medium text-zinc-200">
+                      {t("settings.autoBackupTitle")}
+                    </label>
+                    <p className="mt-0.5 text-2xs leading-relaxed text-zinc-500">
+                      {t("settings.autoBackupHelp")}
+                    </p>
+                  </div>
+                  <input
+                    id="auto-backup-enabled-checkbox"
+                    type="checkbox"
+                    checked={autoBackup.enabled}
+                    onChange={(e) =>
+                      setAutoBackup((prev) => ({ ...prev, enabled: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="space-y-1 text-2xs text-zinc-300">
+                    <span>{t("settings.autoBackupInterval")}</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="auto-backup-interval-input"
+                        type="number"
+                        min={1}
+                        max={2160}
+                        value={intervalDraft}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setIntervalDraft(raw);
+                          const n = Number(raw);
+                          if (raw.trim() && Number.isFinite(n)) {
+                            setAutoBackup((prev) => ({
+                              ...prev,
+                              intervalHours: Math.min(2160, Math.max(1, Math.round(n))),
+                            }));
+                          }
+                        }}
+                        onBlur={() => {
+                          const n = Number(intervalDraft);
+                          const clamped =
+                            intervalDraft.trim() && Number.isFinite(n)
+                              ? Math.min(2160, Math.max(1, Math.round(n)))
+                              : autoBackup.intervalHours;
+                          setAutoBackup((prev) => ({ ...prev, intervalHours: clamped }));
+                          setIntervalDraft(String(clamped));
+                        }}
+                        className="w-24 rounded-md border border-oled-border bg-oled-bg px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-accent/60 focus:outline-none"
+                      />
+                      <span className="text-zinc-500">{t("detail.hoursUnit")}</span>
+                    </div>
+                  </label>
+
+                  <label className="space-y-1 text-2xs text-zinc-300">
+                    <span>{t("settings.autoBackupKeep")}</span>
+                    <input
+                      id="auto-backup-keep-input"
+                      type="number"
+                      min={2}
+                      max={30}
+                      value={keepDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setKeepDraft(raw);
+                        const n = Number(raw);
+                        if (raw.trim() && Number.isFinite(n)) {
+                          setAutoBackup((prev) => ({
+                            ...prev,
+                            maxSnapshots: Math.min(30, Math.max(2, Math.round(n))),
+                          }));
+                        }
+                      }}
+                      onBlur={() => {
+                        const n = Number(keepDraft);
+                        const clamped =
+                          keepDraft.trim() && Number.isFinite(n)
+                            ? Math.min(30, Math.max(2, Math.round(n)))
+                            : autoBackup.maxSnapshots;
+                        setAutoBackup((prev) => ({ ...prev, maxSnapshots: clamped }));
+                        setKeepDraft(String(clamped));
+                      }}
+                      className="block w-24 rounded-md border border-oled-border bg-oled-bg px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-accent/60 focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="block text-2xs text-zinc-300">{t("settings.autoBackupDir")}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id="auto-backup-dir-input"
+                      type="text"
+                      maxLength={520}
+                      value={autoBackup.customDir ?? ""}
+                      onChange={(e) =>
+                        setAutoBackup((prev) => ({
+                          ...prev,
+                          customDir: e.target.value || null,
+                        }))
+                      }
+                      placeholder={t("settings.autoBackupDefaultDir")}
+                      className="min-w-0 flex-1 rounded-lg border border-oled-border bg-oled-bg px-3 py-1.5 font-mono text-2xs text-zinc-200 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+                    />
+                    {isRunningInTauri() && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handlePickAutoBackupDir()}
+                          className={smallButton}
+                        >
+                          <FolderPlus className="h-3.5 w-3.5 text-accent" />
+                          <span>{t("common.browse")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenAutoBackupDir()}
+                          className={smallButton}
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          <span>{t("settings.autoBackupOpenFolder")}</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      id="run-auto-backup-now-button"
+                      type="button"
+                      disabled={isRunningAutoBackup}
+                      onClick={() => void handleRunAutoBackupNow()}
+                      className={smallButton}
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 text-accent ${isRunningAutoBackup ? "animate-spin" : ""}`}
+                      />
+                      <span>{t("settings.autoBackupRunNow")}</span>
+                    </button>
+                  </div>
+                  {(autoBackup.customDir?.trim().startsWith("\\\\") ||
+                    autoBackup.customDir?.trim().startsWith("//")) && (
+                    <p role="alert" className="text-2xs text-red-300">
+                      {t("settings.autoBackupUncError")}
+                    </p>
+                  )}
+                </div>
+
+                {autoSnapshots.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-oled-border bg-oled-bg/50 px-3 py-2.5 text-xs text-zinc-500">
+                    {t("settings.autoBackupEmpty")}
+                  </div>
+                ) : (
+                  <ul className="max-h-40 space-y-1.5 scroll-area overflow-y-auto pr-1">
+                    {autoSnapshots.map((snap) => (
+                      <li
+                        key={snap.path}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-oled-border bg-oled-bg px-3 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="block truncate font-mono text-2xs text-zinc-200">
+                            {snap.fileName}
+                          </span>
+                          <span className="text-3xs text-zinc-500">
+                            {relativePast(snap.createdAt)} · {Math.max(1, Math.round(snap.sizeBytes / 1024))} KB
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleRestoreSnapshot(snap.path)}
+                          className="shrink-0 rounded-md border border-oled-border bg-oled-elevated px-2.5 py-1 text-2xs font-medium text-accent transition-colors hover:border-accent/50"
+                        >
+                          {t("settings.autoBackupRestore")}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              {/* Default Export Settings */}
+              <section id="settings-export-defaults" className="space-y-3 border-t border-oled-border/70 pt-5">
+                <div>
+                  <span className="block text-xs font-medium text-zinc-200">
+                    {t("settings.exportDefaultsTitle")}
+                  </span>
+                  <p className="mt-0.5 text-2xs leading-relaxed text-zinc-500">
+                    {t("settings.exportDefaultsHelp")}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-2 text-2xs text-zinc-300">
+                    <span>{t("settings.exportDefaultFormat")}</span>
+                    <select
+                      id="export-default-format-select"
+                      value={exportDefaults.format}
+                      onChange={(e) =>
+                        setExportDefaults((prev) => ({
+                          ...prev,
+                          format: e.target.value as ExportFormat,
+                        }))
+                      }
+                      className="rounded-md border border-oled-border bg-oled-bg px-2.5 py-1 text-xs text-zinc-100"
+                    >
+                      <option value="markdown">{t("export.fmtMarkdown")}</option>
+                      <option value="csv">{t("export.fmtCsv")}</option>
+                      <option value="json">{t("export.fmtJson")}</option>
+                    </select>
+                  </label>
+
+                  <label className="flex items-center gap-2 text-2xs text-zinc-300">
+                    <input
+                      id="export-share-notes-checkbox"
+                      type="checkbox"
+                      checked={exportDefaults.includeNotesInShare}
+                      onChange={(e) =>
+                        setExportDefaults((prev) => ({
+                          ...prev,
+                          includeNotesInShare: e.target.checked,
+                        }))
+                      }
+                      className="h-3.5 w-3.5 rounded border-zinc-600 bg-oled-surface accent-accent"
+                    />
+                    <span>{t("settings.exportIncludeNotes")}</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {EXPORT_COLUMNS.map((col) => {
+                    const active = exportDefaults.columns.includes(col);
+                    return (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() =>
+                          setExportDefaults((prev) => {
+                            const nextCols = active
+                              ? prev.columns.length > 1
+                                ? prev.columns.filter((c) => c !== col)
+                                : prev.columns
+                              : EXPORT_COLUMNS.filter(
+                                  (known) => known === col || prev.columns.includes(known)
+                                );
+                            return {
+                              ...prev,
+                              columns:
+                                nextCols.length > 0 ? nextCols : [...DEFAULT_EXPORT_COLUMNS],
+                            };
+                          })
+                        }
+                        className={`rounded-full border px-2.5 py-1 text-2xs transition-colors ${
+                          active
+                            ? "border-accent/60 bg-accent/15 font-medium text-accent"
+                            : "border-oled-border bg-oled-bg text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
+                        }`}
+                      >
+                        {t(`export.col.${col}`)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
             </Panel>
 
             <Panel
@@ -1855,6 +2288,10 @@ export function SettingsModal({
                       hidden: current.hidden.filter((entry) => entry !== homePluginPart(id)),
                     }))
                   }
+                  backgroundFill={pluginBackgroundFill}
+                  batchPauseMs={pluginBatchPauseMs}
+                  onBackgroundFillChange={setPluginBackgroundFill}
+                  onBatchPauseMsChange={setPluginBatchPauseMs}
                 />
               </section>
             </Panel>

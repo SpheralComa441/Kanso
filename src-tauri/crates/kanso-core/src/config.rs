@@ -382,8 +382,84 @@ pub const MAX_COLLECTIONS: usize = 32;
 /// Maximum file size accepted when importing a `.kanso-collections.json` file (2 MB).
 const MAX_COLLECTIONS_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
-/// A saved smart collection (dynamic filter + optional sort) stored in `config.json` and
-/// shareable as a standalone `.json` file.
+/// Match combinators for multi-rule smart collections and list filters.
+pub const COLLECTION_MATCH_MODES: [&str; 2] = ["all", "any"];
+
+fn sanitize_collection_platform_list(items: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for raw in items {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let clean = if let Some(plugin_id) = trimmed.strip_prefix("plugin:") {
+            let clean_id = plugin_id.trim().to_ascii_lowercase();
+            is_valid_plugin_id(&clean_id).then(|| format!("plugin:{clean_id}"))
+        } else {
+            crate::models::GamePlatform::parse(trimmed).map(|p| p.as_str().to_string())
+        };
+        if let Some(val) = clean {
+            if seen.insert(val.clone()) {
+                out.push(val);
+            }
+        }
+        if out.len() >= 24 {
+            break;
+        }
+    }
+    out
+}
+
+fn sanitize_collection_string_list(items: &[String], max_len: usize, max_count: usize) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for raw in items {
+        let cleaned: String = raw
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(max_len)
+            .collect();
+        if cleaned.is_empty() {
+            continue;
+        }
+        if seen.insert(cleaned.to_ascii_lowercase()) {
+            out.push(cleaned);
+        }
+        if out.len() >= max_count {
+            break;
+        }
+    }
+    out
+}
+
+fn sanitize_collection_status_list(items: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for raw in items {
+        let trimmed = raw.trim();
+        let norm = if trimmed.eq_ignore_ascii_case("none") {
+            Some("none".to_string())
+        } else {
+            crate::models::GameStatus::parse(trimmed).map(|st| st.as_str().to_string())
+        };
+        if let Some(val) = norm {
+            if seen.insert(val.clone()) {
+                out.push(val);
+            }
+        }
+        if out.len() >= 10 {
+            break;
+        }
+    }
+    out
+}
+
+/// A saved smart collection (dynamic filter + optional boolean rules & sort) stored in
+/// `config.json` and shareable as a standalone `.json` file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CustomCollection {
@@ -405,6 +481,21 @@ pub struct CustomCollection {
     pub query: String,
     /// Optional sort order from [`LIBRARY_SORTS`].
     pub sort: Option<String>,
+    /// `"all"` (AND) or `"any"` (OR) across active rule clauses (`"all"` by default).
+    pub match_mode: String,
+    pub platforms: Vec<String>,
+    pub exclude_platforms: Vec<String>,
+    pub genres: Vec<String>,
+    /// `"any"` or `"all"` across `genres`.
+    pub genres_mode: String,
+    pub tags: Vec<String>,
+    /// `"any"` or `"all"` across `tags`.
+    pub tags_mode: String,
+    pub exclude_statuses: Vec<String>,
+    pub min_playtime_minutes: Option<u32>,
+    pub max_playtime_minutes: Option<u32>,
+    pub never_played: Option<bool>,
+    pub installed: Option<bool>,
 }
 
 impl Default for CustomCollection {
@@ -419,6 +510,18 @@ impl Default for CustomCollection {
             status: None,
             query: String::new(),
             sort: None,
+            match_mode: "all".to_string(),
+            platforms: Vec::new(),
+            exclude_platforms: Vec::new(),
+            genres: Vec::new(),
+            genres_mode: "any".to_string(),
+            tags: Vec::new(),
+            tags_mode: "any".to_string(),
+            exclude_statuses: Vec::new(),
+            min_playtime_minutes: None,
+            max_playtime_minutes: None,
+            never_played: None,
+            installed: None,
         }
     }
 }
@@ -515,6 +618,35 @@ impl CustomCollection {
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| LIBRARY_SORTS.contains(&s.as_str()));
 
+        let match_mode = if self.match_mode.trim().eq_ignore_ascii_case("any") {
+            "any".to_string()
+        } else {
+            "all".to_string()
+        };
+        let platforms = sanitize_collection_platform_list(&self.platforms);
+        let exclude_platforms = sanitize_collection_platform_list(&self.exclude_platforms);
+        let genres = sanitize_collection_string_list(&self.genres, 40, 24);
+        let genres_mode = if self.genres_mode.trim().eq_ignore_ascii_case("all") {
+            "all".to_string()
+        } else {
+            "any".to_string()
+        };
+        let tags = sanitize_collection_string_list(&self.tags, 60, 24);
+        let tags_mode = if self.tags_mode.trim().eq_ignore_ascii_case("all") {
+            "all".to_string()
+        } else {
+            "any".to_string()
+        };
+        let exclude_statuses = sanitize_collection_status_list(&self.exclude_statuses);
+        let mut min_playtime_minutes = self.min_playtime_minutes.map(|m| m.min(60_000_000));
+        let mut max_playtime_minutes = self.max_playtime_minutes.map(|m| m.min(60_000_000));
+        if let (Some(min_m), Some(max_m)) = (min_playtime_minutes, max_playtime_minutes) {
+            if min_m > max_m {
+                min_playtime_minutes = Some(max_m);
+                max_playtime_minutes = Some(min_m);
+            }
+        }
+
         Some(Self {
             id,
             name,
@@ -525,6 +657,18 @@ impl CustomCollection {
             status,
             query,
             sort,
+            match_mode,
+            platforms,
+            exclude_platforms,
+            genres,
+            genres_mode,
+            tags,
+            tags_mode,
+            exclude_statuses,
+            min_playtime_minutes,
+            max_playtime_minutes,
+            never_played: self.never_played,
+            installed: self.installed,
         })
     }
 }
@@ -708,6 +852,133 @@ pub struct AppConfig {
     /// alongside opening the Genres grid. On by default; when turned off in Settings, the
     /// list unfolds only via its chevron button.
     pub expand_genres_on_click: bool,
+    /// Store / source scanner IDs skipped during library scans (from [`SCANNABLE_PLATFORMS`]).
+    pub disabled_scanners: Vec<String>,
+    /// Periodic automated backup snapshot schedule, retention, and optional custom folder.
+    pub auto_backup: AutoBackupConfig,
+    /// Default format, column set, and card privacy options for catalog exports.
+    pub export_defaults: ExportDefaultsConfig,
+    /// Whether enabled plugins automatically populate entries in the background.
+    pub plugin_background_fill: bool,
+    /// Delay in milliseconds between consecutive background plugin queue requests (`150..=10000`).
+    pub plugin_batch_pause_ms: u32,
+}
+
+/// Platform / source IDs that can be individually toggled on or off in Settings → Library.
+pub const SCANNABLE_PLATFORMS: [&str; 13] = [
+    "steam",
+    "epic",
+    "gog",
+    "ubisoft",
+    "ea",
+    "Battle.net",
+    "xbox",
+    "amazon",
+    "rockstar",
+    "riot",
+    "hoyoplay",
+    "emulators",
+    "customFolders",
+];
+
+fn normalize_scanner_id(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if trimmed.eq_ignore_ascii_case("battlenet") {
+        return Some("Battle.net");
+    }
+    if trimmed.eq_ignore_ascii_case("custom_folders") || trimmed.eq_ignore_ascii_case("customfolders") {
+        return Some("customFolders");
+    }
+    SCANNABLE_PLATFORMS
+        .iter()
+        .find(|known| known.eq_ignore_ascii_case(trimmed))
+        .copied()
+}
+
+/// Periodic automated backup settings (`config.json` `"autoBackup"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutoBackupConfig {
+    /// Whether periodic snapshot creation runs automatically on startup / hourly checks.
+    pub enabled: bool,
+    /// Minimum hours between automatic snapshots (`1..=2160`, i.e. 1 hour to 90 days).
+    pub interval_hours: u32,
+    /// Maximum automatic snapshots kept in the folder before oldest ones rotate (`2..=30`).
+    pub max_snapshots: u32,
+    /// Optional custom folder path (`None` uses the default `backups/` subfolder).
+    pub custom_dir: Option<String>,
+}
+
+impl Default for AutoBackupConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_hours: 168,
+            max_snapshots: 5,
+            custom_dir: None,
+        }
+    }
+}
+
+impl AutoBackupConfig {
+    pub fn sanitized(self) -> Self {
+        let custom_dir = self
+            .custom_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| {
+                !p.is_empty()
+                    && !crate::models::is_unc_path_str(p)
+                    && !p.chars().any(char::is_control)
+            })
+            .map(|p| p.chars().take(520).collect());
+        Self {
+            enabled: self.enabled,
+            interval_hours: self.interval_hours.clamp(1, 2160),
+            max_snapshots: self.max_snapshots.clamp(2, 30),
+            custom_dir,
+        }
+    }
+}
+
+/// Default catalog export preferences (`config.json` `"exportDefaults"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExportDefaultsConfig {
+    pub format: String,
+    pub columns: Vec<String>,
+    pub include_notes_in_share: bool,
+}
+
+impl Default for ExportDefaultsConfig {
+    fn default() -> Self {
+        Self {
+            format: crate::export::ExportFormat::Markdown.as_str().to_string(),
+            columns: crate::export::DEFAULT_EXPORT_COLUMNS
+                .iter()
+                .map(|c| (*c).to_string())
+                .collect(),
+            include_notes_in_share: false,
+        }
+    }
+}
+
+impl ExportDefaultsConfig {
+    pub fn sanitized(self) -> Self {
+        let format = crate::export::ExportFormat::parse(&self.format)
+            .unwrap_or(crate::export::ExportFormat::Markdown)
+            .as_str()
+            .to_string();
+        let columns = crate::export::normalize_export_columns(&self.columns)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        Self {
+            format,
+            columns,
+            include_notes_in_share: self.include_notes_in_share,
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -737,6 +1008,11 @@ impl Default for AppConfig {
             collections: Vec::new(),
             gamepad_navigation: true,
             expand_genres_on_click: true,
+            disabled_scanners: Vec::new(),
+            auto_backup: AutoBackupConfig::default(),
+            export_defaults: ExportDefaultsConfig::default(),
+            plugin_background_fill: true,
+            plugin_batch_pause_ms: 850,
         }
     }
 }
@@ -750,6 +1026,18 @@ impl AppConfig {
     /// The configured interface language, if it is one Kanso supports.
     pub fn lang(&self) -> Option<Lang> {
         self.language.as_deref().and_then(Lang::from_code)
+    }
+
+    /// Returns `true` when the given source scanner (`steam`, `amazon`, `customFolders`, ...)
+    /// is disabled by the user in Settings.
+    pub fn is_scanner_disabled(&self, id: &str) -> bool {
+        let Some(canonical) = normalize_scanner_id(id) else {
+            return false;
+        };
+        self.disabled_scanners
+            .iter()
+            .filter_map(|item| normalize_scanner_id(item))
+            .any(|item| item == canonical)
     }
 
     /// Normalizes fields by trimming whitespace and deduplicating custom folder paths.
@@ -839,6 +1127,20 @@ impl AppConfig {
             collections: sanitize_collections(self.collections),
             gamepad_navigation: self.gamepad_navigation,
             expand_genres_on_click: self.expand_genres_on_click,
+            disabled_scanners: SCANNABLE_PLATFORMS
+                .iter()
+                .filter(|known| {
+                    self.disabled_scanners
+                        .iter()
+                        .filter_map(|raw| normalize_scanner_id(raw))
+                        .any(|norm| norm == **known)
+                })
+                .map(|known| known.to_string())
+                .collect(),
+            auto_backup: self.auto_backup.sanitized(),
+            export_defaults: self.export_defaults.sanitized(),
+            plugin_background_fill: self.plugin_background_fill,
+            plugin_batch_pause_ms: self.plugin_batch_pause_ms.clamp(150, 10_000),
             plugins: self
                 .plugins
                 .into_iter()
@@ -1019,6 +1321,7 @@ mod tests {
                     status: Some("backlog".to_string()),
                     query: String::new(),
                     sort: Some("Playtime".to_string()),
+                    ..Default::default()
                 },
                 CustomCollection {
                     name: "   ".to_string(),
@@ -1027,6 +1330,7 @@ mod tests {
             ],
             gamepad_navigation: false,
             expand_genres_on_click: false,
+            ..AppConfig::default()
         };
 
         let saved = input.save_to_file(&cfg_path).expect("save config");
@@ -1227,6 +1531,82 @@ mod tests {
         assert_eq!(bare[0].status.as_deref(), Some("none"));
         assert_eq!(bare[1].platform.as_deref(), Some("plugin:itch-library"));
         assert_eq!(bare[2].platform.as_deref(), Some("Battle.net"));
+    }
+
+    #[test]
+    fn sanitizes_boolean_collections_scanners_auto_backup_and_export_defaults() {
+        let cfg = AppConfig {
+            disabled_scanners: vec![
+                "AMAZON".into(),
+                "battlenet".into(),
+                "custom_folders".into(),
+                "unknown".into(),
+                "amazon".into(),
+            ],
+            auto_backup: AutoBackupConfig {
+                enabled: false,
+                interval_hours: 0,
+                max_snapshots: 99,
+                custom_dir: Some(r"\\nas\share\backups".into()),
+            },
+            export_defaults: ExportDefaultsConfig {
+                format: "CSV".into(),
+                columns: vec!["TITLE".into(), "invalidCol".into(), "playtime".into(), "title".into()],
+                include_notes_in_share: true,
+            },
+            plugin_background_fill: false,
+            plugin_batch_pause_ms: 10,
+            collections: vec![CustomCollection {
+                id: String::new(),
+                name: "Hardcore RPG".into(),
+                match_mode: "ANY".into(),
+                platforms: vec!["Amazon Games".into(), "badPlatform".into()],
+                exclude_platforms: vec!["riot client".into()],
+                genres: vec!["RPG".into(), "rpg".into()],
+                genres_mode: "ALL".into(),
+                tags: vec!["Souls-like".into()],
+                tags_mode: "invalid".into(),
+                exclude_statuses: vec!["Abandoned".into(), "none".into()],
+                min_playtime_minutes: Some(600),
+                max_playtime_minutes: Some(120),
+                never_played: Some(false),
+                installed: Some(true),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+        .sanitized();
+
+        assert_eq!(
+            cfg.disabled_scanners,
+            ["Battle.net", "amazon", "customFolders"]
+        );
+        assert!(cfg.is_scanner_disabled("amazon"));
+        assert!(cfg.is_scanner_disabled("battlenet"));
+        assert!(!cfg.is_scanner_disabled("steam"));
+
+        assert!(!cfg.auto_backup.enabled);
+        assert_eq!(cfg.auto_backup.interval_hours, 1);
+        assert_eq!(cfg.auto_backup.max_snapshots, 30);
+        assert_eq!(cfg.auto_backup.custom_dir, None, "UNC auto-backup path rejected");
+
+        assert_eq!(cfg.export_defaults.format, "csv");
+        assert_eq!(cfg.export_defaults.columns, ["title", "playtime"]);
+        assert!(cfg.export_defaults.include_notes_in_share);
+
+        assert!(!cfg.plugin_background_fill);
+        assert_eq!(cfg.plugin_batch_pause_ms, 150);
+
+        let col = &cfg.collections[0];
+        assert_eq!(col.match_mode, "any");
+        assert_eq!(col.platforms, ["amazon"]);
+        assert_eq!(col.exclude_platforms, ["riot"]);
+        assert_eq!(col.genres, ["RPG"]);
+        assert_eq!(col.genres_mode, "all");
+        assert_eq!(col.tags_mode, "any");
+        assert_eq!(col.exclude_statuses, ["abandoned", "none"]);
+        assert_eq!(col.min_playtime_minutes, Some(120));
+        assert_eq!(col.max_playtime_minutes, Some(600));
     }
 
 }

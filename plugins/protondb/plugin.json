@@ -1,0 +1,123 @@
+{
+  "kansoPlugin": 1,
+  "id": "protondb",
+  "name": {
+    "en": "ProtonDB & Deck",
+    "it": "ProtonDB & Steam Deck",
+    "es": "ProtonDB y Steam Deck",
+    "ru": "ProtonDB и Steam Deck"
+  },
+  "version": "1.0.0",
+  "author": "Kanso",
+  "description": {
+    "en": "Linux compatibility tier from ProtonDB and Steam Deck Verified status for Steam games.",
+    "it": "Livello di compatibilità Linux/Proton da ProtonDB e stato verificato Steam Deck per i giochi Steam.",
+    "es": "Nivel de compatibilidad Linux/Proton de ProtonDB y estado verificado de Steam Deck.",
+    "ru": "Рейтинг совместимости Linux/Proton с ProtonDB и статус проверки Steam Deck."
+  },
+  "homepage": "https://www.protondb.com",
+  "hosts": ["www.protondb.com", "store.steampowered.com"],
+  "provides": { "gameDetails": true, "badge": true, "background": true },
+  "cacheHours": 72,
+  "enabledByDefault": false,
+  "settings": [
+    {
+      "key": "badgeMode",
+      "type": "select",
+      "default": "both",
+      "label": {
+        "en": "Card badge format",
+        "it": "Formato etichetta sulla card",
+        "es": "Formato de etiqueta en la tarjeta",
+        "ru": "Формат метки на карточке"
+      },
+      "help": {
+        "en": "Choose whether cards display the ProtonDB tier, Steam Deck status, or both.",
+        "it": "Scegli se mostrare il livello ProtonDB, lo stato Steam Deck o entrambi sulle copertine.",
+        "es": "Elige si mostrar el nivel de ProtonDB, el estado de Steam Deck o ambos.",
+        "ru": "Выберите, показывать ли рейтинг ProtonDB, статус Steam Deck или оба."
+      },
+      "options": [
+        {
+          "value": "both",
+          "label": {
+            "en": "Tier + Deck",
+            "it": "Livello + Deck",
+            "es": "Nivel + Deck",
+            "ru": "Рейтинг + Deck"
+          }
+        },
+        {
+          "value": "tier",
+          "label": {
+            "en": "ProtonDB tier only",
+            "it": "Solo livello ProtonDB",
+            "es": "Solo nivel ProtonDB",
+            "ru": "Только рейтинг ProtonDB"
+          }
+        },
+        {
+          "value": "deck",
+          "label": {
+            "en": "Steam Deck status only",
+            "it": "Solo stato Steam Deck",
+            "es": "Solo estado Steam Deck",
+            "ru": "Только статус Steam Deck"
+          }
+        }
+      ]
+    },
+    {
+      "key": "showDeck",
+      "type": "toggle",
+      "default": "true",
+      "label": {
+        "en": "Check Steam Deck status",
+        "it": "Controlla stato Steam Deck",
+        "es": "Comprobar estado en Steam Deck",
+        "ru": "Проверять статус Steam Deck"
+      },
+      "help": {
+        "en": "Queries Valve's official Steam Deck Verified rating in addition to ProtonDB reports.",
+        "it": "Interroga anche la verifica ufficiale Steam Deck di Valve oltre ai report ProtonDB.",
+        "es": "Consulta también la clasificación oficial Steam Deck Verified de Valve.",
+        "ru": "Дополнительно запрашивает официальный статус совместимости со Steam Deck."
+      }
+    },
+    {
+      "key": "minConfidence",
+      "type": "select",
+      "default": "any",
+      "label": {
+        "en": "Minimum ProtonDB confidence",
+        "it": "Affidabilità minima ProtonDB",
+        "es": "Confianza mínima de ProtonDB",
+        "ru": "Мин. достоверность ProtonDB"
+      },
+      "help": {
+        "en": "Hide low-sample ProtonDB tiers when too few community reports exist.",
+        "it": "Nasconde i livelli ProtonDB con pochi report della community.",
+        "es": "Oculta los niveles de ProtonDB con pocos informes.",
+        "ru": "Скрывает оценки ProtonDB при слишком малом числе отчётов."
+      },
+      "options": [
+        {
+          "value": "any",
+          "label": { "en": "Any", "it": "Qualsiasi", "es": "Cualquiera", "ru": "Любая" }
+        },
+        {
+          "value": "low",
+          "label": { "en": "Low or higher", "it": "Bassa o superiore", "es": "Baja o superior", "ru": "Низкая и выше" }
+        },
+        {
+          "value": "good",
+          "label": { "en": "Good or strong", "it": "Buona o forte", "es": "Buena o alta", "ru": "Хорошая и высокая" }
+        },
+        {
+          "value": "strong",
+          "label": { "en": "Strong only", "it": "Solo forte", "es": "Solo alta", "ru": "Только высокая" }
+        }
+      ]
+    }
+  ]
+}

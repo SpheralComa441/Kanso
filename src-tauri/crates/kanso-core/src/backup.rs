@@ -5,13 +5,14 @@
 //! preserves any API keys and local folders already configured on the target machine.
 
 use crate::cleaner::clean_game_title;
-use crate::config::{sanitize_collections, AppConfig};
+use crate::config::{sanitize_collections, AppConfig, AutoBackupConfig};
 use crate::db::LibraryDb;
 use crate::i18n::{Lang, T};
 use crate::metadata::{canonical_genre_key, dedup_custom_genres_against, translate_genre};
 use crate::models::{
-    now_timestamp_ms, sanitize_game_notes, sanitize_launch_args, DetectedGame, GamePlatform,
-    PlaySession,
+    is_unc_path_str, now_timestamp_ms, sanitize_game_notes, sanitize_launch_args,
+    sanitize_launch_profiles, sanitize_launch_uri, DetectedGame, GamePlatform, PlaySession,
+    MAX_LAUNCH_PROFILES,
 };
 use crate::store::LibraryStore;
 use crate::theme::{list_user_themes, save_user_theme, Theme};
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Current `.kanso-backup.json` schema version.
 pub const BACKUP_FORMAT_VERSION: u32 = 1;
@@ -39,6 +40,12 @@ pub struct BackupSummary {
     pub sessions_count: usize,
     pub themes_count: usize,
     pub collections_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct BackupSnapshotData {
+    pub games: Vec<DetectedGame>,
+    pub play_sessions: Vec<PlaySession>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,8 +77,7 @@ struct KansoBackupFile {
 }
 
 fn is_unc_path(path: &Path) -> bool {
-    let raw = path.to_string_lossy();
-    raw.starts_with(r"\\") || raw.starts_with("//")
+    is_unc_path_str(&path.to_string_lossy())
 }
 
 fn looks_like_secret_key_name(key: &str) -> bool {
@@ -110,15 +116,69 @@ fn portable_game_snapshot(mut game: DetectedGame) -> DetectedGame {
     }
     game.notes = sanitize_game_notes(game.notes.as_deref());
     game.launch_args = sanitize_launch_args(game.launch_args.as_deref());
+    game.launch_profiles = sanitize_launch_profiles(&game.launch_profiles);
+    game.launch_uri = sanitize_launch_uri(&game.platform, game.launch_uri.as_deref());
+    if let Some(active) = game.active_launch_profile.as_deref() {
+        game.active_launch_profile = game
+            .launch_profiles
+            .iter()
+            .find(|p| p.id.eq_ignore_ascii_case(active))
+            .map(|p| p.id.clone());
+    }
     game
 }
 
-/// Writes a complete, secret-free `.kanso-backup.json` snapshot to `dest`.
-pub fn export_backup_file(
+/// Reads all portable backup records from `db` so the DB mutex can be released immediately
+/// before theme discovery, JSON serialization, and disk writes.
+pub fn collect_backup_snapshot(db: &LibraryDb) -> Result<BackupSnapshotData, String> {
+    let games = db
+        .load_games()?
+        .into_iter()
+        .map(portable_game_snapshot)
+        .collect();
+    let play_sessions = db.load_play_sessions(0)?;
+    Ok(BackupSnapshotData {
+        games,
+        play_sessions,
+    })
+}
+
+fn write_backup_file_atomic(dest: &Path, serialized: &str) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| {
+                format!("{} {}: {e}", T::CannotCreateFolder.s(), parent.display())
+            })?;
+        }
+    }
+    let tmp = dest.with_extension("json.tmp");
+    if let Err(err) = fs::write(&tmp, format!("{serialized}\n")) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{} {}: {err}", T::CannotSave.s(), dest.display()));
+    }
+    if let Err(first_err) = fs::rename(&tmp, dest) {
+        if dest.exists() {
+            let _ = fs::remove_file(dest);
+            if fs::rename(&tmp, dest).is_ok() {
+                return Ok(());
+            }
+        }
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "{} {}: {first_err}",
+            T::CannotSave.s(),
+            dest.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Writes a previously collected [`BackupSnapshotData`] cleanly without holding a DB lock.
+pub fn export_backup_snapshot(
     dest: &Path,
     app_version: &str,
     config: &AppConfig,
-    db: &LibraryDb,
+    snapshot: &BackupSnapshotData,
     themes_dir: &Path,
     secret_plugin_keys: &BTreeSet<(String, String)>,
 ) -> Result<BackupSummary, String> {
@@ -133,22 +193,21 @@ pub fn export_backup_file(
     let clean_config = strip_config_secrets(config, secret_plugin_keys);
     let collections_count = clean_config.collections.len();
 
-    let games: Vec<DetectedGame> = db
-        .load_games()?
-        .into_iter()
-        .map(portable_game_snapshot)
-        .collect();
-    let play_sessions = db.load_play_sessions(0)?;
-
     let (installed_themes, _) = list_user_themes(themes_dir);
     let themes: Vec<Value> = installed_themes
         .iter()
-        .filter_map(|theme| serde_json::from_str::<Value>(&theme.to_json()).ok())
+        .filter_map(|theme| {
+            let mut val = serde_json::from_str::<Value>(&theme.to_json()).ok()?;
+            if let Some(obj) = val.as_object_mut() {
+                obj.insert("id".to_string(), Value::String(theme.id.clone()));
+            }
+            Some(val)
+        })
         .collect();
 
     let summary = BackupSummary {
-        games_count: games.len(),
-        sessions_count: play_sessions.len(),
+        games_count: snapshot.games.len(),
+        sessions_count: snapshot.play_sessions.len(),
         themes_count: themes.len(),
         collections_count,
     };
@@ -158,27 +217,35 @@ pub fn export_backup_file(
         created_at: now_timestamp_ms(),
         app_version: app_version.trim().chars().take(32).collect(),
         config: clean_config,
-        games,
-        play_sessions,
+        games: snapshot.games.clone(),
+        play_sessions: snapshot.play_sessions.clone(),
         themes,
     };
 
-    if let Some(parent) = dest.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| {
-                format!("{} {}: {e}", T::CannotCreateFolder.s(), parent.display())
-            })?;
-        }
-    }
-
     let serialized = serde_json::to_string_pretty(&payload)
         .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))?;
-    let tmp = dest.with_extension("json.tmp");
-    fs::write(&tmp, format!("{serialized}\n"))
-        .and_then(|()| fs::rename(&tmp, dest))
-        .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))?;
-
+    write_backup_file_atomic(dest, &serialized)?;
     Ok(summary)
+}
+
+/// Writes a complete, secret-free `.kanso-backup.json` snapshot to `dest`.
+pub fn export_backup_file(
+    dest: &Path,
+    app_version: &str,
+    config: &AppConfig,
+    db: &LibraryDb,
+    themes_dir: &Path,
+    secret_plugin_keys: &BTreeSet<(String, String)>,
+) -> Result<BackupSummary, String> {
+    let snapshot = collect_backup_snapshot(db)?;
+    export_backup_snapshot(
+        dest,
+        app_version,
+        config,
+        &snapshot,
+        themes_dir,
+        secret_plugin_keys,
+    )
 }
 
 fn merge_custom_genres(
@@ -242,7 +309,8 @@ pub fn import_backup_file(
         ));
     }
 
-    // 1. Restore user themes first so `config.theme_id` resolves cleanly
+    // 1. Restore user themes first so `config.theme_id` resolves cleanly without creating duplicates
+    let mut known_themes = list_user_themes(themes_dir).0;
     let mut themes_imported = 0usize;
     for entry in parsed.themes.iter().take(MAX_BACKUP_THEMES) {
         let Ok(theme_json) = serde_json::to_string(entry) else {
@@ -251,8 +319,36 @@ pub fn import_backup_file(
         let Ok(theme) = Theme::from_json(&theme_json) else {
             continue;
         };
-        if save_user_theme(themes_dir, &theme, None).is_ok() {
+        let raw_id = entry
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let existing_id = known_themes
+            .iter()
+            .find(|existing| {
+                raw_id.is_some_and(|rid| existing.id.eq_ignore_ascii_case(rid))
+                    || existing.name.eq_ignore_ascii_case(&theme.name)
+            })
+            .map(|existing| existing.id.clone());
+        let safe_incoming_id = raw_id
+            .map(|s| s.to_ascii_lowercase())
+            .filter(|s| {
+                !s.is_empty()
+                    && s.len() <= 64
+                    && !s.starts_with('-')
+                    && !s.ends_with('-')
+                    && s.chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            });
+        let replace_target = existing_id.or(safe_incoming_id);
+        if let Ok(saved) = save_user_theme(themes_dir, &theme, replace_target.as_deref()) {
             themes_imported += 1;
+            if let Some(pos) = known_themes.iter().position(|t| t.id == saved.id) {
+                known_themes[pos] = saved;
+            } else {
+                known_themes.push(saved);
+            }
         }
     }
 
@@ -261,6 +357,19 @@ pub fn import_backup_file(
     let mut merged_config = parsed.config.sanitized();
     if merged_config.steamgriddb_api_key.is_empty() && !local_config.steamgriddb_api_key.is_empty() {
         merged_config.steamgriddb_api_key = local_config.steamgriddb_api_key.clone();
+    }
+    match merged_config.auto_backup.custom_dir.as_deref() {
+        Some(incoming_dir) => {
+            let p = Path::new(incoming_dir);
+            if is_unc_path_str(incoming_dir) || !p.is_absolute() || !p.exists() {
+                merged_config.auto_backup.custom_dir = local_config.auto_backup.custom_dir.clone();
+            }
+        }
+        None => {
+            if local_config.auto_backup.custom_dir.is_some() {
+                merged_config.auto_backup.custom_dir = local_config.auto_backup.custom_dir.clone();
+            }
+        }
     }
     let mut combined_folders = local_config.custom_folders.clone();
     combined_folders.extend(merged_config.custom_folders);
@@ -277,6 +386,7 @@ pub fn import_backup_file(
         seen_emulator_ids.insert(incoming_emu.id.clone());
         let local_entry = local_emulators.get(&incoming_emu.id);
         let incoming_exe_ok = !incoming_emu.exe_path.is_empty()
+            && !is_unc_path_str(&incoming_emu.exe_path)
             && Path::new(&incoming_emu.exe_path).is_absolute()
             && Path::new(&incoming_emu.exe_path).is_file();
         if !incoming_exe_ok {
@@ -285,7 +395,8 @@ pub fn import_backup_file(
         let mut combined_emu_folders = local_entry.map(|e| e.folders.clone()).unwrap_or_default();
         for folder in incoming_emu.folders {
             let folder_path = Path::new(&folder);
-            if folder_path.is_absolute()
+            if !is_unc_path_str(&folder)
+                && folder_path.is_absolute()
                 && folder_path.is_dir()
                 && !combined_emu_folders
                     .iter()
@@ -362,6 +473,15 @@ pub fn import_backup_file(
         }
         incoming.notes = sanitize_game_notes(incoming.notes.as_deref());
         incoming.launch_args = sanitize_launch_args(incoming.launch_args.as_deref());
+        incoming.launch_profiles = sanitize_launch_profiles(&incoming.launch_profiles);
+        incoming.launch_uri = sanitize_launch_uri(&incoming.platform, incoming.launch_uri.as_deref());
+        if let Some(active) = incoming.active_launch_profile.as_deref() {
+            incoming.active_launch_profile = incoming
+                .launch_profiles
+                .iter()
+                .find(|p| p.id.eq_ignore_ascii_case(active))
+                .map(|p| p.id.clone());
+        }
 
         if let Some(existing) = store.get_game_mut(&id) {
             existing.is_favorite |= incoming.is_favorite;
@@ -374,6 +494,35 @@ pub fn import_backup_file(
             }
             if incoming.launch_args.is_some() {
                 existing.launch_args = incoming.launch_args;
+            }
+            if !incoming.launch_profiles.is_empty() {
+                if existing.launch_profiles.is_empty() {
+                    existing.launch_profiles = incoming.launch_profiles;
+                } else {
+                    for prof in incoming.launch_profiles {
+                        if existing.launch_profiles.len() >= MAX_LAUNCH_PROFILES {
+                            break;
+                        }
+                        if !existing
+                            .launch_profiles
+                            .iter()
+                            .any(|e| e.id.eq_ignore_ascii_case(&prof.id))
+                        {
+                            existing.launch_profiles.push(prof);
+                        }
+                    }
+                }
+            }
+            if existing.active_launch_profile.is_none() {
+                if let Some(active) = incoming.active_launch_profile.as_deref() {
+                    if let Some(matched) = existing
+                        .launch_profiles
+                        .iter()
+                        .find(|p| p.id.eq_ignore_ascii_case(active))
+                    {
+                        existing.active_launch_profile = Some(matched.id.clone());
+                    }
+                }
             }
             existing.playtime_minutes = existing.playtime_minutes.max(incoming.playtime_minutes);
             existing.last_played_at = existing.last_played_at.max(incoming.last_played_at);
@@ -406,8 +555,7 @@ pub fn import_backup_file(
         } else {
             if incoming.platform != GamePlatform::Plugin {
                 let dir_exists = !incoming.install_dir.trim().is_empty()
-                    && !incoming.install_dir.starts_with(r"\\")
-                    && !incoming.install_dir.starts_with("//")
+                    && !is_unc_path_str(&incoming.install_dir)
                     && Path::new(&incoming.install_dir).is_absolute()
                     && Path::new(&incoming.install_dir).is_dir();
                 incoming.is_installed = dir_exists;
@@ -424,9 +572,17 @@ pub fn import_backup_file(
                 incoming.metadata_attempted_at = 0;
             }
             if let Some(exe) = incoming.executable_path.as_deref() {
-                if exe.starts_with(r"\\") || exe.starts_with("//") {
+                if is_unc_path_str(exe) {
                     incoming.executable_path = None;
                 }
+            }
+            if !incoming.is_installed
+                || incoming
+                    .executable_path
+                    .as_deref()
+                    .is_none_or(|p| !Path::new(p).is_file())
+            {
+                incoming.custom_launch = false;
             }
             incoming.custom_genres = merge_custom_genres(
                 &[],
@@ -457,6 +613,206 @@ pub fn import_backup_file(
         collections_imported,
         config: saved_config,
     })
+}
+
+/// Prefix used exclusively by automatic snapshots so rotation never removes manual backups.
+pub const AUTO_BACKUP_FILE_PREFIX: &str = "kanso-auto-";
+/// Extension shared with manual backups so automatic snapshots open identically on Restore.
+pub const AUTO_BACKUP_FILE_SUFFIX: &str = ".kanso-backup.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoBackupEntry {
+    pub file_name: String,
+    pub path: String,
+    pub created_at: u64,
+    pub size_bytes: u64,
+}
+
+/// Resolves the active folder for periodic snapshots, falling back to `default_backups_dir`
+/// whenever `custom_dir` is blank, relative, or a UNC network share.
+pub fn resolve_auto_backup_dir(default_backups_dir: &Path, cfg: &AutoBackupConfig) -> PathBuf {
+    if let Some(custom) = cfg.custom_dir.as_deref() {
+        let candidate = Path::new(custom.trim());
+        if !candidate.as_os_str().is_empty() && !is_unc_path(candidate) && candidate.is_absolute() {
+            return candidate.to_path_buf();
+        }
+    }
+    default_backups_dir.to_path_buf()
+}
+
+fn parse_auto_backup_timestamp_ms(file_name: &str, path: &Path) -> u64 {
+    if let Some(stem) = file_name
+        .strip_prefix(AUTO_BACKUP_FILE_PREFIX)
+        .and_then(|s| s.strip_suffix(AUTO_BACKUP_FILE_SUFFIX))
+    {
+        if let Some(last_part) = stem.rsplit('_').next() {
+            if let Ok(ts) = last_part.parse::<u64>() {
+                return ts;
+            }
+        }
+    }
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Lists existing automatic snapshots in `dir`, sorted newest-first.
+pub fn list_auto_backups(dir: &Path) -> Vec<AutoBackupEntry> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if !file_name.starts_with(AUTO_BACKUP_FILE_PREFIX)
+            || !file_name.ends_with(AUTO_BACKUP_FILE_SUFFIX)
+        {
+            continue;
+        }
+        let path = entry.path();
+        let created_at = parse_auto_backup_timestamp_ms(&file_name, &path);
+        let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        out.push(AutoBackupEntry {
+            file_name,
+            path: path.to_string_lossy().into_owned(),
+            created_at,
+            size_bytes,
+        });
+    }
+    out.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| b.file_name.cmp(&a.file_name))
+    });
+    out
+}
+
+/// Returns the resolved backup folder path when an automatic backup should run right now,
+/// or `None` if disabled or not yet due. Checked without locking the database.
+pub fn is_auto_backup_due(
+    default_backups_dir: &Path,
+    config: &AppConfig,
+    force: bool,
+    now_ms: u64,
+) -> Option<PathBuf> {
+    let ab = config.auto_backup.clone().sanitized();
+    if !force && !ab.enabled {
+        return None;
+    }
+    let dir = resolve_auto_backup_dir(default_backups_dir, &ab);
+    if !force {
+        let existing = list_auto_backups(&dir);
+        let interval_ms = u64::from(ab.interval_hours).saturating_mul(3_600_000);
+        if let Some(latest) = existing.first() {
+            if now_ms.saturating_sub(latest.created_at) < interval_ms {
+                return None;
+            }
+        }
+    }
+    Some(dir)
+}
+
+/// Writes and rotates an automatic backup from a pre-collected [`BackupSnapshotData`]
+/// without holding a database lock during theme loading or file I/O.
+#[allow(clippy::too_many_arguments)]
+pub fn run_auto_backup_from_snapshot(
+    default_backups_dir: &Path,
+    app_version: &str,
+    config: &AppConfig,
+    snapshot: &BackupSnapshotData,
+    themes_dir: &Path,
+    secret_plugin_keys: &BTreeSet<(String, String)>,
+    force: bool,
+    now_ms: u64,
+) -> Result<Option<AutoBackupEntry>, String> {
+    let Some(dir) = is_auto_backup_due(default_backups_dir, config, force, now_ms) else {
+        return Ok(None);
+    };
+    let ab = config.auto_backup.clone().sanitized();
+    let file_name = format!("{AUTO_BACKUP_FILE_PREFIX}{now_ms}{AUTO_BACKUP_FILE_SUFFIX}");
+    let dest = dir.join(&file_name);
+    export_backup_snapshot(
+        &dest,
+        app_version,
+        config,
+        snapshot,
+        themes_dir,
+        secret_plugin_keys,
+    )?;
+
+    let size_bytes = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+    let max_keep = ab.max_snapshots.clamp(2, 30) as usize;
+    let snapshots = list_auto_backups(&dir);
+    for old in snapshots.into_iter().skip(max_keep) {
+        let _ = fs::remove_file(&old.path);
+    }
+
+    Ok(Some(AutoBackupEntry {
+        file_name,
+        path: dest.to_string_lossy().into_owned(),
+        created_at: now_ms,
+        size_bytes,
+    }))
+}
+
+/// Runs periodic auto-backup if enabled and due (or unconditionally when `force` is `true`),
+/// rotating oldest `kanso-auto-*.kanso-backup.json` snapshots beyond `max_snapshots`.
+pub fn run_auto_backup(
+    default_backups_dir: &Path,
+    app_version: &str,
+    config: &AppConfig,
+    db: &LibraryDb,
+    themes_dir: &Path,
+    secret_plugin_keys: &BTreeSet<(String, String)>,
+    force: bool,
+) -> Result<Option<AutoBackupEntry>, String> {
+    run_auto_backup_at(
+        default_backups_dir,
+        app_version,
+        config,
+        db,
+        themes_dir,
+        secret_plugin_keys,
+        force,
+        now_timestamp_ms(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_auto_backup_at(
+    default_backups_dir: &Path,
+    app_version: &str,
+    config: &AppConfig,
+    db: &LibraryDb,
+    themes_dir: &Path,
+    secret_plugin_keys: &BTreeSet<(String, String)>,
+    force: bool,
+    now_ms: u64,
+) -> Result<Option<AutoBackupEntry>, String> {
+    if is_auto_backup_due(default_backups_dir, config, force, now_ms).is_none() {
+        return Ok(None);
+    }
+    let snapshot = collect_backup_snapshot(db)?;
+    run_auto_backup_from_snapshot(
+        default_backups_dir,
+        app_version,
+        config,
+        &snapshot,
+        themes_dir,
+        secret_plugin_keys,
+        force,
+        now_ms,
+    )
 }
 
 #[cfg(test)]
@@ -688,5 +1044,192 @@ mod tests {
         assert!(!imported.is_installed, "relative installDir '.' must not resolve against CWD");
         assert_eq!(imported.cover_path, None, "non-https cover paths from backup must be dropped");
         assert_eq!(imported.metadata_attempted_at, 0);
+    }
+
+    #[test]
+    fn auto_backup_respects_interval_force_rotation_and_preserves_manual_files() {
+        let dir = tempdir().unwrap();
+        let default_backups = dir.path().join("backups");
+        let themes_dir = dir.path().join("themes");
+        fs::create_dir_all(&default_backups).unwrap();
+        let manual_file = default_backups.join("manual-2026.kanso-backup.json");
+        fs::write(&manual_file, b"{}").unwrap();
+
+        let db = LibraryDb::open_in_memory().unwrap();
+        let secrets = BTreeSet::new();
+        let mut cfg = AppConfig {
+            auto_backup: AutoBackupConfig {
+                enabled: false,
+                interval_hours: 24,
+                max_snapshots: 2,
+                custom_dir: Some(r"\\nas\share\backups".to_string()),
+            },
+            ..Default::default()
+        };
+
+        // Fallback from UNC custom_dir keeps using default_backups
+        assert_eq!(resolve_auto_backup_dir(&default_backups, &cfg.auto_backup.clone().sanitized()), default_backups);
+
+        // Disabled skips unless forced
+        let t0 = 1_700_000_000_000u64;
+        assert_eq!(
+            run_auto_backup_at(&default_backups, "0.4.2", &cfg, &db, &themes_dir, &secrets, false, t0).unwrap(),
+            None
+        );
+
+        // Force works even when disabled
+        let forced = run_auto_backup_at(&default_backups, "0.4.2", &cfg, &db, &themes_dir, &secrets, true, t0)
+            .unwrap()
+            .expect("forced backup created");
+        assert_eq!(forced.created_at, t0);
+
+        cfg.auto_backup.enabled = true;
+        // Too soon (< 24h)
+        let t1 = t0 + 3_600_000;
+        assert_eq!(
+            run_auto_backup_at(&default_backups, "0.4.2", &cfg, &db, &themes_dir, &secrets, false, t1).unwrap(),
+            None
+        );
+
+        // After 25h creates snapshot 2
+        let t2 = t0 + 25 * 3_600_000;
+        assert!(
+            run_auto_backup_at(&default_backups, "0.4.2", &cfg, &db, &themes_dir, &secrets, false, t2)
+                .unwrap()
+                .is_some()
+        );
+        // After 50h creates snapshot 3 and rotates oldest (t0) because max_snapshots = 2
+        let t3 = t0 + 50 * 3_600_000;
+        assert!(
+            run_auto_backup_at(&default_backups, "0.4.2", &cfg, &db, &themes_dir, &secrets, false, t3)
+                .unwrap()
+                .is_some()
+        );
+
+        let listed = list_auto_backups(&default_backups);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].created_at, t3);
+        assert_eq!(listed[1].created_at, t2);
+        assert!(manual_file.is_file(), "rotation must never delete non-auto manual backups");
+    }
+
+    #[test]
+    fn import_sanitizes_and_merges_launch_profiles() {
+        let dir = tempdir().unwrap();
+        let cfg_path = dir.path().join("config.json");
+        let themes_dir = dir.path().join("themes");
+        let backup_path = dir.path().join("profiles.kanso-backup.json");
+
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("LD_PRELOAD".to_string(), "/bad.so".to_string());
+        env.insert("MANGOHUD".to_string(), "1".to_string());
+
+        let mut g = DetectedGame::new_detected(
+            "steam:10".into(),
+            "Counter".into(),
+            "Counter".into(),
+            GamePlatform::Steam,
+            Some("10".into()),
+            r"D:\Games\Counter".into(),
+            None,
+            None,
+        );
+        g.launch_profiles = vec![crate::models::LaunchProfile {
+            id: "hud".into(),
+            name: "MangoHUD".into(),
+            executable_path: Some(r"\\unc\evil\bad.exe".into()),
+            args: Some("-console".into()),
+            env,
+            working_dir: None,
+        }];
+        g.active_launch_profile = Some("hud".into());
+
+        let payload = serde_json::json!({
+            "kansoBackup": 1,
+            "games": [g],
+        });
+        fs::write(&backup_path, payload.to_string()).unwrap();
+
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        import_backup_file(&backup_path, &cfg_path, &mut db, &themes_dir, Lang::En).unwrap();
+
+        let loaded = db.get_game("steam:10").unwrap().unwrap();
+        assert_eq!(loaded.launch_profiles.len(), 1);
+        assert_eq!(loaded.launch_profiles[0].executable_path, None);
+        assert_eq!(loaded.launch_profiles[0].env.get("LD_PRELOAD"), None);
+        assert_eq!(loaded.launch_profiles[0].env.get("MANGOHUD").map(String::as_str), Some("1"));
+        assert_eq!(loaded.active_launch_profile.as_deref(), Some("hud"));
+    }
+
+    #[test]
+    fn import_strips_disallowed_launch_uris_and_dedups_themes_and_profile_casing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg_path = dir.path().join("config.json");
+        let themes_dir = dir.path().join("themes");
+        let backup_path = dir.path().join("sanitize.kanso-backup.json");
+
+        let g = DetectedGame::new_detected(
+            "steam:20".into(),
+            "Portal".into(),
+            "Portal".into(),
+            GamePlatform::Steam,
+            Some("20".into()),
+            r"D:\Games\Portal".into(),
+            None,
+            Some("ms-msdt:/id PCWDiagnostic".into()),
+        );
+        let mut g_custom = DetectedGame::new_detected(
+            "custom:1".into(),
+            "Local".into(),
+            "Local".into(),
+            GamePlatform::Standalone,
+            None,
+            r"D:\Games\Local".into(),
+            None,
+            Some("file:///C:/Windows/System32/cmd.exe".into()),
+        );
+        g_custom.launch_profiles = vec![crate::models::LaunchProfile {
+            id: "hud".into(),
+            name: "HUD".into(),
+            executable_path: None,
+            args: None,
+            env: Default::default(),
+            working_dir: None,
+        }];
+        g_custom.active_launch_profile = Some("HUD".into());
+
+        let theme_obj = serde_json::json!({
+            "kansoTheme": 3,
+            "id": "crimson",
+            "name": "Crimson Custom",
+            "colorScheme": "dark",
+            "colors": {
+                "accent": "#ff3366"
+            }
+        });
+        let payload = serde_json::json!({
+            "kansoBackup": 1,
+            "games": [g, g_custom],
+            "themes": [theme_obj],
+        });
+        fs::write(&backup_path, payload.to_string()).unwrap();
+
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        import_backup_file(&backup_path, &cfg_path, &mut db, &themes_dir, Lang::En).unwrap();
+        // Importing the same backup a second time must overwrite/update in place without creating -2 clones.
+        import_backup_file(&backup_path, &cfg_path, &mut db, &themes_dir, Lang::En).unwrap();
+
+        let loaded_steam = db.get_game("steam:20").unwrap().unwrap();
+        assert_eq!(loaded_steam.launch_uri, None);
+
+        let loaded_custom = db.get_game("custom:1").unwrap().unwrap();
+        assert_eq!(loaded_custom.launch_uri, None);
+        assert_eq!(loaded_custom.active_launch_profile.as_deref(), Some("hud"));
+
+        let theme_files: Vec<_> = fs::read_dir(&themes_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert_eq!(theme_files.len(), 1);
     }
 }

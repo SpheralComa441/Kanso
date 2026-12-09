@@ -39,7 +39,7 @@ macro_rules! bundled {
 }
 
 /// The official plugins, from the repository's `plugins/` folder, in the order they are listed.
-const BUNDLED: [(&str, &str); 9] = [
+const BUNDLED: [(&str, &str); 10] = [
     bundled!("howlongtobeat"),
     bundled!("steam-reviews"),
     bundled!("steam-news"),
@@ -49,6 +49,7 @@ const BUNDLED: [(&str, &str); 9] = [
     bundled!("play-tonight"),
     bundled!("daily-pick"),
     bundled!("itch-library"),
+    bundled!("protondb"),
 ];
 
 /// The plugins shipped with Kanso.
@@ -219,7 +220,8 @@ mod tests {
                 "price-history",
                 "play-tonight",
                 "daily-pick",
-                "itch-library"
+                "itch-library",
+                "protondb"
             ]
         );
         for plugin in &plugins {

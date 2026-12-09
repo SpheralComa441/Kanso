@@ -23,6 +23,7 @@ import type {
   ThemeNav,
   ThemeNews,
   ThemeShapes,
+  ThemeStats,
   ThemeStore,
   ThemeTypography,
 } from "../types/game";
@@ -119,7 +120,17 @@ export const DEFAULT_NAV: ThemeNav = {
   tabTransitionMs: 380,
 };
 export const DEFAULT_CATEGORIES: ThemeCategories = { platforms: true };
-export const DEFAULT_LIBRARY: ThemeLibrary = { defaultSort: "title", showSort: true };
+export const DEFAULT_LIBRARY: ThemeLibrary = {
+  defaultSort: "title",
+  showSort: true,
+  showExport: true,
+};
+export const DEFAULT_STATS: ThemeStats = {
+  defaultRange: "weeks",
+  showHeatmap: true,
+  showStreaks: true,
+  heatmapColor: null,
+};
 export const DEFAULT_STORE: ThemeStore = {
   tabs: ["all", "picks", "steam", "epic", "gog", "others", "liked"],
   layout: "grid",
@@ -149,6 +160,7 @@ export type ThemeInput = Pick<Theme, "name"> & {
   nav?: Partial<Record<keyof ThemeNav, unknown>>;
   categories?: Partial<Record<keyof ThemeCategories, unknown>>;
   library?: Partial<Record<keyof ThemeLibrary, unknown>>;
+  stats?: Partial<Record<keyof ThemeStats, unknown>>;
   store?: Partial<Record<keyof ThemeStore, unknown>>;
   news?: Partial<Record<keyof ThemeNews, unknown>>;
   fontFiles?: ThemeFontFile[];
@@ -239,6 +251,7 @@ export function withThemeDefaults(input: ThemeInput): Theme {
     nav,
     categories: { ...DEFAULT_CATEGORIES, ...input.categories } as ThemeCategories,
     library: { ...DEFAULT_LIBRARY, ...input.library } as ThemeLibrary,
+    stats: { ...DEFAULT_STATS, ...input.stats } as ThemeStats,
     store,
     news: { ...DEFAULT_NEWS, ...input.news } as ThemeNews,
     fontFiles: input.fontFiles ?? [],
@@ -623,6 +636,7 @@ export function applyTheme(
       }
     : theme.colors;
   for (const [key, cssVar] of THEME_COLOR_TOKENS) set(cssVar, colors[key]);
+  set("--stats-heatmap-color", theme.stats.heatmapColor ?? colors.accent);
   set(
     "--app-background",
     effects.backgroundGradient.length >= 2

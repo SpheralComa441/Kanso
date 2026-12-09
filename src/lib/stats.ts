@@ -108,7 +108,7 @@ export function summarizeLibrary(games: DetectedGame[], top = 8): LibraryStats {
     const source = sourceOf(game);
     platformMinutes.set(source, (platformMinutes.get(source) ?? 0) + minutes);
     const seen = new Set<string>();
-    for (const genre of game.genres) {
+    for (const genre of [...game.genres, ...(game.customGenres ?? [])]) {
       const key = genreKey(genre);
       if (!key || seen.has(key)) continue;
       seen.add(key);
@@ -147,4 +147,223 @@ export function niceCeiling(hours: number): number {
     if (step * magnitude >= hours) return step * magnitude;
   }
   return 10 * magnitude;
+}
+
+export interface DayHeatmapCell {
+  dateKey: string;
+  timestampMs: number;
+  month: number;
+  dayOfMonth: number;
+  /** 0 = Monday .. 6 = Sunday */
+  weekday: number;
+  /** 0-based column index inside the selected calendar year grid (0..=52). */
+  weekIndex: number;
+  seconds: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface YearStatsSummary {
+  year: number;
+  totalSeconds: number;
+  prevYearSeconds: number;
+  yoyDeltaPercent: number | null;
+  activeDays: number;
+  currentStreak: number;
+  longestStreak: number;
+  maxDailySeconds: number;
+  cells: DayHeatmapCell[];
+  weeksCount: number;
+  monthLabels: { month: number; weekIndex: number }[];
+}
+
+export function localDateKey(timestampMs: number): string {
+  const d = new Date(timestampMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/** Filters sessions by selected platform (`sourceOf`) and/or genre (`genreKey`). */
+export function filterSessionsByLibrary(
+  sessions: PlaySession[],
+  games: DetectedGame[],
+  filters: { platform?: GameSource | null; genre?: string | null }
+): PlaySession[] {
+  const { platform = null, genre = null } = filters;
+  const targetGenre = genre ? genreKey(genre) : null;
+  const allowedIds = new Set<string>();
+  const hiddenIds = new Set<string>();
+  for (const game of games) {
+    if (game.isHidden) {
+      hiddenIds.add(game.id);
+      continue;
+    }
+    if (platform && sourceOf(game) !== platform) continue;
+    if (targetGenre) {
+      const hasGenre = game.genres
+        .concat(game.customGenres)
+        .some((g) => genreKey(g) === targetGenre);
+      if (!hasGenre) continue;
+    }
+    allowedIds.add(game.id);
+  }
+  if (!platform && !genre) {
+    return sessions.filter((s) => !hiddenIds.has(s.gameId));
+  }
+  return sessions.filter((s) => allowedIds.has(s.gameId));
+}
+
+/** Distinct calendar years present in `sessions`, always including the current year, newest-first. */
+export function sessionYears(sessions: PlaySession[], now: number): number[] {
+  const years = new Set<number>([new Date(now).getFullYear()]);
+  for (const s of sessions) {
+    if (s.seconds > 0 && s.startedAt > 0) {
+      years.add(new Date(s.startedAt).getFullYear());
+    }
+  }
+  return [...years].sort((a, b) => b - a);
+}
+
+/** Accumulates `sessions` into local YYYY-MM-DD buckets by slicing overlaps across midnights. */
+function dailySecondsMap(sessions: PlaySession[]): Map<string, number> {
+  const byDay = new Map<string, number>();
+  for (const session of sessions) {
+    if (session.seconds <= 0) continue;
+    let cursor = session.startedAt;
+    const end = session.startedAt + session.seconds * 1000;
+    while (cursor < end) {
+      const d = new Date(cursor);
+      const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+      const sliceEnd = Math.min(end, nextMidnight);
+      const overlapSec = Math.max(0, (sliceEnd - cursor) / 1000);
+      if (overlapSec > 0) {
+        const key = localDateKey(cursor);
+        byDay.set(key, (byDay.get(key) ?? 0) + overlapSec);
+      }
+      cursor = nextMidnight;
+    }
+  }
+  return byDay;
+}
+
+/** Summarizes a full calendar `year` for the 53×7 activity heatmap, daily streaks, and YoY comparison. */
+export function summarizeYearStats(
+  sessions: PlaySession[],
+  year: number,
+  now: number
+): YearStatsSummary {
+  const byDay = dailySecondsMap(sessions);
+  const yearStart = new Date(year, 0, 1);
+  const nextYearStart = new Date(year + 1, 0, 1);
+  const firstWeekday = (yearStart.getDay() + 6) % 7; // 0 = Monday .. 6 = Sunday
+
+  const cells: DayHeatmapCell[] = [];
+  const monthLabels: { month: number; weekIndex: number }[] = [];
+  let lastMonth = -1;
+  let totalSeconds = 0;
+  let activeDays = 0;
+  let maxDailySeconds = 0;
+  let longestStreak = 0;
+  let runStreak = 0;
+
+  for (
+    let day = new Date(year, 0, 1), dayOffset = 0;
+    day.getTime() < nextYearStart.getTime();
+    day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1), dayOffset += 1
+  ) {
+    const ms = day.getTime();
+    const key = localDateKey(ms);
+    const seconds = byDay.get(key) ?? 0;
+    const weekday = (day.getDay() + 6) % 7;
+    const weekIndex = Math.floor((firstWeekday + dayOffset) / 7);
+    const month = day.getMonth();
+    if (month !== lastMonth) {
+      monthLabels.push({ month, weekIndex });
+      lastMonth = month;
+    }
+    if (seconds > 0) {
+      totalSeconds += seconds;
+      activeDays += 1;
+      if (seconds > maxDailySeconds) maxDailySeconds = seconds;
+      runStreak += 1;
+      if (runStreak > longestStreak) longestStreak = runStreak;
+    } else {
+      runStreak = 0;
+    }
+    cells.push({
+      dateKey: key,
+      timestampMs: ms,
+      month,
+      dayOfMonth: day.getDate(),
+      weekday,
+      weekIndex,
+      seconds,
+      level: 0,
+    });
+  }
+
+  const ceiling = Math.max(maxDailySeconds, 1800);
+  for (const cell of cells) {
+    if (cell.seconds <= 0) {
+      cell.level = 0;
+    } else {
+      const ratio = cell.seconds / ceiling;
+      if (ratio <= 0.25) cell.level = 1;
+      else if (ratio <= 0.5) cell.level = 2;
+      else if (ratio <= 0.75) cell.level = 3;
+      else cell.level = 4;
+    }
+  }
+
+  // Current streak up to `now` (starts today if active, else yesterday if active)
+  const nowDate = new Date(now);
+  const todayMidnight = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
+  let streakCursor = (byDay.get(localDateKey(todayMidnight.getTime())) ?? 0) > 0
+    ? todayMidnight
+    : new Date(todayMidnight.getFullYear(), todayMidnight.getMonth(), todayMidnight.getDate() - 1);
+  let currentStreak = 0;
+  for (let i = 0; i < 4000; i++) {
+    const key = localDateKey(streakCursor.getTime());
+    if ((byDay.get(key) ?? 0) > 0) {
+      currentStreak += 1;
+      streakCursor = new Date(
+        streakCursor.getFullYear(),
+        streakCursor.getMonth(),
+        streakCursor.getDate() - 1
+      );
+    } else {
+      break;
+    }
+  }
+
+  // YoY comparison against the equivalent span of (year - 1) when viewing the current year
+  const currentYear = nowDate.getFullYear();
+  const prevStartMs = new Date(year - 1, 0, 1).getTime();
+  const prevMonthDays = new Date(year - 1, nowDate.getMonth() + 1, 0).getDate();
+  const prevDay = Math.min(nowDate.getDate(), prevMonthDays);
+  const prevEndMs = year === currentYear
+    ? new Date(year - 1, nowDate.getMonth(), prevDay + 1).getTime()
+    : new Date(year, 0, 1).getTime();
+  const prevYearSeconds = secondsWithin(sessions, prevStartMs, prevEndMs);
+  const yoyDeltaPercent =
+    prevYearSeconds >= 60
+      ? Math.round(((totalSeconds - prevYearSeconds) / prevYearSeconds) * 100)
+      : null;
+
+  const weeksCount = cells.length > 0 ? cells[cells.length - 1].weekIndex + 1 : 53;
+
+  return {
+    year,
+    totalSeconds,
+    prevYearSeconds,
+    yoyDeltaPercent,
+    activeDays,
+    currentStreak,
+    longestStreak,
+    maxDailySeconds,
+    cells,
+    weeksCount,
+    monthLabels,
+  };
 }

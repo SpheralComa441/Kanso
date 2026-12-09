@@ -335,6 +335,9 @@ pub(crate) async fn dlss_update(
                         _ => continue,
                     },
                     (DlssSource::File { path }, _, _) => {
+                        if kanso_core::models::is_unc_path_str(path) {
+                            return Err(T::DlssNotNvidia.s().to_string());
+                        }
                         let path = PathBuf::from(path);
                         // A file stands in for the part its name says, and for no other
                         match path.file_name().and_then(|name| name.to_str()).and_then(DlssPart::of_file) {

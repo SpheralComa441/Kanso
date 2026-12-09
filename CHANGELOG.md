@@ -2,6 +2,45 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## Unreleased
+
+- **Periodic automatic backups (`autoBackup`).** Scheduled background snapshot rotation keeps up
+  to *N* copies of portable `.kanso-backup.json` archives in a configurable folder (defaulting to
+  the Kanso config folder), configurable in *Settings → Library* and `config.json` (interval,
+  retention count, custom folder picker, live snapshot list, *Backup now*, and one-click *Restore*).
+- **Boolean rules in Smart Collections.** Smart Collections now support `ALL` / `ANY` combinators,
+  multi-platform include/exclude lists, multi-genre & multi-tag (`ANY`/`ALL`) matching, status
+  include/exclude (including unassigned status), playtime range filters, never-played/installed
+  flags, and a dedicated modal rule builder (*New Smart Collection* / *Edit rules*) with live
+  match counts.
+- **Additional read-only Windows scanners & per-scanner toggles.** Added non-invasive Windows
+  detectors for **Amazon Games** (`GameInstallInfo.sqlite` + `fuel.json` + Registry), **Rockstar
+  Games Launcher** (Windows Registry), **Riot Client** (`RiotClientInstalls.json` +
+  `*.product_settings.yaml` + Registry), and **HoYoPlay** (Windows Registry). Every launcher
+  scanner can now be toggled individually in *Settings → Library* and via `disabledScanners` in
+  `config.json`.
+- **Official `protondb` compatibility plugin & richer plugin queue.** Added the bundled
+  `protondb` plugin (disabled by default) fetching Linux/Proton tiers and Steam Deck Verified
+  statuses with configurable `badgeMode`, `showDeck`, and `minConfidence` plugin settings. Enriched
+  the `game_payload` passed to plugins with `version`, `isFamilyShared`, and profile ID/names,
+  plus configurable background queue throttling (`pluginBackgroundFill`, `pluginBatchPauseMs`),
+  `start_plugin_batch_fill`, and live `plugins:batch-progress` status in *Settings → Plugins*.
+- **Annual statistics, 365-day activity heatmap, streaks & filters.** *Statistics* now features an
+  interactive timeframe selector (all-time, recent weeks, or specific calendar year), a 365-day
+  GitHub-style activity heatmap, current/longest streak metrics, year-over-year delta comparison,
+  and platform/genre filtering. Themes can customize defaults via `stats.defaultRange`,
+  `stats.showHeatmap`, `stats.showStreaks`, and `stats.heatmapColor` (`--stats-heatmap-color`).
+- **Per-game launch profiles (`LaunchProfile`).** Define up to 8 launch profiles per game (custom
+  executable path, arguments, environment variables with security blocklist, and working directory)
+  in *Edit game*, switch the active profile directly on the game detail sheet, or quick-launch any
+  profile from the `Ctrl+K` Command Palette. Playtime tracking automatically monitors profile
+  executables.
+- **Library export & shareable Markdown game cards.** Export the filtered library or entire
+  catalog as Markdown tables, formula-safe CSV (with UTF-8 BOM), or structured JSON via the
+  themed Export modal (`library.showExport` in themes and *Export* in Command Palette), with
+  default format/columns/notes inclusion configurable in *Settings → Library* (`exportDefaults`)
+  and one-click Markdown card copy on game detail sheets.
+
 ## 0.4.2
 
 - **Optional independent Genres list expansion.** *Settings → General → Side panel* now includes an

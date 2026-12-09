@@ -286,7 +286,7 @@ export function UpdateModal({
 
   return (
     <div
-      className="below-header fixed inset-x-0 bottom-0 z-[55] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm motion-backdrop"
+      className="below-header fixed inset-x-0 bottom-0 z-[56] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm motion-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isUpdating) onClose();
       }}

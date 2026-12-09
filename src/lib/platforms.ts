@@ -9,6 +9,10 @@ export const PLATFORM_ORDER: GamePlatform[] = [
   "ubisoft",
   "xbox",
   "Battle.net",
+  "amazon",
+  "rockstar",
+  "riot",
+  "hoyoplay",
   "standalone",
 ];
 
@@ -47,6 +51,22 @@ export const PLATFORM_META: Record<
   "Battle.net": {
     label: "Battle.net",
     badgeClass: "border-blue-500/35 bg-blue-500/15 text-blue-300",
+  },
+  amazon: {
+    label: "Amazon Games",
+    badgeClass: "border-amber-400/35 bg-amber-400/15 text-amber-200",
+  },
+  rockstar: {
+    label: "Rockstar",
+    badgeClass: "border-yellow-500/35 bg-yellow-500/15 text-yellow-300",
+  },
+  riot: {
+    label: "Riot Client",
+    badgeClass: "border-red-500/35 bg-red-500/15 text-red-300",
+  },
+  hoyoplay: {
+    label: "HoYoPlay",
+    badgeClass: "border-cyan-400/35 bg-cyan-400/15 text-cyan-200",
   },
   standalone: {
     label: "Locale",

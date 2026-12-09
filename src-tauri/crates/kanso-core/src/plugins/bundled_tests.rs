@@ -1204,3 +1204,82 @@ fn bundled_plugins_handle_html_entities_http_metacritic_and_wiki_colons() {
     let miss_calls = pcgw_bench.transport.urls().into_iter().filter(|u| u.contains("Missing%20Title")).count();
     assert_eq!(miss_calls, 1, "identical title and cleanTitle must be queried once");
 }
+
+#[test]
+fn protondb_plugin_reads_tier_deck_status_and_respects_settings() {
+    let bench = Bench::new(|request| {
+        if request.url == "https://www.protondb.com/api/v1/reports/summaries/1245620.json" {
+            ok_json(json!({
+                "tier": "gold",
+                "trendingTier": "platinum",
+                "confidence": "good",
+                "total": 420
+            }))
+        } else if request.url == "https://store.steampowered.com/saleaction/ajaxgetdeckappcompatibilityreport?nAppID=1245620" {
+            ok_json(json!({
+                "success": 1,
+                "results": { "appid": 1245620, "resolved_category": 3 }
+            }))
+        } else {
+            status(404, "{}")
+        }
+    });
+    let protondb = plugin("protondb");
+
+    // Non-Steam game without matched steam_store_appid returns empty result without HTTP calls
+    let gog_unmatched = other_game("gog:1", "Some GOG Game");
+    let res = bench.engine.game_data(&bench.db, &protondb, &config_with("protondb", &[]), Lang::It, &gog_unmatched, false, 1_000);
+    assert!(res.data.as_ref().is_none_or(|d| d.badge.is_none() && d.sections.is_empty()));
+    assert!(bench.transport.urls().is_empty());
+
+    // Default settings: badge shows tier + Deck status in Italian
+    let elden = steam_game("1245620", "ELDEN RING");
+    let both = bench.details(&protondb, &config_with("protondb", &[]), Lang::It, &elden);
+    assert_eq!(both.badge.as_ref().map(|b| b.text.as_str()), Some("Gold · Deck ✓"));
+    assert_eq!(stat(&both, "Livello ProtonDB"), Some("Gold"));
+    assert_eq!(stat(&both, "Recente"), Some("Platinum"));
+    assert_eq!(stat(&both, "Affidabilità"), Some("Buona"));
+    assert_eq!(stat(&both, "Steam Deck"), Some("Verificato"));
+    assert_eq!(
+        links(&both),
+        [
+            "https://www.protondb.com/app/1245620",
+            "https://store.steampowered.com/app/1245620"
+        ]
+    );
+
+    // minConfidence: strong hides "good" ProtonDB tier, leaving only Steam Deck Verified status
+    let strict_cfg = config_with(
+        "protondb",
+        &[("minConfidence", "strong"), ("badgeMode", "both")],
+    );
+    let deck_only = bench.details(&protondb, &strict_cfg, Lang::En, &elden);
+    assert_eq!(deck_only.badge.as_ref().map(|b| b.text.as_str()), Some("Deck ✓"));
+    assert_eq!(stat(&deck_only, "ProtonDB tier"), None);
+    assert_eq!(stat(&deck_only, "Steam Deck"), Some("Verified"));
+
+    // showDeck: false skips Steam Deck query even when badgeMode is "both"
+    let no_deck_bench = Bench::new(|request| {
+        if request.url.contains("ajaxgetdeckappcompatibilityreport") {
+            panic!("Steam Deck endpoint must not be queried when showDeck is false");
+        }
+        ok_json(json!({ "tier": "gold", "confidence": "good", "total": 100 }))
+    });
+    let no_deck_cfg = config_with("protondb", &[("showDeck", "false"), ("badgeMode", "both")]);
+    let tier_only = no_deck_bench.details(&protondb, &no_deck_cfg, Lang::En, &elden);
+    assert_eq!(tier_only.badge.as_ref().map(|b| b.text.as_str()), Some("Gold"));
+    assert_eq!(stat(&tier_only, "Steam Deck"), None);
+
+    // Rate-limit / 5xx errors propagate so PluginEngine does not poison the 72h cache
+    let err_bench = Bench::new(|_| status(429, "rate limited"));
+    let err_ans = err_bench.engine.game_data(
+        &err_bench.db,
+        &protondb,
+        &config_with("protondb", &[]),
+        Lang::En,
+        &elden,
+        true,
+        5_000,
+    );
+    assert!(err_ans.error.is_some(), "HTTP 429 should surface an error rather than caching null for 72h");
+}

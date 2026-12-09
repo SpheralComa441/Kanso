@@ -6,8 +6,8 @@ use crate::metadata::{
     sanitize_filename_id, title_key, translate_genre, translate_known_genres,
 };
 use crate::models::{
-    now_timestamp_ms, sanitize_game_notes, sanitize_launch_args, DetectedGame, GameManualUpdate,
-    GamePlatform, GameStatus, ScanReport,
+    now_timestamp_ms, sanitize_game_notes, sanitize_launch_args, sanitize_launch_profiles,
+    DetectedGame, GameManualUpdate, GamePlatform, GameStatus, ScanReport,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -41,6 +41,7 @@ fn has_user_data(game: &DetectedGame) -> bool {
         || !game.custom_genres.is_empty()
         || game.notes.is_some()
         || game.launch_args.is_some()
+        || !game.launch_profiles.is_empty()
         || game.custom_override
         || game.play_count > 0
         || game.playtime_minutes.is_some_and(|minutes| minutes > 0)
@@ -140,6 +141,8 @@ impl LibraryStore {
                 scanned.custom_genres = cached.custom_genres.clone();
                 scanned.notes = cached.notes.clone();
                 scanned.launch_args = cached.launch_args.clone();
+                scanned.launch_profiles = cached.launch_profiles.clone();
+                scanned.active_launch_profile = cached.active_launch_profile.clone();
                 // Counts come from the Steam client's cache, which may be missing for a while
                 if scanned.achievements_total.is_none() {
                     scanned.achievements_unlocked = cached.achievements_unlocked;
@@ -151,6 +154,7 @@ impl LibraryStore {
                 scanned.tags = cached.tags.clone();
                 scanned.tags_lang = cached.tags_lang.clone();
                 scanned.custom_override = cached.custom_override;
+                scanned.custom_launch = cached.custom_launch;
                 scanned.updated_at = cached.updated_at;
 
                 // A cached `appid_<id>` (written by versions that trusted Steam's placeholder
@@ -163,11 +167,6 @@ impl LibraryStore {
                         scanned.clean_title = cached.clean_title.clone();
                         scanned.title_provisional = cached.title_provisional;
                     }
-                    let prefers_exe = matches!(scanned.platform, GamePlatform::Xbox | GamePlatform::BattleNet)
-                        || cached.launch_args.as_deref().is_some_and(|args| !args.trim().is_empty());
-                    if (!prefers_exe && scanned.launch_uri.is_some()) || cached.executable_path.is_some() {
-                        scanned.executable_path = cached.executable_path.clone();
-                    }
                 } else if scanned.title_provisional
                     && cached_title_usable
                     && !cached.title_provisional
@@ -177,6 +176,13 @@ impl LibraryStore {
                     scanned.title = cached.title.clone();
                     scanned.clean_title = cached.clean_title.clone();
                     scanned.title_provisional = false;
+                }
+                if (cached.custom_launch && cached.executable_path.is_some())
+                    || (!cached.custom_launch
+                        && scanned.launch_uri.is_none()
+                        && scanned.executable_path.is_none())
+                {
+                    scanned.executable_path = cached.executable_path.clone();
                 }
 
                 // An emulated game is known by the name the scan reads from its files. When
@@ -268,6 +274,8 @@ impl LibraryStore {
                 scanned.custom_genres = twin.custom_genres.clone();
                 scanned.notes = twin.notes.clone();
                 scanned.launch_args = twin.launch_args.clone();
+                scanned.launch_profiles = twin.launch_profiles.clone();
+                scanned.active_launch_profile = twin.active_launch_profile.clone();
                 scanned.is_favorite = twin.is_favorite;
                 scanned.is_hidden = twin.is_hidden;
                 scanned.playtime_minutes = scanned.playtime_minutes.max(twin.playtime_minutes);
@@ -348,6 +356,8 @@ impl LibraryStore {
         enriched.status = existing.status;
         enriched.notes = existing.notes.clone();
         enriched.launch_args = existing.launch_args.clone();
+        enriched.launch_profiles = existing.launch_profiles.clone();
+        enriched.active_launch_profile = existing.active_launch_profile.clone();
         enriched.custom_genres =
             dedup_custom_genres_against(&existing.custom_genres, &enriched.genres);
         // What the scan read from disk, not something a lookup online knows
@@ -405,6 +415,28 @@ impl LibraryStore {
             return Err(format!("{}: {game_id}", T::GameNotFound.s()));
         };
         game.notes = sanitize_game_notes(notes);
+        Ok(game.clone())
+    }
+
+    /// Selects or clears the active launch profile for `game_id` (`None` reverts to the game's
+    /// default launch configuration) without freezing automatic metadata synchronization.
+    pub fn set_active_launch_profile(
+        &mut self,
+        game_id: &str,
+        profile_id: Option<&str>,
+    ) -> Result<DetectedGame, String> {
+        let Some(game) = self.get_game_mut(game_id) else {
+            return Err(format!("{}: {game_id}", T::GameNotFound.s()));
+        };
+        game.active_launch_profile = profile_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .and_then(|id| {
+                game.launch_profiles
+                    .iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(id))
+                    .map(|p| p.id.clone())
+            });
         Ok(game.clone())
     }
 
@@ -520,12 +552,51 @@ impl LibraryStore {
             game.launch_args = sanitize_launch_args(Some(raw_args));
         }
 
+        if let Some(raw_profiles) = payload.launch_profiles.as_deref() {
+            game.launch_profiles = sanitize_launch_profiles(raw_profiles);
+        }
+
+        if let Some(raw_active) = payload.active_launch_profile.as_deref() {
+            let trimmed = raw_active.trim();
+            game.active_launch_profile = if trimmed.is_empty() {
+                None
+            } else {
+                game.launch_profiles
+                    .iter()
+                    .find(|p| p.id.eq_ignore_ascii_case(trimmed))
+                    .map(|p| p.id.clone())
+            };
+        } else if let Some(current_id) = game.active_launch_profile.as_deref() {
+            if !game
+                .launch_profiles
+                .iter()
+                .any(|p| p.id.eq_ignore_ascii_case(current_id))
+            {
+                game.active_launch_profile = None;
+            }
+        }
+
+        let previous_exe = game.executable_path.clone();
+        let direct_exe_store = matches!(
+            game.platform,
+            GamePlatform::Xbox
+                | GamePlatform::BattleNet
+                | GamePlatform::Amazon
+                | GamePlatform::Rockstar
+                | GamePlatform::Riot
+                | GamePlatform::HoYoPlay
+        );
         let keep_detected_exe = cleaned_exe.is_none()
-            && !game.custom_override
             && game.executable_path.is_some()
-            && (matches!(game.platform, GamePlatform::Xbox | GamePlatform::BattleNet)
-                || game.launch_args.is_some());
+            && (direct_exe_store || game.launch_args.is_some() || !game.launch_profiles.is_empty());
         if !keep_detected_exe {
+            if let Some(ref new_exe) = cleaned_exe {
+                if previous_exe.as_ref() != Some(new_exe) || (!direct_exe_store && game.launch_uri.is_some()) {
+                    game.custom_launch = true;
+                }
+            } else {
+                game.custom_launch = false;
+            }
             game.executable_path = cleaned_exe;
         }
 
@@ -735,6 +806,7 @@ mod tests {
                 is_favorite: Some(true),
                 notes: Some("Stagione 4 - Negromante".to_string()),
                 launch_args: Some("-skipintro".to_string()),
+                ..Default::default()
             })
             .unwrap();
 
@@ -848,6 +920,7 @@ mod tests {
                 is_favorite: None,
                 notes: None,
                 launch_args: None,
+                ..Default::default()
             })
             .unwrap();
         let merged = rescan(&mut store, scanned_steam("1321440", "CassetteBeasts", true));
@@ -898,6 +971,7 @@ mod tests {
                 is_favorite: None,
                 notes: None,
                 launch_args: None,
+                ..Default::default()
             })
             .unwrap();
 
@@ -1292,6 +1366,7 @@ mod tests {
                     is_favorite: None,
                     notes: None,
                     launch_args: None,
+                    ..Default::default()
                 },
                 Lang::It,
             )
@@ -1459,6 +1534,7 @@ mod tests {
                 is_favorite: Some(true),
                 notes: None,
                 launch_args: None,
+                ..Default::default()
             })
             .unwrap();
         assert_eq!(
@@ -1476,6 +1552,7 @@ mod tests {
                 is_favorite: None,
                 notes: None,
                 launch_args: Some("-dx12".into()),
+                ..Default::default()
             })
             .unwrap();
         assert_eq!(
