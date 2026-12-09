@@ -1538,7 +1538,7 @@ fn parse_riot_product_and_patchline(app_id: Option<&str>) -> Option<(&str, &str)
         !s.is_empty()
             && s.len() <= 64
             && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == '_' || b == '-')
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     };
     if valid(product) && valid(patchline) {
         Some((product, patchline))
