@@ -2,7 +2,7 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
-## Unreleased
+## 0.4.3
 
 - **Periodic automatic backups (`autoBackup`).** Scheduled background snapshot rotation keeps up
   to *N* copies of portable `.kanso-backup.json` archives in a configurable folder (defaulting to

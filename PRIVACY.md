@@ -31,8 +31,8 @@ Without these the library would be a list of names, so they are on from the star
 | Newer DLSS libraries | NVIDIA's public repository on GitHub | Nothing about you or your games: the list of versions, then the files |
 | The Game Pass catalog for PC | Microsoft's public catalog (`catalog.gamepass.com`, `displaycatalog.mp.microsoft.com`) | A country code and a language |
 | The games of a store account | That store's own services, after you sign in on the store's page | The session the store issued to you. Store by store: [docs/ACCOUNTS.md](docs/ACCOUNTS.md) |
-| The other official plugins | The site each one names: HowLongToBeat, PCGamingWiki, Nexus Mods, IsThereAnyDeal, itch.io | A game's title or Steam id; for IsThereAnyDeal and itch.io, the key you entered for that service |
-| A plugin you install | Only the hosts its manifest declares, which you see before switching it on | Whatever the plugin chooses to send of what Kanso shows it: your games' titles, stores, Steam ids, genres and tags, play time and last session, status, favourites and achievement counts, plus the plugin's own settings. Never folders or files, Kanso's settings or the keys of other services |
+| The other official plugins | The site each one names: HowLongToBeat, ProtonDB (and Steam's public Deck compatibility report), PCGamingWiki, Nexus Mods, IsThereAnyDeal, itch.io | A game's title or Steam id; for IsThereAnyDeal and itch.io, the key you entered for that service |
+| A plugin you install | Only the hosts its manifest declares, which you see before switching it on | Whatever the plugin chooses to send of what Kanso shows it: your games' titles, stores, Steam ids, installed version, Steam family-sharing flag, launch profile names, genres and tags, play time and last session, status, favourites and achievement counts, plus the plugin's own settings. Never folders or files, Kanso's settings or the keys of other services |
 
 Signing in to a store opens the store's own page, in your browser or in a separate window
 with a profile of its own. What you type there goes to the store and to nobody else; Kanso

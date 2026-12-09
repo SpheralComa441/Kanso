@@ -22,16 +22,17 @@
 ## What it does
 
 - **One library.** Kanso finds the games of Steam, Epic Games, GOG, Ubisoft Connect, EA app,
-  Battle.net and the Xbox app on your PC, plus the folders of loose games you point it at. It
-  also lists what you own but have not installed, and hands a game to its store's client when
-  you want to install it.
+  Battle.net, the Xbox app, Amazon Games, Rockstar Games Launcher, Riot Client and HoYoPlay on
+  your PC, plus the folders of loose games you point it at (with individual scanner toggles in
+  Settings). It also lists what you own but have not installed, and hands a game to its store's
+  client when you want to install it.
 - **Nothing to sign up for.** There is no Kanso account, no server and no telemetry. Most of
   what Kanso knows it reads from the files the store clients already keep on your PC. Signing
   in to a store is optional, and happens on the store's own page.
 - **Yours to restyle.** A theme is a single `.json` file that changes colours, fonts, shapes
   and motion, and rearranges the side panel, the navigation tabs (position, style, colours and
-  animations) and the Home, Store and News pages. It carries no code, so a theme from a
-  stranger is safe to import.
+  animations) and the Home, Store, News and Statistics pages. It carries no code, so a theme
+  from a stranger is safe to import.
 - **Yours to extend.** Plugins add sections to a game's sheet, labels to the covers, commands,
   parts of the Home page, and whole libraries of games from other services. They run in a
   sandbox and reach only the sites they declare.
@@ -52,23 +53,30 @@
   frame around the active tab and smooth fade transitions — every aspect customizable in a
   theme file.
 - **Library**: a grid of covers or a compact list, flexible sorting (title, recent activity,
-  playtime, launches, achievements), instant search, and filters that combine: favourites
-  (including favourited emulated games), recently played, not installed, platform, status,
-  genres and Steam tags — savable as JSON **Smart Collections** (`.kanso-collections.json`).
+  playtime, launches, achievements), instant search, boolean **Smart Collections** (`ALL` / `ANY`
+  rules combining platforms, statuses, genres, tags, playtime ranges and keywords, saved and
+  shared via `.kanso-collections.json`), up to 8 per-game **launch profiles** (alternate
+  executable, CLI arguments, working directory and filtered environment variables), and one-click
+  **catalog export** (Markdown, formula-safe CSV, JSON) plus shareable Markdown game cards.
   Genres and tags also open as walls of covers, counted on every platform or on the one you
   pick. *Installed only* leaves everything else out at once, and games that reach you through
   Steam family sharing are marked, installed or not. Each game's sheet supports personal
   Markdown notes and custom launch arguments.
-- **Quick palette & controller support**: press `Ctrl+K` anywhere to search and launch games,
-  switch Smart Collections, jump between pages, change themes or run plugin commands, or
-  navigate spatially with a connected controller / gamepad.
-- **Portable local backup**: export and import settings, Smart Collections, curations, notes,
-  play sessions and user themes in a single secret-free `.kanso-backup.json` file.
+- **Quick palette & controller support**: press `Ctrl+K` anywhere to search and launch games
+  (including individual launch profiles), switch Smart Collections, jump between pages, export
+  the library, change themes or run plugin commands, or navigate spatially with a connected
+  controller / gamepad.
+- **Portable local backup & automatic snapshots**: export and import settings, Smart
+  Collections, curations, notes, play sessions and user themes in a single secret-free
+  `.kanso-backup.json` file, and enable periodic background snapshot rotation (configurable
+  interval, retention limit and folder, with one-click restore).
 - **Covers and details** from [SteamGridDB](https://www.steamgriddb.com) (with your own free
   key) and the Steam store, in your language. Steam games get covers without a key.
-- **Play time and status**: Steam's counters are read from its local files; games from other
-  stores are timed by Kanso while they run. Mark a game as to play, playing, finished or
-  abandoned, and see the totals on the statistics page. Steam achievements are read from the
+- **Play time, status & annual statistics**: Steam's counters are read from its local files;
+  games from other stores are timed by Kanso while they run (including custom profile executables).
+  Mark a game as to play, playing, finished or abandoned, and explore the **Statistics** page
+  with weekly charts, an annual 365-day activity heatmap, current/longest streaks,
+  year-over-year comparisons, and platform/genre filters. Steam achievements are read from the
   client's local cache.
 - **Home**: what to pick up again, a queue of what to play next, your most played games,
   suggestions by genre and the best discounts, over a pixel-art background that follows the
@@ -113,14 +121,16 @@ in the app, in a dialog styled to match your active theme.
 ## Themes and plugins
 
 - **Themes**: eight are built in, and *Settings → Appearance* has a four-tab live visual editor
-  for colours, fonts, page navigation tabs, card shapes and layout, with direct `.json` export.
+  for colours, fonts, page navigation tabs, Statistics defaults and heatmap colours, Library
+  toggles (sort & export), card shapes and layout, with direct `.json` export.
   For advanced arrangement — custom section ordering, icon packs, embedded fonts and full JSON
   control — write or import a `.kanso-theme.json` file: [docs/THEMES.md](docs/THEMES.md), with
   examples in [docs/themes/](docs/themes/).
-- **Plugins**: nine official ones ship with Kanso (how long a game takes, Steam reviews and
-  news, PCGamingWiki, Nexus Mods, price history, what to play tonight, today's pick, the
-  library of an itch.io account). Those that contact a site other than Steam are off until
-  you switch them on. To write your own: [docs/PLUGINS.md](docs/PLUGINS.md).
+- **Plugins**: ten official ones ship with Kanso (how long a game takes, Steam reviews and
+  news, ProtonDB and Steam Deck compatibility, PCGamingWiki, Nexus Mods, price history, what
+  to play tonight, today's pick, the library of an itch.io account). Those that contact a site
+  other than Steam are off until you switch them on, and background batch filling can be toggled
+  and throttled in *Settings → Plugins*. To write your own: [docs/PLUGINS.md](docs/PLUGINS.md).
 
 ![The same Home page under eight themes: five built in and three imported from theme files, including bottom dock, underline and sidebar tab layouts](docs/screenshots/themes-demo.gif)
 
@@ -153,7 +163,7 @@ The whole picture, and how to report a problem privately: [SECURITY.md](SECURITY
 ## Status
 
 Kanso is young and in active development (0.4.x); it has been built by very few people and
-tried on very few PCs. Over 330 automated tests cover the store parsers, the local SQLite
+tried on very few PCs. Over 350 automated tests cover the store parsers, the local SQLite
 library and portable JSON backups, Smart Collections, the in-app updater, the theme validator
 and every official plugin, while Windows installers are built and tested automatically on
 every release — yet much of what talks to a real store client or a live web service has still
@@ -205,5 +215,6 @@ Kanso is free software, released under the
 the SIL Open Font License ([public/font-licenses.txt](public/font-licenses.txt)).
 
 Kanso is not affiliated with Valve, Epic Games, GOG, Ubisoft, Electronic Arts, Blizzard,
-Microsoft, NVIDIA, itch.io or any other company whose store or service it reads. Their names
-and marks belong to their owners. The screenshots show an invented library.
+Microsoft, Amazon, Rockstar Games, Riot Games, Cognosphere, NVIDIA, itch.io or any other
+company whose store or service it reads. Their names and marks belong to their owners. The
+screenshots show an invented library.

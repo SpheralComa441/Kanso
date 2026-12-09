@@ -16,16 +16,17 @@
 ## Che cosa fa
 
 - **Una sola libreria.** Kanso trova sul PC i giochi di Steam, Epic Games, GOG, Ubisoft
-  Connect, EA app, Battle.net e dell'app Xbox, più le cartelle di giochi sfusi che gli
-  indichi. Elenca anche quelli che possiedi ma non hai installato, e quando vuoi installarne
-  uno lo passa al client del suo store.
+  Connect, EA app, Battle.net, app Xbox, Amazon Games, Rockstar Games Launcher, Riot Client
+  e HoYoPlay (con ogni scanner attivabile o disattivabile nelle impostazioni), più le cartelle
+  di giochi sfusi che gli indichi. Elenca anche quelli che possiedi ma non hai installato, e
+  quando vuoi installarne uno lo passa al client del suo store.
 - **Nessuna registrazione.** Non esiste un account Kanso, né un server, né telemetria. Quasi
   tutto quello che Kanso sa lo legge dai file che i client degli store tengono già sul PC.
   Accedere a uno store è facoltativo e avviene sulla pagina dello store stesso.
 - **Da ridisegnare.** Un tema è un solo file `.json` che cambia colori, font, forme e
   animazioni, e ridisegna il pannello laterale, le schede di navigazione (posizione, stile,
-  colori e animazioni) e le pagine Home, Store e News. Non contiene codice: importare il tema
-  di uno sconosciuto è sicuro.
+  colori e animazioni) e le pagine Home, Store, News e Statistiche. Non contiene codice:
+  importare il tema di uno sconosciuto è sicuro.
 - **Da estendere.** I plugin aggiungono sezioni alla scheda di un gioco, etichette alle
   copertine, comandi, parti della Home e intere librerie di giochi di altri servizi. Girano
   in una sandbox e raggiungono solo i siti che dichiarano.
@@ -51,24 +52,28 @@ Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e rus
   attività recente, ore giocate, avvii, obiettivi), ricerca immediata e filtri che si
   combinano: preferiti (inclusi i giochi emulati preferiti), giocati di recente, non
   installati, piattaforma, stato, generi e tag di Steam — salvabili come **Collezioni
-  dinamiche** in JSON (`.kanso-collections.json`). Generi e tag si aprono anche come pareti di
-  copertine, contate su tutte le piattaforme o su quella che scegli. *Solo installati* lascia
-  fuori tutto il resto in un colpo, e i giochi della condivisione familiare di Steam sono
-  contrassegnati, installati o no. Ogni scheda gioco supporta appunti personali in Markdown e
-  argomenti di avvio personalizzati.
+  dinamiche** booleane (`E`, `O`, `NON`) in JSON (`.kanso-collections.json`). Generi e tag
+  si aprono anche come pareti di copertine, contate su tutte le piattaforme o su quella che
+  scegli. *Solo installati* lascia fuori tutto il resto in un colpo, e i giochi della
+  condivisione familiare di Steam sono contrassegnati, installati o no. Ogni scheda gioco
+  supporta appunti personali in Markdown, copia rapida della scheda in Markdown, fino a 8
+  profili di avvio personalizzati ed esportazione del catalogo.
 - **Palette rapida e supporto controller**: premi `Ctrl+K` ovunque per cercare e avviare
-  giochi, aprire collezioni, cambiare pagina o tema ed eseguire comandi dei plugin, oppure
-  muoviti nello spazio con un controller / gamepad collegato.
+  giochi o profili di avvio, aprire collezioni, cambiare pagina o tema ed eseguire azioni
+  rapide e comandi dei plugin, oppure muoviti nello spazio con un controller / gamepad
+  collegato.
 - **Backup locale portabile**: esporta e importa impostazioni, collezioni, preferiti, stati,
   appunti, sessioni di gioco e temi utente in un singolo file `.kanso-backup.json` privo di
-  chiavi segrete.
+  chiavi segrete, con supporto agli snapshot automatici in background.
 - **Copertine e dettagli** da [SteamGridDB](https://www.steamgriddb.com) (con la tua chiave
   gratuita) e dallo store di Steam, nella tua lingua. I giochi di Steam hanno la copertina
   anche senza chiave.
-- **Ore di gioco e stato**: i contatori di Steam sono letti dai suoi file locali; i giochi
-  degli altri store li cronometra Kanso mentre sono in esecuzione. Segna un gioco come da
-  giocare, in corso, finito o abbandonato, e guarda i totali nella pagina delle statistiche.
-  Gli obiettivi di Steam sono letti dalla cache locale del client.
+- **Ore di gioco, stato e statistiche**: i contatori di Steam sono letti dai suoi file
+  locali; i giochi degli altri store li cronometra Kanso mentre sono in esecuzione. Segna un
+  gioco come da giocare, in corso, finito o abbandonato e analizza i tuoi dati nella pagina
+  **Statistiche** con heatmap annuale di attività, serie consecutive (*streak*), confronto
+  anno su anno e filtri dedicati. Gli obiettivi di Steam sono letti dalla cache locale del
+  client.
 - **Home**: i giochi da riprendere, una coda dei prossimi, i più giocati, suggerimenti per
   genere e le offerte migliori, su uno sfondo in pixel art che segue la stagione, le festività
   e, se lo accendi, il meteo.
@@ -113,16 +118,18 @@ tema attivo.
 
 ## Temi e plugin
 
-- **Temi**: otto sono inclusi, e *Impostazioni → Aspetto* ha un editor visuale a quattro schede
-  con anteprima dal vivo per colori, font, schede di navigazione, forme delle card e layout,
-  con esportazione diretta in `.json`. Per l'organizzazione avanzata — ordine delle sezioni,
-  icone, font incorporati e pieno controllo tramite file — si scrive o si importa un file
-  `.kanso-theme.json`: [docs/THEMES.md](docs/THEMES.md), con esempi in
-  [docs/themes/](docs/themes/).
-- **Plugin**: nove ufficiali sono inclusi (quanto dura un gioco, recensioni e notizie di
-  Steam, PCGamingWiki, Nexus Mods, storico dei prezzi, cosa giocare stasera, il gioco di
-  oggi, la libreria di un account itch.io). Quelli che contattano un sito diverso da Steam
-  sono spenti finché non li accendi. Per scriverne uno: [docs/PLUGINS.md](docs/PLUGINS.md).
+- **Temi**: otto sono inclusi, e *Impostazioni → Aspetto* ha un editor visuale con anteprima
+  dal vivo per colori, font, schede di navigazione, forme delle card e opzioni di layout per
+  Libreria, Statistiche e heatmap annuale, con esportazione diretta in `.json`. Per
+  l'organizzazione avanzata — ordine delle sezioni, icone, font incorporati e pieno controllo
+  tramite file — si scrive o si importa un file `.kanso-theme.json`:
+  [docs/THEMES.md](docs/THEMES.md), con esempi in [docs/themes/](docs/themes/).
+- **Plugin**: dieci ufficiali sono inclusi (quanto dura un gioco, recensioni e notizie di
+  Steam, PCGamingWiki, compatibilità ProtonDB e Steam Deck, Nexus Mods, storico dei prezzi,
+  cosa giocare stasera, il gioco di oggi, la libreria di un account itch.io), eseguibili anche
+  in blocco tramite una coda in background configurabile. Quelli che contattano un sito diverso
+  da Steam sono spenti finché non li accendi. Per scriverne uno:
+  [docs/PLUGINS.md](docs/PLUGINS.md).
 
 ![La stessa Home con otto temi: cinque inclusi e tre importati da file di tema, inclusi barra in basso, stile underline e schede nel pannello laterale](docs/screenshots/themes-demo.gif)
 
@@ -156,7 +163,7 @@ Il quadro completo, e come segnalare un problema in privato: [SECURITY.md](SECUR
 ## Stato
 
 Kanso è giovane ed è in sviluppo attivo (0.4.x); è stato costruito da pochissime persone e
-provato su pochissimi PC. Oltre 330 test automatici coprono i lettori degli store, il database
+provato su pochissimi PC. Oltre 350 test automatici coprono i lettori degli store, il database
 SQLite locale e i backup portabili in JSON, le collezioni dinamiche, l'updater in-app, il
 validatore dei temi e ogni plugin ufficiale, e gli installer Windows vengono compilati e
 testati automaticamente ad ogni release — ma molto di ciò che parla con un vero client o con
@@ -211,5 +218,6 @@ Kanso è software libero, rilasciato sotto la
 SIL Open Font License ([public/font-licenses.txt](public/font-licenses.txt)).
 
 Kanso non è affiliato a Valve, Epic Games, GOG, Ubisoft, Electronic Arts, Blizzard, Microsoft,
-NVIDIA, itch.io né ad alcuna altra società di cui legge lo store o il servizio. Nomi e marchi
-appartengono ai rispettivi proprietari. Le schermate mostrano una libreria inventata.
+Amazon, Rockstar Games, Riot Games, Cognosphere, NVIDIA, itch.io né ad alcuna altra società di
+cui legge lo store o il servizio. Nomi e marchi appartengono ai rispettivi proprietari. Le
+schermate mostrano una libreria inventata.
