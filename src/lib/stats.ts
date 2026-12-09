@@ -10,7 +10,7 @@ export function weekStart(timestampMs: number): number {
   return date.getTime();
 }
 
-function addDays(timestampMs: number, days: number): number {
+export function addDays(timestampMs: number, days: number): number {
   const date = new Date(timestampMs);
   // Through the calendar, so a daylight-saving change does not shift the boundary
   date.setDate(date.getDate() + days);
@@ -127,6 +127,7 @@ export function summarizeLibrary(games: DetectedGame[], top = 8): LibraryStats {
   // among equals
   const sources: GameSource[] = [
     ...PLATFORM_ORDER.filter((platform) => platformMinutes.has(platform)),
+    ...(platformMinutes.has("emulator") ? (["emulator"] as GameSource[]) : []),
     ...[...platformMinutes.keys()].filter((source) => pluginOfSource(source) !== null).sort(),
   ];
   stats.byPlatform = sources

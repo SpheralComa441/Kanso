@@ -412,10 +412,18 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
         // No list of folders of their own: where the user last opened a game from
         "melonds" => {
             let portable = exe_dir.join("portable");
-            let root = if portable.is_dir() { portable } else { exe_dir.to_path_buf() };
-            let entries: Vec<Entry> = ["melonDS.toml", "melonDS.ini"]
+            let roots: Vec<PathBuf> = if portable.is_dir() {
+                vec![portable]
+            } else {
+                [Some(exe_dir.to_path_buf()), places.appdata.as_ref().map(|a| a.join("melonDS"))]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            };
+            let entries: Vec<Entry> = roots
                 .iter()
-                .flat_map(|file| read_entries(&root.join(file)))
+                .flat_map(|root| ["melonDS.toml", "melonDS.ini"].into_iter().map(move |file| root.join(file)))
+                .flat_map(|path| read_entries(&path))
                 .collect();
             entries
                 .iter()
@@ -437,7 +445,12 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
                 .collect()
         }
         "flycast" => {
-            let entries = read_entries(&exe_dir.join("emu.cfg"));
+            let config = first_file(
+                [Some(exe_dir.join("emu.cfg")), places.appdata.as_ref().map(|a| a.join("Flycast").join("emu.cfg"))]
+                    .into_iter()
+                    .flatten(),
+            );
+            let entries = config.map(|path| read_entries(&path)).unwrap_or_default();
             values_of(&entries, "config", |key| key.eq_ignore_ascii_case("Dreamcast.ContentPath"))
                 .flat_map(|list| list.split(';'))
                 .map(str::to_string)

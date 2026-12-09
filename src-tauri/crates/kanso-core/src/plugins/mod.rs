@@ -224,6 +224,13 @@ pub fn installed_state(previous: Option<&PluginState>) -> PluginState {
 /// A game as plugins see it. Deliberately without folders, executables or anything else that
 /// says something about the PC rather than about the game.
 pub fn game_payload(game: &DetectedGame) -> Value {
+    let mut merged_genres: Vec<&str> = Vec::with_capacity(game.genres.len() + game.custom_genres.len());
+    let mut seen_genres: HashSet<String> = HashSet::new();
+    for g in game.genres.iter().chain(game.custom_genres.iter()) {
+        if seen_genres.insert(g.trim().to_lowercase()) {
+            merged_genres.push(g.as_str());
+        }
+    }
     json!({
         "id": game.id,
         "title": game.title,
@@ -231,7 +238,7 @@ pub fn game_payload(game: &DetectedGame) -> Value {
         "platform": game.platform.as_str(),
         "steamAppId": game.steam_store_id(),
         "description": game.short_description,
-        "genres": game.genres,
+        "genres": merged_genres,
         "tags": game.tags,
         "isFavorite": game.is_favorite,
         "installed": game.is_installed,
@@ -307,6 +314,8 @@ struct CachedCall<'a> {
     /// What the answer is filed under: a game id, [`HOME_CACHE_KEY`] or [`LIBRARY_CACHE_KEY`].
     key: &'a str,
     hook: &'a str,
+    /// Optional cache signature suffix (used so an empty library does not poison `@home`).
+    scope: &'a str,
     /// The longest the answer is reused; the answer itself may ask for less.
     max_hours: u64,
     /// Asks again even if the cached answer is still fresh.
@@ -426,7 +435,11 @@ impl PluginEngine {
         parse: impl Fn(&Value) -> D,
     ) -> CachedAnswer<D> {
         let settings = effective_settings(plugin, config);
-        let signature = Self::signature(plugin, &settings, lang);
+        let mut signature = Self::signature(plugin, &settings, lang);
+        if !call.scope.is_empty() {
+            signature.push('|');
+            signature.push_str(call.scope);
+        }
         let plugin_id = plugin.manifest.id.as_str();
         let now_ms = call.now_ms;
 
@@ -482,6 +495,9 @@ impl PluginEngine {
                 CachedAnswer { data: Some(data), error: None, logs: Vec::new(), fetched_at: now_ms }
             }
             Err(error) => {
+                if let Some(storage) = &error.storage {
+                    let _ = lock(db).save_plugin_storage(plugin_id, storage);
+                }
                 let message = format!("{}: {}", T::PluginFailed.s(), error.message);
                 let logs: Vec<String> = error
                     .logs
@@ -540,6 +556,7 @@ impl PluginEngine {
         let call = CachedCall {
             key: &game.id,
             hook: "gameDetails",
+            scope: "",
             max_hours: plugin.manifest.cache_hours,
             force,
             now_ms,
@@ -589,6 +606,7 @@ impl PluginEngine {
         let call = CachedCall {
             key: HOME_CACHE_KEY,
             hook: "home",
+            scope: if visible.is_empty() { "empty" } else { "" },
             max_hours: plugin.manifest.cache_hours.min(HOME_MAX_CACHE_HOURS),
             force,
             now_ms,
@@ -635,6 +653,7 @@ impl PluginEngine {
         let call = CachedCall {
             key: LIBRARY_CACHE_KEY,
             hook: "library",
+            scope: "",
             max_hours: manifest.cache_hours.min(LIBRARY_MAX_CACHE_HOURS),
             force,
             now_ms,
@@ -739,9 +758,15 @@ impl PluginEngine {
         let visible: Vec<&DetectedGame> = games.iter().filter(|game| !game.is_hidden).collect();
         let args = library_context(&visible, now_ms);
 
-        let output = self
-            .call(plugin, &settings, &storage, lang, &format!("commands.{command_id}"), &args)
-            .map_err(|error| format!("{}: {}", T::PluginFailed.s(), error.message))?;
+        let output = match self.call(plugin, &settings, &storage, lang, &format!("commands.{command_id}"), &args) {
+            Ok(output) => output,
+            Err(error) => {
+                if let Some(storage) = &error.storage {
+                    let _ = lock(db).save_plugin_storage(plugin_id, storage);
+                }
+                return Err(format!("{}: {}", T::PluginFailed.s(), error.message));
+            }
+        };
         if let Some(storage) = &output.storage {
             let _ = lock(db).save_plugin_storage(plugin_id, storage);
         }
@@ -1428,5 +1453,50 @@ mod tests {
         assert!(info.game_details && !info.home, "what it adds is what its manifest says");
         assert!(describe(&home_plugin(HOME, 2), &untouched, Lang::It).home);
         assert!(installed_state(None).enabled);
+    }
+
+    #[test]
+    fn payload_includes_custom_genres_and_home_cache_does_not_freeze_empty_library() {
+        let mut g = game("steam:10", "Hollow Knight");
+        g.genres = vec!["Indie".into(), "Azione".into()];
+        g.custom_genres = vec!["azione".into(), "Metroidvania".into()];
+        let payload = game_payload(&g);
+        assert_eq!(payload["genres"], json!(["Indie", "Azione", "Metroidvania"]));
+
+        let db = Mutex::new(LibraryDb::open_in_memory().unwrap());
+        let engine = PluginEngine::with_transport(FakeTransport::offline(), "0.1.0");
+        let plugin = home_plugin(
+            r#"
+            kanso.plugin({
+              home(ctx) {
+                if (ctx.games.length === 0) return null;
+                return { title: "Pick", games: [{ id: ctx.games[0].id }] };
+              },
+            });
+            "#,
+            4,
+        );
+        let config = enabled(&[]);
+        // Rendered before initial scan completed: must NOT lock out the real library for 4 hours
+        let empty = engine.home_data(&db, &plugin, &config, Lang::En, &[], false, 1_000);
+        assert!(empty.data.as_ref().unwrap().is_empty());
+        let populated = engine.home_data(&db, &plugin, &config, Lang::En, &[g], false, 2_000);
+        assert_eq!(populated.data.unwrap().games.len(), 1);
+
+        // Failing hook still persists kanso.storage mutations into LibraryDb
+        let err_plugin = test_plugin(
+            r#"
+            kanso.plugin({
+              gameDetails() {
+                kanso.storage.set("backoffUntil", 999);
+                throw new Error("rate limited");
+              },
+            });
+            "#,
+        );
+        let ans = engine.game_data(&db, &err_plugin, &config, Lang::En, &game("steam:1", "X"), false, 3_000);
+        assert!(ans.error.is_some());
+        let stored = lock(&db).load_plugin_storage("demo").unwrap();
+        assert_eq!(stored.get("backoffUntil").map(String::as_str), Some("999"));
     }
 }

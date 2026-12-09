@@ -71,6 +71,7 @@ import {
   LIBRARY_SORTS,
   activeFilterCount,
   applyLibraryFilters,
+  canonicalGenreKey,
   countLibrary,
   countSmartCollection,
   filtersFromCollection,
@@ -276,6 +277,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   // The category Settings opens on when it is opened for something in particular
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const openSettings = (section: SettingsSection | null = null) => {
+    if (themeEditorBase) return;
     setSettingsEverOpened(true);
     setSettingsSection(section);
     setIsSettingsOpen(true);
@@ -1280,23 +1282,37 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   // A genre filter whose last game was edited or uninstalled would show an empty library
   const activeGenrePool = filters.platform === "emulator" ? emulatedGenres : genres;
   const platformPoolCount = libraryPool.length;
-  const hiddenGenreLabel = useMemo(() => {
-    if (filters.collection !== "hidden" || !filters.genre) return null;
+  const targetGenreCanon = filters.genre ? canonicalGenreKey(filters.genre) : null;
+  const poolGenreLabel = useMemo(() => {
+    if (!filters.genre || !targetGenreCanon) return null;
+    const wantHidden = filters.collection === "hidden";
     for (const game of libraryPool) {
-      if (!game.isHidden) continue;
-      const found = game.genres.find((genre) => genreKey(genre) === filters.genre);
+      if (game.isHidden !== wantHidden) continue;
+      const found = game.genres.find(
+        (genre) => genreKey(genre) === filters.genre || canonicalGenreKey(genre) === targetGenreCanon
+      );
       if (found) return found;
     }
     return null;
-  }, [filters.collection, filters.genre, libraryPool]);
+  }, [filters.collection, filters.genre, targetGenreCanon, libraryPool]);
   const activeGenre =
-    activeGenrePool.find((g) => g.key === filters.genre) ??
-    (filters.genre && hiddenGenreLabel ? { key: filters.genre, label: hiddenGenreLabel, count: 1 } : null);
+    (filters.genre
+      ? activeGenrePool.find(
+          (g) => g.key === filters.genre || canonicalGenreKey(g.key) === targetGenreCanon
+        )
+      : undefined) ??
+    (filters.genre && (poolGenreLabel || activeCollectionId !== null)
+      ? {
+          key: filters.genre,
+          label: poolGenreLabel ?? activeCollection?.genre ?? filters.genre,
+          count: 0,
+        }
+      : null);
   useEffect(() => {
-    if (filters.genre && !activeGenre && platformPoolCount > 0) {
+    if (filters.genre && !activeGenre && activeCollectionId === null && platformPoolCount > 0) {
       setFilters((f) => ({ ...f, genre: null }));
     }
-  }, [filters.genre, activeGenre, platformPoolCount]);
+  }, [filters.genre, activeGenre, activeCollectionId, platformPoolCount]);
 
   useEffect(() => {
     if (emulatorsRead && filters.platform === "emulator" && emulatedGames.length === 0) {
@@ -1305,23 +1321,26 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   }, [emulatorsRead, filters.platform, emulatedGames.length]);
 
   // Same for a tag (tags also change with the interface language)
-  const hiddenTagLabel = useMemo(() => {
-    if (filters.collection !== "hidden" || !filters.tag) return null;
-    for (const game of games) {
-      if (!game.isHidden) continue;
+  const poolTagLabel = useMemo(() => {
+    if (!filters.tag) return null;
+    const wantHidden = filters.collection === "hidden";
+    for (const game of libraryPool) {
+      if (game.isHidden !== wantHidden) continue;
       const found = game.tags.find((tag) => genreKey(tag) === filters.tag);
       if (found) return found;
     }
     return null;
-  }, [filters.collection, filters.tag, games]);
+  }, [filters.collection, filters.tag, libraryPool]);
   const activeTag =
     tags.find((tag) => tag.key === filters.tag) ??
-    (filters.tag && hiddenTagLabel ? { key: filters.tag, label: hiddenTagLabel, count: 1 } : null);
+    (filters.tag && (poolTagLabel || activeCollectionId !== null)
+      ? { key: filters.tag, label: poolTagLabel ?? activeCollection?.tag ?? filters.tag, count: 0 }
+      : null);
   useEffect(() => {
-    if (filters.tag && !activeTag && games.length > 0) {
+    if (filters.tag && !activeTag && activeCollectionId === null && games.length > 0) {
       setFilters((f) => ({ ...f, tag: null }));
     }
-  }, [filters.tag, activeTag, games.length]);
+  }, [filters.tag, activeTag, activeCollectionId, games.length]);
 
   // Showing the last hidden game again empties that pool: go back to the library
   useEffect(() => {
@@ -1605,6 +1624,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           onSelectCollection={selectSmartCollection}
           onDeleteCollection={deleteSmartCollection}
           expandGenresOnClick={config.expandGenresOnClick}
+          settingsLoaded={settingsLoaded}
         />
 
         <main ref={mainRef} className="app-main scroll-area fade-top min-w-0 flex-1 space-y-4 overflow-y-auto">
@@ -1926,6 +1946,32 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       {pagesPosition === "bottom" && pageTabs}
       </div>
 
+      {commandRun && (
+        <Suspense fallback={null}>
+          <PluginCommandDialog
+            run={commandRun}
+            games={allGames}
+            isTopmost={
+              !detailGame &&
+              !editingGame &&
+              !isSettingsOpen &&
+              !themeEditorBase &&
+              !isUpdateModalOpen &&
+              !isPaletteOpen
+            }
+            onClose={closeCommand}
+            onRunAgain={() => {
+              if (commandRun) void startCommand(commandRun);
+            }}
+            onOpenGame={(game) => {
+              closeCommand();
+              setDetailGameId(game.id);
+            }}
+            onLaunch={handleLaunchGame}
+          />
+        </Suspense>
+      )}
+
       {detailGame && (
         <Suspense fallback={null}>
           <GameDetail
@@ -1938,7 +1984,13 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
                 : null
             }
             isLaunching={launchingId !== null && launchingId === detailGameId}
-            isTopmost={!editingGame && !isSettingsOpen && !isUpdateModalOpen && !isPaletteOpen}
+            isTopmost={
+              !editingGame &&
+              !isSettingsOpen &&
+              !themeEditorBase &&
+              !isUpdateModalOpen &&
+              !isPaletteOpen
+            }
             onClose={closeDetail}
             onLaunch={handleLaunchGame}
             onToggleFavorite={handleToggleFavorite}
@@ -1957,12 +2009,16 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               closeDetail();
             }}
             onSelectTag={(key) => {
+              const isEmulatedDetail = detailGame.platform === "emulator";
+              const genrePool = isEmulatedDetail ? emulatedGenres : genres;
               const isGenreInstead =
-                !tags.some((tag) => tag.key === key) && genres.some((genre) => genre.key === key);
+                (isEmulatedDetail || !tags.some((tag) => tag.key === key)) &&
+                genrePool.some((genre) => genre.key === key);
               setActiveCollectionId(null);
               setFilters({
                 ...EMPTY_FILTERS,
                 collection: collectionOf(detailGame),
+                platform: isEmulatedDetail && isGenreInstead ? "emulator" : null,
                 ...(isGenreInstead ? { genre: key } : { tag: key }),
               });
               setSearchQuery("");
@@ -1997,31 +2053,6 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         </Suspense>
       )}
 
-      {commandRun && (
-        <Suspense fallback={null}>
-          <PluginCommandDialog
-            run={commandRun}
-            games={allGames}
-            isTopmost={
-              !detailGame &&
-              !editingGame &&
-              !isSettingsOpen &&
-              !isUpdateModalOpen &&
-              !isPaletteOpen
-            }
-            onClose={closeCommand}
-            onRunAgain={() => {
-              if (commandRun) void startCommand(commandRun);
-            }}
-            onOpenGame={(game) => {
-              closeCommand();
-              setDetailGameId(game.id);
-            }}
-            onLaunch={handleLaunchGame}
-          />
-        </Suspense>
-      )}
-
       {/* Errors float above every dialog: a failed launch from the detail view stays readable.
           Fixed colors: the toast must stand out on any theme. */}
       {statusMessage && (
@@ -2038,6 +2069,19 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             {t("common.close")}
           </button>
         </div>
+      )}
+
+      {editingGame && (
+        <Suspense fallback={null}>
+          <EditGameModal
+            game={editingGame}
+            hasApiKey={hasApiKey}
+            isTopmost={!isSettingsOpen && !themeEditorBase && !isUpdateModalOpen && !isPaletteOpen}
+            onClose={closeEdit}
+            onGameUpdated={upsertSingleGameInState}
+            onOpenSettings={() => openSettings("library")}
+          />
+        </Suspense>
       )}
 
       {(isSettingsOpen || settingsEverOpened) && (
@@ -2082,7 +2126,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             updateCheckError={updateCheckError}
             onCheckForUpdate={() => void runUpdateCheck(true)}
             onOpenUpdate={openUpdateDialog}
-            isTopmost={!isUpdateModalOpen && !isPaletteOpen}
+            isTopmost={!themeEditorBase && !isUpdateModalOpen && !isPaletteOpen}
           />
         </Suspense>
       )}
@@ -2107,19 +2151,6 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         </Suspense>
       )}
 
-      {editingGame && (
-        <Suspense fallback={null}>
-          <EditGameModal
-            game={editingGame}
-            hasApiKey={hasApiKey}
-            isTopmost={!isSettingsOpen && !isUpdateModalOpen && !isPaletteOpen}
-            onClose={closeEdit}
-            onGameUpdated={upsertSingleGameInState}
-            onOpenSettings={() => openSettings("library")}
-          />
-        </Suspense>
-      )}
-
       {isPaletteOpen && (
         <Suspense fallback={null}>
           <CommandPalette
@@ -2128,11 +2159,13 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             games={allGames}
             collections={config.collections}
             navPages={navPages}
+            navGroups={navGroups}
             activeView={mainView}
             activeThemeId={activeTheme.id}
             userThemes={userThemes}
             pluginCommands={pluginCommands}
             installedOnly={installedOnly}
+            settingsDisabled={themeEditorBase !== null}
             onClose={() => setIsPaletteOpen(false)}
             onOpenGame={(game) => {
               setIsPaletteOpen(false);

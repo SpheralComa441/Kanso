@@ -1788,8 +1788,32 @@ pub fn list_user_themes(themes_dir: &Path) -> (Vec<Theme>, Vec<String>) {
     }
 
     themes.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.id.cmp(&b.id)));
-    themes.dedup_by(|later, earlier| later.id == earlier.id);
+    let mut seen_ids = std::collections::HashSet::new();
+    themes.retain(|theme| seen_ids.insert(theme.id.clone()));
     (themes, warnings)
+}
+
+fn write_theme_atomic(dest: &Path, json: &str) -> Result<(), String> {
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("{} {}: {e}", T::CannotCreateFolder.s(), parent.display()))?;
+    }
+    let tmp = dest.with_extension("json.tmp");
+    let write_res = fs::write(&tmp, json).and_then(|()| match fs::rename(&tmp, dest) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => {
+            if dest.exists() {
+                let _ = fs::remove_file(dest);
+                fs::rename(&tmp, dest).map_err(|_| rename_err)
+            } else {
+                Err(rename_err)
+            }
+        }
+    });
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_res.map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))
 }
 
 fn read_theme_file(path: &Path) -> Result<Theme, String> {
@@ -1842,8 +1866,7 @@ pub fn save_user_theme(
     };
 
     let dest = theme_path(themes_dir, &theme.id);
-    fs::write(&dest, theme.to_json())
-        .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))?;
+    write_theme_atomic(&dest, &theme.to_json())?;
     for old_file in existing_files {
         if old_file != dest {
             let _ = fs::remove_file(old_file);
@@ -1870,8 +1893,7 @@ pub fn export_theme_file(theme: &Theme, dest: &Path) -> Result<(), String> {
         return Err(format!("{} {}", T::CannotSave.s(), dest.display()));
     }
     let theme = theme.validated()?;
-    fs::write(dest, theme.to_json())
-        .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))
+    write_theme_atomic(dest, &theme.to_json())
 }
 
 pub fn delete_user_theme(themes_dir: &Path, id: &str) -> Result<(), String> {
@@ -2804,5 +2826,19 @@ mod tests {
         delete_user_theme(themes_dir, "aurora-custom").unwrap();
         let (after_delete, _) = list_user_themes(themes_dir);
         assert!(after_delete.is_empty());
+
+        // Two files yielding the same sanitized id whose names sort around an unrelated theme
+        let mut first = Theme::from_json(raw).unwrap();
+        first.name = "Alpha Theme".to_string();
+        let mut middle = Theme::from_json(raw).unwrap();
+        middle.name = "Middle Theme".to_string();
+        let mut last = Theme::from_json(raw).unwrap();
+        last.name = "Zeta Theme".to_string();
+        fs::write(themes_dir.join("dup.json"), first.to_json()).unwrap();
+        fs::write(themes_dir.join("other.json"), middle.to_json()).unwrap();
+        fs::write(themes_dir.join("dup.kanso-theme.json"), last.to_json()).unwrap();
+        let (deduped, _) = list_user_themes(themes_dir);
+        assert_eq!(deduped.iter().filter(|t| t.id == "dup").count(), 1);
+        assert_eq!(deduped.len(), 2);
     }
 }

@@ -54,6 +54,10 @@ impl GamePlatform {
 
     /// Inverse of [`Self::as_str`], used when reading the platform column back from the database.
     pub fn parse(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("battlenet") {
+            return Some(GamePlatform::BattleNet);
+        }
         [
             GamePlatform::Steam,
             GamePlatform::Epic,
@@ -67,7 +71,7 @@ impl GamePlatform {
             GamePlatform::Plugin,
         ]
         .into_iter()
-        .find(|platform| platform.as_str().eq_ignore_ascii_case(raw.trim()))
+        .find(|platform| platform.as_str().eq_ignore_ascii_case(trimmed))
     }
 }
 

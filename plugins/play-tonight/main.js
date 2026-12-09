@@ -64,8 +64,8 @@ kanso.plugin({
 
       // In progress: marked as such, or simply played in the last month
       const continuing = games.filter((game) => game.status === "playing" || (started(game) && recent(game) && game.status !== "backlog"));
-      // Waiting: marked as backlog, or never started
-      const waiting = games.filter((game) => game.status === "backlog" || !started(game));
+      // Waiting: marked as backlog, or never started (and not marked as playing)
+      const waiting = games.filter((game) => (game.status === "backlog" || !started(game)) && game.status !== "playing");
       // Forgotten: played once, untouched for two months or more
       const forgotten = games.filter((game) => started(game) && game.lastPlayedAt && now - game.lastPlayedAt >= 60 * DAY);
 

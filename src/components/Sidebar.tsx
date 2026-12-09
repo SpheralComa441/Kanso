@@ -76,6 +76,8 @@ interface SidebarProps {
   onDeleteCollection?: (id: string) => void;
   /** Whether clicking Genres in the sidebar also unfolds the genres list below it. */
   expandGenresOnClick?: boolean;
+  /** Async initial settings have loaded; avoids collapsing saved UI state during startup. */
+  settingsLoaded?: boolean;
 }
 
 /** Tags shown before "show all": the list can run to a hundred entries. */
@@ -302,6 +304,7 @@ export function Sidebar({
   onSelectCollection,
   onDeleteCollection,
   expandGenresOnClick = true,
+  settingsLoaded = true,
 }: SidebarProps) {
   const { t } = useI18n();
   const [showAllTags, setShowAllTags] = useState(false);
@@ -318,13 +321,20 @@ export function Sidebar({
     writeUiPreference(SECTION_PREF_KEYS[kind], open ? "open" : "closed");
   };
 
+  const wasSettingsLoaded = useRef(settingsLoaded);
   const prevExpandGenres = useRef(expandGenresOnClick);
   useEffect(() => {
+    if (!settingsLoaded) return;
+    if (!wasSettingsLoaded.current) {
+      wasSettingsLoaded.current = true;
+      prevExpandGenres.current = expandGenresOnClick;
+      return;
+    }
     if (prevExpandGenres.current && !expandGenresOnClick) {
       setSectionUnfolded("genres", false);
     }
     prevExpandGenres.current = expandGenresOnClick;
-  }, [expandGenresOnClick]);
+  }, [expandGenresOnClick, settingsLoaded]);
 
   /** A section title: shows the tiles and unfolds the list; with the tiles in view, folds it. */
   const browse = (kind: CategoryKind) => {

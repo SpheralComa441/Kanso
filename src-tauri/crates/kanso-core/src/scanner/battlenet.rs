@@ -42,41 +42,16 @@ pub fn scan_battlenet_installed() -> SourceScanOutput {
 
 #[cfg(target_os = "windows")]
 fn read_windows_uninstall_entries() -> Vec<RawUninstallEntry> {
-    use winreg::enums::HKEY_LOCAL_MACHINE;
-    use winreg::RegKey;
-
-    let mut results = Vec::new();
-    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
-    let uninstall_path = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
-
-    let Ok(uninstall_key) = hklm.open_subkey(uninstall_path) else {
-        return results;
-    };
-
-    for subkey_name in uninstall_key.enum_keys().flatten() {
-        let Ok(subkey) = uninstall_key.open_subkey(&subkey_name) else {
-            continue;
-        };
-
-        let display_name = subkey.get_value::<String, _>("DisplayName").unwrap_or_default();
-        let install_location = subkey
-            .get_value::<String, _>("InstallLocation")
-            .unwrap_or_default();
-        let uninstall_string = subkey
-            .get_value::<String, _>("UninstallString")
-            .unwrap_or_default();
-        let publisher = subkey.get_value::<String, _>("Publisher").unwrap_or_default();
-
-        results.push(RawUninstallEntry {
-            subkey_name,
-            display_name,
-            install_location,
-            uninstall_string,
-            publisher,
-        });
-    }
-
-    results
+    super::registry::read_uninstall_entries()
+        .into_iter()
+        .map(|entry| RawUninstallEntry {
+            display_name: entry.get("DisplayName").to_string(),
+            install_location: entry.get("InstallLocation").to_string(),
+            uninstall_string: entry.get("UninstallString").to_string(),
+            publisher: entry.get("Publisher").to_string(),
+            subkey_name: entry.subkey_name,
+        })
+        .collect()
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -96,8 +71,9 @@ pub fn is_battlenet_game_entry(entry: &RawUninstallEntry) -> bool {
     let subkey_lower = entry.subkey_name.trim().to_ascii_lowercase();
     let display_lower = display_trimmed.to_ascii_lowercase();
 
-    // Exclude the Battle.net client itself
+    // Exclude the Battle.net client itself and Inno Setup / Steam entries from other stores
     if subkey_lower == "battle.net"
+        || subkey_lower.ends_with("_is1")
         || BATTLENET_CLIENT_NAMES
             .iter()
             .any(|client_name| display_lower == *client_name)
@@ -106,6 +82,9 @@ pub fn is_battlenet_game_entry(entry: &RawUninstallEntry) -> bool {
     }
 
     let uninstall_lower = entry.uninstall_string.to_ascii_lowercase();
+    if uninstall_lower.contains("steam://") {
+        return false;
+    }
     let publisher_lower = entry.publisher.to_ascii_lowercase();
 
     uninstall_lower.contains("battle.net")
@@ -282,8 +261,17 @@ fn normalize_dir_key(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+}
+
 fn slugify_key(s: &str) -> String {
-    s.chars()
+    let slug: String = s
+        .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() {
                 c.to_ascii_lowercase()
@@ -293,7 +281,12 @@ fn slugify_key(s: &str) -> String {
         })
         .collect::<String>()
         .trim_matches('-')
-        .to_string()
+        .to_string();
+    if slug.is_empty() {
+        format!("{:016x}", fnv1a_64(s.trim().to_lowercase().as_bytes()))
+    } else {
+        slug
+    }
 }
 
 #[cfg(test)]

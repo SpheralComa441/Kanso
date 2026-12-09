@@ -163,7 +163,9 @@ impl LibraryStore {
                         scanned.clean_title = cached.clean_title.clone();
                         scanned.title_provisional = cached.title_provisional;
                     }
-                    if scanned.launch_uri.is_some() || cached.executable_path.is_some() {
+                    let prefers_exe = matches!(scanned.platform, GamePlatform::Xbox | GamePlatform::BattleNet)
+                        || cached.launch_args.as_deref().is_some_and(|args| !args.trim().is_empty());
+                    if (!prefers_exe && scanned.launch_uri.is_some()) || cached.executable_path.is_some() {
                         scanned.executable_path = cached.executable_path.clone();
                     }
                 } else if scanned.title_provisional
@@ -510,13 +512,6 @@ impl LibraryStore {
             game.title_provisional = false;
         }
 
-        game.executable_path = cleaned_exe;
-
-        game.short_description = payload
-            .short_description
-            .map(|d| d.trim().to_string())
-            .filter(|d| !d.is_empty());
-
         if let Some(raw_notes) = payload.notes.as_deref() {
             game.notes = sanitize_game_notes(Some(raw_notes));
         }
@@ -524,6 +519,20 @@ impl LibraryStore {
         if let Some(raw_args) = payload.launch_args.as_deref() {
             game.launch_args = sanitize_launch_args(Some(raw_args));
         }
+
+        let keep_detected_exe = cleaned_exe.is_none()
+            && !game.custom_override
+            && game.executable_path.is_some()
+            && (matches!(game.platform, GamePlatform::Xbox | GamePlatform::BattleNet)
+                || game.launch_args.is_some());
+        if !keep_detected_exe {
+            game.executable_path = cleaned_exe;
+        }
+
+        game.short_description = payload
+            .short_description
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty());
 
         let mut seen: HashSet<String> = HashSet::new();
         game.genres = payload
@@ -1410,6 +1419,103 @@ mod tests {
         assert_eq!(
             merged.games[0].notes.as_deref(),
             Some("- Malenia battuta al livello 120")
+        );
+    }
+
+    #[test]
+    fn manual_edit_and_rescan_never_wipe_executable_path_on_xbox_or_launch_args_games() {
+        let mut xbox = DetectedGame::new_detected(
+            "xbox:Studio.Game".into(),
+            "Xbox Game".into(),
+            "Xbox Game".into(),
+            GamePlatform::Xbox,
+            Some("Studio.Game_abc".into()),
+            r"C:\XboxGames\Game".into(),
+            Some(r"C:\XboxGames\Game\game.exe".into()),
+            Some("msxbox://game/?productId=9AAA".into()),
+        );
+        let epic = DetectedGame::new_detected(
+            "epic:App".into(),
+            "Epic Game".into(),
+            "Epic Game".into(),
+            GamePlatform::Epic,
+            Some("App".into()),
+            r"C:\Epic\Game".into(),
+            Some(r"C:\Epic\Game\game.exe".into()),
+            Some("com.epicgames.launcher://apps/App?action=launch&silent=true".into()),
+        );
+        let mut store = LibraryStore {
+            games: vec![xbox.clone(), epic.clone()],
+        };
+
+        // Saving a manual edit without passing an exe does not drop the detected exe on Xbox or launchArgs games
+        let edited_xbox = store
+            .apply_manual_update(GameManualUpdate {
+                id: "xbox:Studio.Game".into(),
+                title: "Xbox Game".into(),
+                executable_path: None,
+                short_description: None,
+                genres: vec![],
+                is_favorite: Some(true),
+                notes: None,
+                launch_args: None,
+            })
+            .unwrap();
+        assert_eq!(
+            edited_xbox.executable_path.as_deref(),
+            Some(r"C:\XboxGames\Game\game.exe")
+        );
+
+        let edited_epic = store
+            .apply_manual_update(GameManualUpdate {
+                id: "epic:App".into(),
+                title: "Epic Game".into(),
+                executable_path: None,
+                short_description: None,
+                genres: vec![],
+                is_favorite: None,
+                notes: None,
+                launch_args: Some("-dx12".into()),
+            })
+            .unwrap();
+        assert_eq!(
+            edited_epic.executable_path.as_deref(),
+            Some(r"C:\Epic\Game\game.exe")
+        );
+
+        // Even if an older DB stored executable_path: None with custom_override: true, rescanning heals it
+        xbox.custom_override = true;
+        xbox.executable_path = None;
+        let mut stale_epic = epic.clone();
+        stale_epic.custom_override = true;
+        stale_epic.executable_path = None;
+        stale_epic.launch_args = Some("-dx12".into());
+        let mut stale_store = LibraryStore {
+            games: vec![xbox, stale_epic],
+        };
+        let healed = stale_store.merge_with_scan(ScanReport {
+            games: vec![
+                DetectedGame::new_detected(
+                    "xbox:Studio.Game".into(),
+                    "Xbox Game".into(),
+                    "Xbox Game".into(),
+                    GamePlatform::Xbox,
+                    Some("Studio.Game_abc".into()),
+                    r"C:\XboxGames\Game".into(),
+                    Some(r"C:\XboxGames\Game\game.exe".into()),
+                    None,
+                ),
+                epic,
+            ],
+            warnings: vec![],
+        });
+        assert_eq!(
+            healed.games.iter().find(|g| g.id == "epic:App").unwrap().executable_path.as_deref(),
+            Some(r"C:\Epic\Game\game.exe")
+        );
+        assert_eq!(
+            healed.games.iter().find(|g| g.id == "xbox:Studio.Game").unwrap().executable_path.as_deref(),
+            Some(r"C:\XboxGames\Game\game.exe")
         );
     }
 }

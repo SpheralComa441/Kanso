@@ -68,6 +68,8 @@ pub(crate) struct AppState {
     pub(crate) news_cache: news::NewsCache,
     /// Games Kanso currently sees running, kept by the play time tracker.
     pub(crate) running_games: Arc<Mutex<Vec<String>>>,
+    /// Shared active play-time session tracker, flushed cleanly when Kanso exits.
+    pub(crate) playtime_tracker: playtime::SharedTracker,
     pub(crate) plugins: Arc<plugins::PluginHost>,
     /// The background pass that completes the library is under way: one at a time.
     completing_library: Arc<std::sync::atomic::AtomicBool>,
@@ -214,6 +216,9 @@ async fn scan_games(
     let emulators = Arc::clone(&state.emulators);
     let dlss_cache = Arc::clone(&state.dlss_cache);
     let emulators_file = emulators::remembered_file(&app);
+    let steam_account_marker = resolve_app_data_dir(&app)
+        .ok()
+        .map(|dir| dir.join("steam_account"));
     let app_handle = app.clone();
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -226,9 +231,28 @@ async fn scan_games(
             dlss.games = None;
         }
 
-        let steam_ownership = kanso_core::scanner::steam::detect_steam_root().and_then(|root| {
-            kanso_core::scanner::steam_licenses::read_steam_ownership(&root)
-        });
+        let steam_root = kanso_core::scanner::steam::detect_steam_root();
+        let current_steam_account = steam_root
+            .as_deref()
+            .and_then(kanso_core::scanner::steam::steam_account_config_dir)
+            .and_then(|cfg| {
+                cfg.parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .map(str::to_string)
+            });
+        let prev_steam_account = steam_account_marker
+            .as_ref()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let same_steam_account = match (&prev_steam_account, &current_steam_account) {
+            (Some(prev), Some(curr)) => prev == curr,
+            _ => true,
+        };
+        let steam_ownership = steam_root
+            .as_deref()
+            .and_then(kanso_core::scanner::steam_licenses::read_steam_ownership);
 
         let (merged, removed_steam_ids) = {
             let mut db = lock_db(&db);
@@ -257,19 +281,30 @@ async fn scan_games(
                 merged.games = LibraryStore::load(&db)?.games;
             }
 
-            // What Steam's own counters gained since the last scan becomes play history
-            let played = kanso_core::playtime::steam_sessions_between(
-                &before,
-                &merged.games,
-                now_timestamp_ms(),
-            );
-            for session in &played {
-                let _ = db.insert_play_session(session);
+            // What Steam's own counters gained since the last scan becomes play history (only
+            // when the active local Steam account is unchanged from the prior scan).
+            if same_steam_account {
+                let played = kanso_core::playtime::steam_sessions_between(
+                    &before,
+                    &merged.games,
+                    now_timestamp_ms(),
+                );
+                for session in &played {
+                    let _ = db.insert_play_session(session);
+                }
             }
 
             merged.warnings.splice(0..0, startup_warnings);
             (merged, removed_ids)
         };
+        if let (Some(marker), Some(curr)) = (&steam_account_marker, &current_steam_account) {
+            if prev_steam_account.as_deref() != Some(curr.as_str()) {
+                if let Some(parent) = marker.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::write(marker, curr);
+            }
+        }
         if !removed_steam_ids.is_empty() {
             let _ = app_handle.emit(GAMES_REMOVED_EVENT, &removed_steam_ids);
         }
@@ -604,17 +639,20 @@ async fn complete_library(app: AppHandle, state: State<'_, AppState>) -> Result<
 
     tauri::async_runtime::spawn_blocking(move || {
         let mut guard = Some(RunningGuard(Arc::clone(&running)));
+        let mut sync_accounts_this_pass = true;
         loop {
             // Read at each pass: a pass asked for while another runs follows a change of settings
             let my_gen = sync_generation.load(Ordering::SeqCst);
             let is_stale = || sync_generation.load(Ordering::SeqCst) != my_gen;
             let config = load_config(&app);
-            accounts::sync_store_accounts(&app, &db, &|added| {
-                let _ = app.emit(GAMES_UPDATED_EVENT, added);
-            });
-            // The Game Pass catalog, where the user asked for it: public, read once a day
-            if !is_stale() && config.game_pass_catalog {
-                gamepass::sync_catalog(&app, &db, config.lang().unwrap_or(FALLBACK_LANGUAGE));
+            if sync_accounts_this_pass {
+                accounts::sync_store_accounts(&app, &db, &|added| {
+                    let _ = app.emit(GAMES_UPDATED_EVENT, added);
+                });
+                // The Game Pass catalog, where the user asked for it: public, read once a day
+                if !is_stale() && config.game_pass_catalog {
+                    gamepass::sync_catalog(&app, &db, config.lang().unwrap_or(FALLBACK_LANGUAGE));
+                }
             }
 
             let client =
@@ -648,12 +686,15 @@ async fn complete_library(app: AppHandle, state: State<'_, AppState>) -> Result<
                 std::thread::sleep(STORE_SEARCH_PAUSE);
             }
 
-            if restarted_for_change || again.swap(false, Ordering::SeqCst) {
+            let explicit_again = again.swap(false, Ordering::SeqCst);
+            if restarted_for_change || explicit_again {
+                sync_accounts_this_pass = explicit_again;
                 continue;
             }
             drop(guard.take());
             if again.swap(false, Ordering::SeqCst) && !running.swap(true, Ordering::SeqCst) {
                 guard = Some(RunningGuard(Arc::clone(&running)));
+                sync_accounts_this_pass = true;
                 continue;
             }
             break;
@@ -990,6 +1031,7 @@ fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
             TRAY_MENU_QUIT_ID => {
                 accounts::cancel_store_sign_in_browser();
                 signin_window::close_all(app);
+                playtime::flush_sessions(app);
                 app.exit(0);
             }
             _ => {}
@@ -1165,6 +1207,7 @@ async fn import_backup(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<BackupImportReport, String> {
+    let before = load_config(&app);
     let config_path = resolve_config_path(&app)?;
     let themes_dir = resolve_themes_dir(&app)?;
     let active_lang = current_language();
@@ -1189,7 +1232,24 @@ async fn import_backup(
 
     let saved_lang = import_report.config.lang().unwrap_or(FALLBACK_LANGUAGE);
     apply_language(&app_handle, saved_lang);
+    if let Ok(mut dlss) = state.dlss_cache.lock() {
+        dlss.games = None;
+    }
+    if import_report.config.emulators != before.emulators {
+        if let Ok(mut known) = state.emulators.lock() {
+            *known = None;
+        }
+    }
+    if import_report.config.has_game_pass != before.has_game_pass {
+        accounts::apply_game_pass(&app_handle, &state.db, import_report.config.has_game_pass);
+    }
+    if import_report.config.game_pass_catalog != before.game_pass_catalog {
+        gamepass::apply_setting(&app_handle, &state.db, import_report.config.game_pass_catalog);
+    }
     state.plugins.wake_background_fill();
+    if import_report.config.plugins != before.plugins {
+        plugins::sync_libraries_in_background(&app_handle, &state);
+    }
     if !all_games.is_empty() {
         let _ = app_handle.emit(GAMES_UPDATED_EVENT, &all_games);
     }
@@ -1213,8 +1273,18 @@ fn import_collections(app: AppHandle, path: String) -> Result<AppConfig, String>
     let config_path = resolve_config_path(&app)?;
     let imported = import_collections_file(Path::new(&path))?;
     let mut config = load_config(&app);
-    let mut combined = imported;
-    combined.extend(config.collections);
+    let mut combined = config.collections;
+    let mut existing_ids: std::collections::HashSet<String> =
+        combined.iter().map(|c| c.id.clone()).collect();
+    for mut col in imported {
+        if !col.id.is_empty() && existing_ids.contains(&col.id) {
+            col.id.clear();
+        }
+        if !col.id.is_empty() {
+            existing_ids.insert(col.id.clone());
+        }
+        combined.push(col);
+    }
     config.collections = sanitize_collections(combined);
     config.save_to_file(&config_path)
 }
@@ -1356,6 +1426,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
     let (db, startup_warnings) = LibraryDb::open_or_recover(&data_dir);
     let db: SharedDb = Arc::new(Mutex::new(db));
     let running_games = Arc::new(Mutex::new(Vec::new()));
+    let playtime_tracker = playtime::new_shared_tracker();
     let emulated_sessions: emulators::EmulatedSessions = Arc::default();
     let plugin_host = Arc::new(plugins::PluginHost::new(
         &app.package_info().version.to_string(),
@@ -1369,6 +1440,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         dlss_cache: Arc::default(),
         news_cache: Arc::default(),
         running_games: Arc::clone(&running_games),
+        playtime_tracker: Arc::clone(&playtime_tracker),
         plugins: Arc::clone(&plugin_host),
         completing_library: Arc::default(),
         complete_library_again: Arc::default(),
@@ -1382,7 +1454,13 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
     accounts::remove_unused_window_profiles(app);
     #[cfg(debug_assertions)]
     accounts::run_self_test_if_asked(app, &db);
-    playtime::spawn_tracker(app.clone(), Arc::clone(&db), running_games, emulated_sessions);
+    playtime::spawn_tracker(
+        app.clone(),
+        Arc::clone(&db),
+        running_games,
+        emulated_sessions,
+        playtime_tracker,
+    );
     plugins::spawn_background_fill(app.clone(), db, plugin_host);
 
     // The webview may load local files from the covers folder only. The folder must exist
@@ -1414,6 +1492,7 @@ pub fn run() {
         // running once its own window is gone
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                playtime::flush_sessions(window.app_handle());
                 accounts::cancel_store_sign_in_browser();
                 signin_window::close_all(window.app_handle());
             }

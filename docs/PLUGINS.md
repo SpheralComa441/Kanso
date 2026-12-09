@@ -185,7 +185,7 @@ when the answer arrived), so plain sequential code is all you need.
   steamAppId: "990080",      // Steam store page: the game's own, or the one matched to a game
                              // from another store; null when there is none
   description: "…",          // may be null
-  genres: ["Azione", "GDR"], // in the interface language
+  genres: ["Azione", "GDR"], // store + user custom genres, in the interface language
   tags: ["Mondo aperto"],    // Steam community tags
   isFavorite: false,
   installed: true,           // false for a game in the library that is not on disk
@@ -206,7 +206,7 @@ Folders, executables and anything else about the PC are deliberately not include
 | `kanso.plugin(hooks)` | Registers `gameDetails`, `home`, `library` and/or `commands`. |
 | `kanso.http.get(url, options)` / `post(url, options)` / `request(options)` | Returns `{ status, ok, headers, body, json() }`. Options: `headers`, `body` (string) or `json` (sent as JSON), and for `request` also `method` and `url`. A 4xx/5xx is a normal answer (`ok` is `false`); a refused or failed request throws. Redirects are **not** followed: you get the 3xx and its `location` header and may follow it yourself, if that host is declared. |
 | `kanso.http.getJson(url, options)` | `get` + `json()`, throws on a non-2xx status. |
-| `kanso.storage.get(key, fallback)` / `set(key, value)` / `remove(key)` | Small persistent notes of the plugin (tokens, ids already looked up). JSON values, at most 64 keys and 512 kB in total; saved when the call ends successfully. |
+| `kanso.storage.get(key, fallback)` / `set(key, value)` / `remove(key)` | Small persistent notes of the plugin (tokens, ids already looked up). JSON values, at most 64 keys and 512 kB in total; saved when the call finishes (even if it later throws). |
 | `kanso.settings` | The user's values for the declared settings, as strings. |
 | `kanso.locale` | Interface language: `it`, `en`, `es` or `ru`. |
 | `kanso.t(texts)` | Picks the text for `kanso.locale` from `{ en: "…", it: "…" }`. |

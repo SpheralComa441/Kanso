@@ -17,11 +17,13 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { resolveCoverUrl } from "../lib/backend";
-import { platformLabel, sourceOf } from "../lib/platforms";
+import { PLATFORM_META, platformLabel, sourceGroupLabel, sourceOf } from "../lib/platforms";
 import { BUILTIN_THEMES } from "../lib/themes";
 import type {
   CustomCollection,
   DetectedGame,
+  GameSource,
+  NavGroup,
   NavPage,
   Theme,
 } from "../types/game";
@@ -47,11 +49,13 @@ export interface CommandPaletteProps {
   games: DetectedGame[];
   collections: CustomCollection[];
   navPages: NavPage[];
+  navGroups?: readonly NavGroup[];
   activeView: MainView;
   activeThemeId: string;
   userThemes: Theme[];
   pluginCommands: PluginCommandEntry[];
   installedOnly: boolean;
+  settingsDisabled?: boolean;
   onClose: () => void;
   onOpenGame: (game: DetectedGame) => void;
   onLaunchGame: (game: DetectedGame) => void;
@@ -73,11 +77,13 @@ export function CommandPalette({
   games,
   collections,
   navPages,
+  navGroups = ["library", "genres", "tags"],
   activeView,
   activeThemeId,
   userThemes,
   pluginCommands,
   installedOnly,
+  settingsDisabled = false,
   onClose,
   onOpenGame,
   onLaunchGame,
@@ -93,11 +99,15 @@ export function CommandPalette({
   const { t, duration } = useI18n();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [brokenCovers, setBrokenCovers] = useState<ReadonlySet<string>>(() => new Set());
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setBrokenCovers(new Set());
+      return;
+    }
     setQuery("");
     setActiveIndex(0);
     const frame = window.requestAnimationFrame(() => {
@@ -176,11 +186,18 @@ export function CommandPalette({
       if (!matches(col.name) && !matches(col.genre ?? "") && !matches(col.tag ?? "")) {
         continue;
       }
+      const colPlatformLabel = !col.platform
+        ? null
+        : col.platform === "emulator" ||
+            col.platform.startsWith("plugin:") ||
+            Object.prototype.hasOwnProperty.call(PLATFORM_META, col.platform)
+          ? sourceGroupLabel(col.platform as GameSource, t)
+          : col.platform;
       out.push({
         id: `collection:${col.id}`,
         group: "collections",
         title: col.name,
-        subtitle: [col.platform, col.genre, col.tag, col.query].filter(Boolean).join(" · ") || undefined,
+        subtitle: [colPlatformLabel, col.genre, col.tag, col.query].filter(Boolean).join(" · ") || undefined,
         icon: <Bookmark className="h-3.5 w-3.5 text-accent" />,
         onSelect: () => {
           onClose();
@@ -199,8 +216,10 @@ export function CommandPalette({
       ...(navPages.includes("emulators")
         ? [{ view: "emulators" as const, label: t("sidebar.emulators") }]
         : []),
-      { view: "genres", label: t("sidebar.genre") },
-      { view: "tags", label: t("sidebar.tags") },
+      ...(navGroups.includes("genres")
+        ? [{ view: "genres" as const, label: t("sidebar.genre") }]
+        : []),
+      ...(navGroups.includes("tags") ? [{ view: "tags" as const, label: t("sidebar.tags") }] : []),
     ];
     for (const page of pageCandidates) {
       if (!matches(page.label)) continue;
@@ -247,15 +266,19 @@ export function CommandPalette({
           onToggleInstalledOnly();
         },
       },
-      {
-        id: "action:settings",
-        title: t("palette.actionSettings"),
-        icon: <Settings className="h-3.5 w-3.5 text-zinc-400" />,
-        onSelect: () => {
-          onClose();
-          onOpenSettings();
-        },
-      },
+      ...(settingsDisabled
+        ? []
+        : [
+            {
+              id: "action:settings",
+              title: t("palette.actionSettings"),
+              icon: <Settings className="h-3.5 w-3.5 text-zinc-400" />,
+              onSelect: () => {
+                onClose();
+                onOpenSettings();
+              },
+            },
+          ]),
     ];
     for (const action of actions) {
       if (matches(action.title)) {
@@ -311,11 +334,13 @@ export function CommandPalette({
     games,
     collections,
     navPages,
+    navGroups,
     activeView,
     activeThemeId,
     userThemes,
     pluginCommands,
     installedOnly,
+    settingsDisabled,
     t,
     duration,
     onClose,
@@ -370,7 +395,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="below-header fixed inset-x-0 bottom-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-10 backdrop-blur-sm motion-backdrop"
+      className="below-header fixed inset-x-0 bottom-0 z-[54] flex items-start justify-center bg-black/70 px-4 pt-10 backdrop-blur-sm motion-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -454,12 +479,15 @@ export function CommandPalette({
                       onClick={item.onSelect}
                       className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus:outline-none"
                     >
-                      {item.coverUrl ? (
+                      {item.coverUrl && !brokenCovers.has(item.coverUrl) ? (
                         <img
                           src={item.coverUrl}
                           alt=""
                           loading="lazy"
                           decoding="async"
+                          onError={() =>
+                            setBrokenCovers((prev) => new Set(prev).add(item.coverUrl!))
+                          }
                           className="h-8 w-6 shrink-0 rounded object-cover"
                         />
                       ) : (

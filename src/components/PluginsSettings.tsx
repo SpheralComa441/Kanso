@@ -64,6 +64,7 @@ interface SettingFieldProps {
 }
 
 function SettingField({ pluginId, setting, value, onChange }: SettingFieldProps) {
+  const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
   const id = `plugin-${pluginId}-${setting.key}`;
   const inputClass =
@@ -112,8 +113,7 @@ function SettingField({ pluginId, setting, value, onChange }: SettingFieldProps)
             <button
               type="button"
               onClick={() => setRevealed((shown) => !shown)}
-              aria-label={setting.label}
-              aria-pressed={revealed}
+              aria-label={`${t(revealed ? "settings.hideKey" : "settings.showKey")}: ${setting.label}`}
               className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 hover:text-zinc-200"
             >
               {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}

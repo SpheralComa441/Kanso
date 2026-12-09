@@ -1039,7 +1039,6 @@ export async function pickCustomFolder(): Promise<string | null> {
   const selected = await open({
     directory: true,
     multiple: false,
-    title: "Seleziona cartella giochi",
   });
 
   return typeof selected === "string" && selected.trim().length > 0
@@ -1053,8 +1052,7 @@ export async function pickExecutableFile(): Promise<string | null> {
   const selected = await open({
     directory: false,
     multiple: false,
-    title: "Seleziona eseguibile del gioco (.exe)",
-    filters: [{ name: "Eseguibile Windows", extensions: ["exe"] }],
+    filters: [{ name: "Windows", extensions: ["exe"] }],
   });
 
   return typeof selected === "string" && selected.trim().length > 0
@@ -1068,10 +1066,9 @@ export async function pickCoverImageFile(): Promise<string | null> {
   const selected = await open({
     directory: false,
     multiple: false,
-    title: "Seleziona immagine di copertina",
     filters: [
       {
-        name: "Immagini",
+        name: "PNG, JPEG, WebP",
         extensions: ["png", "jpg", "jpeg", "webp"],
       },
     ],
@@ -1324,15 +1321,42 @@ export async function importBackupFromFile(): Promise<BackupImportReport | null>
       throw new Error("Invalid backup file");
     }
     const local = await getSettings();
+    const existingColIds = new Set(local.collections.map((c) => c.id).filter(Boolean));
+    const incomingCols = (parsed.config?.collections ?? []).map((col) => {
+      if (col.id && existingColIds.has(col.id)) return { ...col, id: "" };
+      if (col.id) existingColIds.add(col.id);
+      return col;
+    });
     const merged = await saveSettings({
       ...DEFAULT_CONFIG,
       ...parsed.config,
       steamgriddbApiKey: local.steamgriddbApiKey || parsed.config?.steamgriddbApiKey || "",
-      collections: withCollections([
-        ...(parsed.config?.collections ?? []),
-        ...local.collections,
-      ]),
+      collections: withCollections([...local.collections, ...incomingCols]),
     } as AppConfig);
+    let gamesImported = 0;
+    if (Array.isArray(parsed.games)) {
+      const byId = new Map(previewGamesState.map((g, i) => [g.id, i]));
+      for (const incoming of parsed.games) {
+        if (!incoming || typeof incoming.id !== "string" || typeof incoming.title !== "string") continue;
+        const idx = byId.get(incoming.id);
+        if (idx !== undefined) {
+          gamesImported += 1;
+          const cur = previewGamesState[idx];
+          previewGamesState[idx] = {
+            ...cur,
+            isFavorite: cur.isFavorite || Boolean(incoming.isFavorite),
+            isHidden: cur.isHidden || Boolean(incoming.isHidden),
+            status: cur.status ?? incoming.status ?? null,
+            notes: cur.notes ?? incoming.notes ?? null,
+            customGenres: [...new Set([...cur.customGenres, ...(incoming.customGenres ?? [])])],
+          };
+        } else if (incoming.coverPath?.startsWith("https://")) {
+          gamesImported += 1;
+          byId.set(incoming.id, previewGamesState.length);
+          previewGamesState.push({ ...incoming, isInstalled: false, executablePath: null });
+        }
+      }
+    }
     let themesImported = 0;
     if (Array.isArray(parsed.themes)) {
       for (const th of parsed.themes) {
@@ -1343,7 +1367,7 @@ export async function importBackupFromFile(): Promise<BackupImportReport | null>
       }
     }
     return {
-      gamesImported: Array.isArray(parsed.games) ? parsed.games.length : 0,
+      gamesImported,
       sessionsImported: 0,
       themesImported,
       collectionsImported: merged.collections.length,
@@ -1391,9 +1415,20 @@ export async function importCollectionsFromFile(): Promise<AppConfig | null> {
         : null;
     if (!list) throw new Error("Invalid collections JSON");
     const cfg = await getSettings();
+    const existingIds = new Set(cfg.collections.map((c) => c.id).filter(Boolean));
+    const incoming = list.map((item) => {
+      if (item && typeof item === "object") {
+        const obj = item as Record<string, unknown>;
+        if (typeof obj.id === "string" && obj.id && existingIds.has(obj.id)) {
+          return { ...obj, id: "" };
+        }
+        if (typeof obj.id === "string" && obj.id) existingIds.add(obj.id);
+      }
+      return item;
+    });
     return saveSettings({
       ...cfg,
-      collections: withCollections([...list, ...cfg.collections]),
+      collections: withCollections([...cfg.collections, ...incoming]),
     });
   }
   const selected = await open({

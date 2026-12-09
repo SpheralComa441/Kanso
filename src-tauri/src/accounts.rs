@@ -129,7 +129,8 @@ fn info_of_from(summaries: &[AccountSummary], store: &Store) -> StoreAccountInfo
         method: store.method,
         connected: summary.is_some(),
         needs_sign_in: summary.is_some_and(|summary| summary.needs_sign_in),
-        library: summary.and_then(|_| library_notes().as_ref()?.get(store.platform).cloned()),
+        library: summary
+            .and_then(|_| library_notes().as_ref()?.get(store.platform).map(LibraryNote::format)),
         display_name: summary.map(|summary| summary.display_name.clone()).filter(|name| !name.is_empty()),
     }
 }
@@ -138,18 +139,74 @@ fn info_of(accounts: &AccountStore, store: &Store) -> StoreAccountInfo {
     info_of_from(&accounts.summaries(), store)
 }
 
+/// Structured library summary per store, formatted in the active UI language on read so
+/// changing languages immediately updates Settings without re-syncing stores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LibraryNote {
+    Count(usize),
+    Ubisoft {
+        from_this_pc: usize,
+        account_games: usize,
+        subscription: Option<(usize, usize)>,
+        left_out: Vec<(String, usize)>,
+    },
+}
+
+impl LibraryNote {
+    fn format(&self) -> String {
+        match self {
+            Self::Count(games) => T::AccountGames.s().replace("{n}", &games.to_string()),
+            Self::Ubisoft {
+                from_this_pc,
+                account_games,
+                subscription,
+                left_out,
+            } => {
+                let mut parts = vec![
+                    T::ClientGames.s().replace("{n}", &from_this_pc.to_string()),
+                    T::AccountGames.s().replace("{n}", &account_games.to_string()),
+                ];
+                if let Some((mine, offered)) = subscription {
+                    parts.push(
+                        T::AccountSubscriptionGames
+                            .s()
+                            .replace("{n}", &mine.to_string())
+                            .replace("{total}", &offered.to_string()),
+                    );
+                }
+                if !left_out.is_empty() {
+                    let total: usize = left_out.iter().map(|(_, count)| count).sum();
+                    let platforms: Vec<String> = left_out
+                        .iter()
+                        .take(6)
+                        .map(|(platform, count)| format!("{platform} {count}"))
+                        .collect();
+                    parts.push(
+                        T::AccountGamesLeftOut
+                            .s()
+                            .replace("{n}", &total.to_string())
+                            .replace("{platforms}", &platforms.join(", ")),
+                    );
+                }
+                parts.join(" · ")
+            }
+        }
+    }
+}
+
 /// What the last reading of each account's library found (see [`StoreAccountInfo::library`]).
 /// Kept for this run only: it is a report, not a setting.
-static LIBRARY_NOTES: Mutex<Option<HashMap<&'static str, String>>> = Mutex::new(None);
+static LIBRARY_NOTES: Mutex<Option<HashMap<&'static str, LibraryNote>>> = Mutex::new(None);
 
-fn library_notes() -> std::sync::MutexGuard<'static, Option<HashMap<&'static str, String>>> {
+fn library_notes() -> std::sync::MutexGuard<'static, Option<HashMap<&'static str, LibraryNote>>> {
     LIBRARY_NOTES.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Notes how many games the account of `store` lists.
 fn note_library(store: &Store, games: usize) {
-    let note = T::AccountGames.s().replace("{n}", &games.to_string());
-    library_notes().get_or_insert_with(HashMap::new).insert(store.platform, note);
+    library_notes()
+        .get_or_insert_with(HashMap::new)
+        .insert(store.platform, LibraryNote::Count(games));
 }
 
 /// What a reading of the Ubisoft account means for the library, and the games to add.
@@ -193,30 +250,15 @@ pub(crate) fn apply_game_pass(app: &AppHandle, db: &SharedDb, has_game_pass: boo
 /// lists, the ones of the account, the ones a subscription brought, the ones left out as not
 /// playable on a PC.
 fn note_ubisoft_library(store: &Store, library: &UbisoftLibrary, from_this_pc: usize) {
-    let mut parts = vec![
-        T::ClientGames.s().replace("{n}", &from_this_pc.to_string()),
-        T::AccountGames.s().replace("{n}", &library.games.len().to_string()),
-    ];
-    if let Some((mine, offered)) = library.subscription {
-        parts.push(
-            T::AccountSubscriptionGames
-                .s()
-                .replace("{n}", &mine.to_string())
-                .replace("{total}", &offered.to_string()),
-        );
-    }
-    if !library.left_out.is_empty() {
-        let total: usize = library.left_out.iter().map(|(_, count)| count).sum();
-        let platforms: Vec<String> =
-            library.left_out.iter().take(6).map(|(platform, count)| format!("{platform} {count}")).collect();
-        parts.push(
-            T::AccountGamesLeftOut
-                .s()
-                .replace("{n}", &total.to_string())
-                .replace("{platforms}", &platforms.join(", ")),
-        );
-    }
-    library_notes().get_or_insert_with(HashMap::new).insert(store.platform, parts.join(" · "));
+    library_notes().get_or_insert_with(HashMap::new).insert(
+        store.platform,
+        LibraryNote::Ubisoft {
+            from_this_pc,
+            account_games: library.games.len(),
+            subscription: library.subscription,
+            left_out: library.left_out.clone(),
+        },
+    );
 }
 
 fn supported(platform: &str, method: Method) -> Result<&'static Store, String> {
@@ -644,6 +686,12 @@ fn sync_epic_account(
 
     let assets = api.library(&session)?;
     loop {
+        if !accounts
+            .load(EPIC)
+            .is_some_and(|a| a.connected_at == account.connected_at)
+        {
+            return Ok(());
+        }
         let step = kanso_core::owned::sync_epic_library_step(
             db,
             &api,
@@ -656,6 +704,12 @@ fn sync_epic_account(
             on_added(&step.added);
         }
         if step.remaining == 0 {
+            if !accounts
+                .load(EPIC)
+                .is_some_and(|a| a.connected_at == account.connected_at)
+            {
+                return Ok(());
+            }
             if let Some(store) = STORES.iter().find(|store| store.platform == EPIC) {
                 let epic_games = crate::lock_db(db)
                     .load_games()
@@ -689,6 +743,9 @@ fn sync_gog_account(
     }
 
     let games = api.library(&session)?;
+    if !accounts.load(GOG).is_some_and(|a| a.connected_at == connected_at) {
+        return Ok(());
+    }
     if let Some(store) = STORES.iter().find(|store| store.platform == GOG) {
         note_library(store, games.len());
     }
@@ -716,6 +773,9 @@ fn sync_xbox_account(
     }
 
     let games = api.library(&api.identity(&session)?)?;
+    if !accounts.load(XBOX).is_some_and(|a| a.connected_at == connected_at) {
+        return Ok(());
+    }
     if let Some(store) = STORES.iter().find(|store| store.platform == XBOX) {
         note_library(store, games.len());
     }
@@ -752,6 +812,9 @@ fn sync_ubisoft_account(
     };
 
     let library = api.library(&session)?;
+    if !accounts.load(UBISOFT).is_some_and(|a| a.connected_at == connected_at) {
+        return Ok(());
+    }
     if let Some(store) = STORES.iter().find(|store| store.platform == UBISOFT) {
         add_to_library(db, ubisoft_games(app, db, store, library), on_added);
     }
@@ -768,9 +831,13 @@ fn sync_window_account(
     store: &'static Store,
     on_added: &dyn Fn(&[DetectedGame]),
 ) -> Result<(), StoreError> {
-    if accounts.load(store.platform).is_none() || read_recently(store) {
+    let Some(account) = accounts.load(store.platform) else {
+        return Ok(());
+    };
+    if read_recently(store) {
         return Ok(());
     }
+    let connected_at = account.connected_at;
     let Ok(data_dir) = resolve_app_data_dir(app) else {
         return Ok(());
     };
@@ -787,6 +854,12 @@ fn sync_window_account(
         _ => battlenet_account::games_in(&handed_over)
             .ok_or_else(|| StoreError::Unexpected("library: the answer lists no games".into()))?,
     };
+    if !accounts
+        .load(store.platform)
+        .is_some_and(|a| a.connected_at == connected_at)
+    {
+        return Ok(());
+    }
     note_library(store, games.len());
     add_to_library(db, games, on_added);
     mark_read_now(store);

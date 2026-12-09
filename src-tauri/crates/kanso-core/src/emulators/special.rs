@@ -22,17 +22,40 @@ fn retroarch_path(raw: &str, exe_dir: &Path) -> PathBuf {
 }
 
 /// The folder RetroArch keeps its playlists in: `playlists` next to the executable, unless
-/// `retroarch.cfg` names another one.
+/// `retroarch.cfg` (next to the executable or in `%APPDATA%\RetroArch`) names another one.
 fn playlists_dir(exe_dir: &Path) -> PathBuf {
-    let configured = fs::read_to_string(exe_dir.join("retroarch.cfg")).ok().and_then(|text| {
-        text.lines().find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            (key.trim() == "playlist_directory").then(|| value.trim().trim_matches('"').to_string())
-        })
-    });
+    let appdata_dir = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|appdata| appdata.join("RetroArch"));
+    let cfg_candidates = [
+        Some(exe_dir.join("retroarch.cfg")),
+        appdata_dir.as_ref().map(|dir| dir.join("retroarch.cfg")),
+    ];
+    let configured = cfg_candidates
+        .into_iter()
+        .flatten()
+        .find_map(|cfg| {
+            fs::read_to_string(cfg).ok().and_then(|text| {
+                text.lines().find_map(|line| {
+                    let (key, value) = line.split_once('=')?;
+                    (key.trim() == "playlist_directory")
+                        .then(|| value.trim().trim_matches('"').to_string())
+                })
+            })
+        });
     match configured.as_deref() {
         Some(value) if !value.is_empty() && value != "default" => retroarch_path(value, exe_dir),
-        _ => exe_dir.join("playlists"),
+        _ => {
+            let local = exe_dir.join("playlists");
+            if local.is_dir() {
+                local
+            } else if let Some(roaming) = appdata_dir.map(|dir| dir.join("playlists")).filter(|p| p.is_dir()) {
+                roaming
+            } else {
+                local
+            }
+        }
     }
 }
 

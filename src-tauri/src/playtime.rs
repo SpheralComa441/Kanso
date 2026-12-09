@@ -11,10 +11,37 @@ use kanso_core::{now_timestamp_ms, GameAchievements, GamePlatform, PlaySession};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Sent with the ids of the games seen running whenever that list changes.
 const RUNNING_GAMES_EVENT: &str = "playtime:running";
+
+#[derive(Default)]
+pub(crate) struct ActiveTracker {
+    tracker: SessionTracker,
+    rows: HashMap<String, i64>,
+}
+
+pub(crate) type SharedTracker = Arc<Mutex<ActiveTracker>>;
+
+pub(crate) fn new_shared_tracker() -> SharedTracker {
+    Arc::new(Mutex::new(ActiveTracker::default()))
+}
+
+/// Ends and writes out all currently open play sessions (e.g. on quit or installer exit).
+pub(crate) fn flush_sessions(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(mut active) = state.playtime_tracker.lock() else {
+        return;
+    };
+    let ActiveTracker { tracker, rows } = &mut *active;
+    let now = now_timestamp_ms();
+    for event in tracker.finish_all() {
+        record(app, &state.db, rows, event, now);
+    }
+}
 
 /// The achievements Steam lists for a game, read from its client's cache at this moment.
 /// `null` for games of other stores, without achievements, or never opened in Steam's library.
@@ -63,19 +90,17 @@ pub(crate) fn spawn_tracker(
     db: SharedDb,
     running: Arc<Mutex<Vec<String>>>,
     emulated: EmulatedSessions,
+    shared_tracker: SharedTracker,
 ) {
     let spawned = std::thread::Builder::new()
         .name("kanso-playtime".to_string())
         .spawn(move || {
             let mut lister = ProcessLister::new();
-            let mut tracker = SessionTracker::new();
-            // Database rows of the sessions in progress
-            let mut rows: HashMap<String, i64> = HashMap::new();
             loop {
                 std::thread::sleep(Duration::from_secs(POLL_INTERVAL_SECS));
                 let now = now_timestamp_ms();
 
-                let events = if load_config(&app).track_playtime {
+                let (finish, seen) = if load_config(&app).track_playtime {
                     let games = lock_db(&db).load_games().unwrap_or_default();
                     let matcher = ProcessMatcher::new(&games);
                     let watching_emulators = emulated.lock().map(|e| !e.is_empty()).unwrap_or(false);
@@ -87,16 +112,27 @@ pub(crate) fn spawn_tracker(
                         }
                         seen.extend(matcher.running_games(executables));
                     }
-                    tracker.observe(now, &seen)
+                    (false, seen)
                 } else {
-                    tracker.finish_all()
+                    (true, BTreeSet::new())
                 };
 
-                for event in events {
-                    record(&app, &db, &mut rows, event, now);
-                }
+                let now_running = {
+                    let Ok(mut active) = shared_tracker.lock() else {
+                        continue;
+                    };
+                    let ActiveTracker { tracker, rows } = &mut *active;
+                    let events = if finish {
+                        tracker.finish_all()
+                    } else {
+                        tracker.observe(now, &seen)
+                    };
+                    for event in events {
+                        record(&app, &db, rows, event, now);
+                    }
+                    tracker.running()
+                };
 
-                let now_running = tracker.running();
                 let changed = running
                     .lock()
                     .map(|mut shared| {
@@ -118,18 +154,30 @@ pub(crate) fn spawn_tracker(
 /// How long after starting an emulator its process may still be missing from the list.
 const EMULATOR_START_GRACE_MS: u64 = 90_000;
 
-/// The emulated games whose emulator is running. A game whose emulator has closed is
-/// forgotten: opening the emulator by hand later is not playing that game.
+/// The emulated games whose emulator is running. Once an emulator was seen running and
+/// subsequently exits (allowing 1 poll grace for video driver / core restarts), it is dropped
+/// so manually reopening the emulator later is not credited to the previous game.
 fn emulated_running(emulated: &EmulatedSessions, executables: &[String], now: u64) -> Vec<String> {
     let running: std::collections::HashSet<String> = executables.iter().map(|exe| path_key(exe)).collect();
     let Ok(mut sessions) = emulated.lock() else {
         return Vec::new();
     };
-    sessions.retain(|exe, (_, started)| running.contains(exe) || now.saturating_sub(*started) < EMULATOR_START_GRACE_MS);
+    sessions.retain(|exe, run| {
+        if running.contains(exe) {
+            run.seen_running = true;
+            run.missed_polls = 0;
+            true
+        } else if run.seen_running {
+            run.missed_polls = run.missed_polls.saturating_add(1);
+            run.missed_polls <= 1
+        } else {
+            now.saturating_sub(run.started_at) < EMULATOR_START_GRACE_MS
+        }
+    });
     sessions
         .iter()
         .filter(|(exe, _)| running.contains(*exe))
-        .map(|(_, (game_id, _))| game_id.clone())
+        .map(|(_, run)| run.game_id.clone())
         .collect()
 }
 

@@ -211,8 +211,9 @@ pub(crate) async fn install_app_update(
         signin_window::close_all(&app_handle);
         launch_installer(release.info.installer_kind, &installer_path)?;
 
-        // Installer launched: drop the tray icon, ensure no SQLite write is in flight, and exit
-        // immediately so the installer can replace kanso.exe.
+        // Installer launched: flush active play sessions, drop the tray icon, ensure no SQLite
+        // write is in flight, and exit immediately so the installer can replace kanso.exe.
+        crate::playtime::flush_sessions(&app_handle);
         let _ = app_handle.remove_tray_by_id(TRAY_ICON_ID);
         let _db_lock = lock_db(&db);
         std::process::exit(0)

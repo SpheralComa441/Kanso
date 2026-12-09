@@ -78,6 +78,7 @@ pub struct HookOutput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookError {
     pub message: String,
+    pub storage: Option<BTreeMap<String, String>>,
     pub logs: Vec<String>,
 }
 
@@ -92,6 +93,17 @@ impl HostState {
         if self.logs.len() < MAX_LOG_LINES {
             self.logs.push(line.chars().take(MAX_LOG_LINE_CHARS).collect());
         }
+    }
+}
+
+struct ExecuteError {
+    message: String,
+    storage: Option<BTreeMap<String, String>>,
+}
+
+impl From<String> for ExecuteError {
+    fn from(message: String) -> Self {
+        Self { message, storage: None }
     }
 }
 
@@ -110,8 +122,33 @@ pub fn run_hook(
             storage,
             logs,
         }),
-        Err(message) => Err(HookError { message, logs }),
+        Err(err) => Err(HookError {
+            message: err.message,
+            storage: err.storage,
+            logs,
+        }),
     }
+}
+
+fn parse_storage(reply: &Value, state: &Rc<RefCell<HostState>>) -> Option<BTreeMap<String, String>> {
+    reply.get("storage").and_then(Value::as_object).and_then(|entries| {
+        let entries: BTreeMap<String, String> = entries
+            .iter()
+            .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string())))
+            .collect();
+        let total: usize = entries.iter().map(|(key, value)| key.len() + value.len()).sum();
+        let fits = entries.len() <= MAX_STORAGE_KEYS
+            && total <= MAX_STORAGE_BYTES
+            && entries
+                .keys()
+                .all(|key| !key.is_empty() && key.chars().count() <= MAX_STORAGE_KEY_CHARS);
+        if !fits {
+            state
+                .borrow_mut()
+                .log("kanso.storage: over the limit, changes of this run were not saved");
+        }
+        fits.then_some(entries)
+    })
 }
 
 fn execute(
@@ -119,8 +156,8 @@ fn execute(
     transport: Arc<dyn HttpTransport>,
     limits: &RunLimits,
     state: &Rc<RefCell<HostState>>,
-) -> Result<(Value, Option<BTreeMap<String, String>>), String> {
-    let engine_error = |e: rquickjs::Error| format!("the plugin sandbox could not start: {e}");
+) -> Result<(Value, Option<BTreeMap<String, String>>), ExecuteError> {
+    let engine_error = |e: rquickjs::Error| ExecuteError::from(format!("the plugin sandbox could not start: {e}"));
     let deadline = Instant::now() + limits.time;
 
     let runtime = Runtime::new().map_err(engine_error)?;
@@ -171,23 +208,23 @@ fn execute(
                     .unwrap_or_else(|error| json!({ "error": error }))
                     .to_string()
             })
-            .map_err(engine_error)?
+            .map_err(|e| engine_error(e).message)?
         };
         let log = {
             let state = Rc::clone(state);
             Function::new(ctx.clone(), move |line: String| state.borrow_mut().log(&line))
-                .map_err(engine_error)?
+                .map_err(|e| engine_error(e).message)?
         };
-        globals.set("__kanso_http", http).map_err(engine_error)?;
-        globals.set("__kanso_log", log).map_err(engine_error)?;
-        globals.set("__kanso_boot", boot).map_err(engine_error)?;
+        globals.set("__kanso_http", http).map_err(|e| engine_error(e).message)?;
+        globals.set("__kanso_log", log).map_err(|e| engine_error(e).message)?;
+        globals.set("__kanso_boot", boot).map_err(|e| engine_error(e).message)?;
 
         ctx.eval::<(), _>(PRELUDE)
             .catch(&ctx)
             .map_err(|e| format!("the plugin sandbox could not start: {e}"))?;
         // Taken now, before the plugin's code can replace them
-        let call_hook: Function = globals.get("__kanso_call").map_err(engine_error)?;
-        let read_result: Function = globals.get("__kanso_result").map_err(engine_error)?;
+        let call_hook: Function = globals.get("__kanso_call").map_err(|e| engine_error(e).message)?;
+        let read_result: Function = globals.get("__kanso_result").map_err(|e| engine_error(e).message)?;
 
         let explain = |error: rquickjs::CaughtError<'_>| -> String {
             if Instant::now() >= deadline {
@@ -231,10 +268,11 @@ fn execute(
     })?;
 
     if reply.len() > MAX_RESULT_BYTES {
-        return Err("the plugin returned too much data".to_string());
+        return Err(ExecuteError::from("the plugin returned too much data".to_string()));
     }
     let reply: Value = serde_json::from_str(&reply)
-        .map_err(|e| format!("the plugin returned something unreadable: {e}"))?;
+        .map_err(|e| ExecuteError::from(format!("the plugin returned something unreadable: {e}")))?;
+    let storage = parse_storage(&reply, state);
     if reply.get("ok").and_then(Value::as_bool) != Some(true) {
         let message = reply
             .get("error")
@@ -243,25 +281,8 @@ fn execute(
             .chars()
             .take(400)
             .collect();
-        return Err(message);
+        return Err(ExecuteError { message, storage });
     }
-
-    let storage = reply.get("storage").and_then(Value::as_object).and_then(|entries| {
-        let entries: BTreeMap<String, String> = entries
-            .iter()
-            .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string())))
-            .collect();
-        let total: usize = entries.iter().map(|(key, value)| key.len() + value.len()).sum();
-        let fits = entries.len() <= MAX_STORAGE_KEYS
-            && total <= MAX_STORAGE_BYTES
-            && entries.keys().all(|key| !key.is_empty() && key.chars().count() <= MAX_STORAGE_KEY_CHARS);
-        if !fits {
-            state
-                .borrow_mut()
-                .log("kanso.storage: over the limit, changes of this run were not saved");
-        }
-        fits.then_some(entries)
-    });
 
     Ok((reply.get("value").cloned().unwrap_or(Value::Null), storage))
 }
@@ -621,5 +642,24 @@ pub(crate) mod tests {
         let second = fixture.run(code, "gameDetails", json!({}), FakeTransport::offline()).unwrap().value;
         assert_eq!((first["counter"].as_i64(), second["counter"].as_i64()), (Some(1), Some(1)));
         assert_ne!(first["random"], second["random"]);
+    }
+
+    #[test]
+    fn storage_changes_are_returned_even_when_hook_fails() {
+        let fixture = Fixture::new();
+        let code = r#"
+            kanso.plugin({
+              gameDetails() {
+                kanso.storage.set("failedAt", 12345);
+                throw new Error("boom");
+              },
+            });
+        "#;
+        let err = fixture
+            .run(code, "gameDetails", json!({}), FakeTransport::offline())
+            .expect_err("hook threw");
+        assert!(err.message.contains("boom"));
+        let storage = err.storage.expect("storage preserved on error");
+        assert_eq!(storage.get("failedAt").map(String::as_str), Some("12345"));
     }
 }

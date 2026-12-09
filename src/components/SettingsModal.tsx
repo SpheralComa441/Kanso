@@ -481,6 +481,9 @@ export function SettingsModal({
       setGamePassCatalog(saved.gamePassCatalog);
       setCollections(saved.collections);
       setPluginStates(saved.plugins);
+      onPreviewTheme(null);
+      onPreviewAccessibility(null);
+      onPreviewAnimations(null);
       await onBackupImported?.(saved);
       setLibraryNotice({
         type: "success",
@@ -601,7 +604,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="below-header fixed inset-x-0 bottom-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm motion-backdrop"
+      className="below-header fixed inset-x-0 bottom-0 z-[52] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm motion-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) closeWithoutSaving();
       }}

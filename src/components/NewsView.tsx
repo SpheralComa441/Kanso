@@ -29,13 +29,17 @@ interface NewsCardProps {
 function NewsCard({ item, lead = false, pictures, summaries, onOpen }: NewsCardProps) {
   const { t, relativePast } = useI18n();
   const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => {
+    setImageFailed(false);
+  }, [item.imageUrl]);
   const hasPicture = pictures && Boolean(item.imageUrl) && !imageFailed;
+  const effectiveLead = lead && hasPicture;
   return (
     <li
       className="game-card group relative flex h-full flex-col overflow-hidden"
       data-news={item.id}
       data-topic={item.topic}
-      data-lead={lead || undefined}
+      data-lead={effectiveLead || undefined}
     >
       {hasPicture && (
         <div className="news-picture relative aspect-[16/9] w-full shrink-0 overflow-hidden bg-oled-bg">
@@ -50,15 +54,15 @@ function NewsCard({ item, lead = false, pictures, summaries, onOpen }: NewsCardP
           />
         </div>
       )}
-      <div className={`flex min-w-0 flex-1 flex-col gap-2 ${lead ? "p-5" : "px-3.5 py-3"}`}>
+      <div className={`flex min-w-0 flex-1 flex-col gap-2 ${effectiveLead ? "p-5" : "px-3.5 py-3"}`}>
         <div className="flex items-center gap-2 text-3xs">
           <span className={`inline-block rounded border px-1.5 py-px font-medium ${TOPIC_BADGE[item.topic]}`}>{t(`news.${item.topic}`)}</span>
           <span className="truncate font-medium text-zinc-300">{item.sourceName}</span>
           {item.publishedAt !== null && <span className="shrink-0 text-zinc-500">· {relativePast(item.publishedAt)}</span>}
         </div>
-        <h3 className={`font-semibold leading-snug text-zinc-100 ${lead ? "text-lg" : "line-clamp-3 text-sm"}`}>{item.title}</h3>
+        <h3 className={`font-semibold leading-snug text-zinc-100 ${effectiveLead ? "text-lg" : "line-clamp-3 text-sm"}`}>{item.title}</h3>
         {summaries && item.summary && (
-          <p className={`news-summary text-xs leading-relaxed text-zinc-400 ${lead ? "line-clamp-5" : "line-clamp-3"}`}>{item.summary}</p>
+          <p className={`news-summary text-xs leading-relaxed text-zinc-400 ${effectiveLead ? "line-clamp-5" : "line-clamp-3"}`}>{item.summary}</p>
         )}
         <span className="mt-auto inline-flex items-center gap-1 pt-1 text-3xs text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100">
           <ExternalLink className="h-3 w-3" />
@@ -83,6 +87,9 @@ function NewsCard({ item, lead = false, pictures, summaries, onOpen }: NewsCardP
 function NewsRow({ item, index, pictures, summaries, onOpen }: NewsCardProps & { index: number }) {
   const { t, relativePast } = useI18n();
   const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => {
+    setImageFailed(false);
+  }, [item.imageUrl]);
   const hasPicture = Boolean(item.imageUrl) && !imageFailed;
   return (
     // The row wraps where it is too narrow for its words (small window, larger text): the

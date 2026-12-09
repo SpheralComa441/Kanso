@@ -32,6 +32,16 @@ interface EditGameModalProps {
   onOpenSettings: () => void;
 }
 
+/** Matches `launch_game_inner`: when Kanso runs `executablePath` instead of `launchUri`. */
+function prefersExecutable(game: DetectedGame): boolean {
+  return (
+    !game.launchUri ||
+    game.customOverride ||
+    Boolean(game.launchArgs?.trim()) ||
+    ((game.platform === "xbox" || game.platform === "Battle.net") && Boolean(game.executablePath))
+  );
+}
+
 export function EditGameModal({
   game,
   hasApiKey,
@@ -42,7 +52,9 @@ export function EditGameModal({
 }: EditGameModalProps) {
   const { t } = useI18n();
   const [title, setTitle] = useState("");
-  const [exePath, setExePath] = useState("");
+  const [exePath, setExePath] = useState(() =>
+    game && prefersExecutable(game) ? (game.executablePath ?? "") : ""
+  );
   const [launchArgs, setLaunchArgs] = useState("");
   const [genresText, setGenresText] = useState("");
   const [description, setDescription] = useState("");
@@ -66,8 +78,7 @@ export function EditGameModal({
   useEffect(() => {
     if (game) {
       setTitle(game.title);
-      // For URI-launched store games, only pre-fill exePath when the user explicitly set one
-      setExePath(!game.launchUri || game.customOverride ? (game.executablePath ?? "") : "");
+      setExePath(prefersExecutable(game) ? (game.executablePath ?? "") : "");
       setLaunchArgs(game.launchArgs ?? "");
       setGenresText(game.genres.join(", "));
       setDescription(game.shortDescription ?? "");
@@ -216,7 +227,7 @@ export function EditGameModal({
 
   return (
     <div
-      className="below-header fixed inset-x-0 bottom-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm motion-backdrop"
+      className="below-header fixed inset-x-0 bottom-0 z-[51] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm motion-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -500,7 +511,11 @@ export function EditGameModal({
                   value={exePath}
                   onChange={(e) => setExePath(e.target.value)}
                   placeholder={
-                    game.launchUri
+                    game.launchUri &&
+                    !prefersExecutable({
+                      ...game,
+                      launchArgs: launchArgs.trim() || null,
+                    })
                       ? t("edit.exePlaceholderUri", { uri: game.launchUri })
                       : t("edit.exePlaceholder")
                   }

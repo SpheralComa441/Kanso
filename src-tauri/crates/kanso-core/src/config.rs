@@ -483,8 +483,14 @@ impl CustomCollection {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .and_then(crate::models::GamePlatform::parse)
-            .map(|p| p.as_str().to_string());
+            .and_then(|raw| {
+                if let Some(plugin_id) = raw.strip_prefix("plugin:") {
+                    let clean_id = plugin_id.trim().to_ascii_lowercase();
+                    is_valid_plugin_id(&clean_id).then(|| format!("plugin:{clean_id}"))
+                } else {
+                    crate::models::GamePlatform::parse(raw).map(|p| p.as_str().to_string())
+                }
+            });
         let genre = self
             .genre
             .as_deref()
@@ -1211,11 +1217,16 @@ mod tests {
         assert_eq!(imported[1].platform.as_deref(), Some("gog"));
         assert_eq!(imported[1].sort, None, "unknown sort falls back to None");
 
-        // Bare JSON array is also accepted for hand-written collection files
-        let bare = parse_collections_json(r#"[{"name":"Souls","tag":"Souls-like","status":"none"}]"#).unwrap();
-        assert_eq!(bare.len(), 1);
+        // Bare JSON array is also accepted for hand-written collection files, plus plugin:<id> and battlenet aliases
+        let bare = parse_collections_json(
+            r#"[{"name":"Souls","tag":"Souls-like","status":"none"},{"name":"Itch","platform":"plugin:itch-library"},{"name":"BNet","platform":"battlenet"}]"#,
+        )
+        .unwrap();
+        assert_eq!(bare.len(), 3);
         assert_eq!(bare[0].id, "souls");
         assert_eq!(bare[0].status.as_deref(), Some("none"));
+        assert_eq!(bare[1].platform.as_deref(), Some("plugin:itch-library"));
+        assert_eq!(bare[2].platform.as_deref(), Some("Battle.net"));
     }
 
 }

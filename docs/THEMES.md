@@ -20,7 +20,7 @@ file can do or overturn.*
 
 ## Due modi di fare un tema / Two ways to make a theme
 
-**Dall'app (editor dal vivo) / In the app (live editor)** — *Impostazioni → Tema →
+**Dall'app (editor dal vivo) / In the app (live editor)** — *Impostazioni → Aspetto →
 Personalizza*: scegli un tema di partenza, modifica colori, font, schede di navigazione, card e
 layout vedendo il risultato dal vivo, poi *Salva come nuovo tema* oppure *Esporta .json*.
 *Choose a starting theme, adjust colors, fonts, navigation tabs, cards and layout live, then save
@@ -30,7 +30,7 @@ it or export it directly as `.kanso-theme.json`.*
 icone, sfumature di sfondo, font incorporati e l'ordine completo delle sezioni di Home, Store e
 News, si può anche scrivere o ritoccare direttamente nel file `.json`:
 
-1. *Impostazioni → Tema*: scegli un tema e premi *Esporta...*. Il file esportato elenca **tutti** i
+1. *Impostazioni → Aspetto*: scegli un tema e premi *Esporta...*. Il file esportato elenca **tutti** i
    valori, quindi è un modello completo. In alternativa copia un esempio da [`themes/`](themes/).
 2. Modifica il `.json` con un editor di testo.
 3. *Importa...* e scegli il file. Se un valore è sbagliato l'importazione viene rifiutata indicando
@@ -66,7 +66,7 @@ predefinita di Kanso, come Arcade, Aurora e i sei temi inclusi nati dal logo.
 
 ## Installare un tema / Installing a theme
 
-- *Impostazioni → Tema → Importa...* e scegli il file, **oppure**
+- *Impostazioni → Aspetto → Importa...* e scegli il file, **oppure**
 - *Apri cartella temi* e copia lì il file `.json`: comparirà nell'elenco alla riapertura delle
   Impostazioni.
 
@@ -77,10 +77,10 @@ I temi installati stanno in `%LOCALAPPDATA%\com.kanso.launcher\themes\`.
 Un tema è un singolo file e nessuno deve approvarlo: pubblicalo dove vuoi, con la licenza che
 scegli.
 
-1. *Impostazioni → Tema → Esporta...*: il file `<nome>.kanso-theme.json` contiene tutto, anche
+1. *Impostazioni → Aspetto → Esporta...*: il file `<nome>.kanso-theme.json` contiene tutto, anche
    i font incorporati.
 2. Mettilo in un repository GitHub tuo (o in un gist), con una schermata e una riga su come si
-   installa: *Impostazioni → Tema → Importa...*.
+   installa: *Impostazioni → Aspetto → Importa...*.
 3. Aggiungi al repository il topic **`kanso-theme`**: comparirà in
    <https://github.com/topics/kanso-theme>, l'elenco dove chi usa Kanso cerca i temi degli
    altri. Non c'è niente da chiedere a nessuno.
@@ -89,7 +89,7 @@ scegli.
 Usa solo font che si possono ridistribuire: il file li porta con sé. Chi importa un tema non
 corre rischi, vedi [Sicurezza](#sicurezza--safety).
 
-*A theme is one file and needs nobody's approval. Export it (Settings → Theme → Export...),
+*A theme is one file and needs nobody's approval. Export it (Settings → Appearance → Export...),
 put it in a repository or gist of your own with a screenshot, and add the topic
 **`kanso-theme`** to the repository: it is then listed at
 <https://github.com/topics/kanso-theme>, where people look for themes. Show it in the
@@ -587,7 +587,7 @@ Come si muove l'interfaccia. *How the interface moves.*
 | `stagger` | `true` / `false` | Le card entrano una dopo l'altra quando si apre una vista |
 
 Un tema sceglie tra questi nomi: non può definire animazioni proprie né tempi arbitrari. L'utente
-può cambiare `level` da *Impostazioni → Animazioni* (Tema, Nessuna, Leggere, Fluide, Vivaci) senza
+può cambiare `level` da *Impostazioni → Aspetto → Animazioni* (Tema, Nessuna, Leggere, Fluide, Vivaci) senza
 toccare il tema, e l'opzione di accessibilità «Riduci le animazioni» le spegne sempre.
 *A theme picks among these names: it cannot define animations or timings of its own. The user can
 override `level` in Settings without touching the theme, and "Reduce motion" always switches

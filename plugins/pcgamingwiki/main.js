@@ -38,7 +38,12 @@ const FACTS = [
 ];
 
 function pageUrl(title) {
-  return SITE + "/wiki/" + encodeURIComponent(String(title).replace(/ /g, "_"));
+  const encoded = String(title)
+    .replace(/ /g, "_")
+    .split("/")
+    .map((part) => encodeURIComponent(part).replace(/%3A/gi, ":"))
+    .join("/");
+  return SITE + "/wiki/" + encoded;
 }
 
 // The API answers with a list of pages (or, in its older form, a map by page id).
@@ -167,10 +172,14 @@ kanso.plugin({
     }
 
     let source = null;
+    const tried = [];
     for (const candidate of [title, game.title, game.cleanTitle]) {
       if (!candidate || source) continue;
+      const cleanCandidate = String(candidate).trim();
+      if (!cleanCandidate || tried.indexOf(cleanCandidate) !== -1) continue;
+      tried.push(cleanCandidate);
       try {
-        source = pageSource(candidate);
+        source = pageSource(cleanCandidate);
       } catch (error) {
         failed = true;
         kanso.log("page source:", error);

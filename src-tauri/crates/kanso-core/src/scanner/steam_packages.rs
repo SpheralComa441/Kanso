@@ -55,7 +55,7 @@ impl SteamPackage {
 enum Value {
     Map(Vec<(String, Value)>),
     Text(String),
-    Int(i32),
+    Int(i64),
     Other,
 }
 
@@ -72,7 +72,7 @@ impl Value {
 
     fn int(&self, key: &str) -> Option<i32> {
         match self.get(key)? {
-            Value::Int(number) => Some(*number),
+            Value::Int(number) => Some((*number as u32) as i32),
             Value::Text(text) => text.trim().parse().ok(),
             _ => None,
         }
@@ -82,7 +82,10 @@ impl Value {
     fn flag(&self, key: &str) -> bool {
         match self.get(key) {
             Some(Value::Int(number)) => *number != 0,
-            Some(Value::Text(text)) => !matches!(text.trim(), "" | "0" | "false"),
+            Some(Value::Text(text)) => {
+                let t = text.trim();
+                !t.is_empty() && t != "0" && !t.eq_ignore_ascii_case("false")
+            }
             Some(_) => true,
             None => false,
         }
@@ -145,7 +148,7 @@ impl<'a> Reader<'a> {
             let value = match kind {
                 0x00 => self.map(depth + 1)?,
                 0x01 => Value::Text(self.text()?),
-                0x02 => Value::Int(self.u32()? as i32),
+                0x02 => Value::Int(i64::from(self.u32()?)),
                 // float, pointer, colour: four bytes that are of no interest here
                 0x03 | 0x04 | 0x06 => self.take(4).map(|_| Value::Other)?,
                 0x05 => self.skip_wstring()?,

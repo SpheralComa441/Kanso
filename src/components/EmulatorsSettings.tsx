@@ -71,16 +71,20 @@ export function EmulatorsSettings({ settings, onChange, onError }: EmulatorsSett
     })),
     ...settings
       .filter((setting) => setting.exePath && !found.some((emulator) => emulator.id === setting.id))
-      .map((setting) => ({
-        id: setting.id,
-        name: picked[setting.id]?.name ?? (setting.name || setting.id),
-        systems: picked[setting.id]?.systems ?? "",
-        exePath: setting.exePath,
-        ownFolders: [] as string[],
-        addedByUser: true,
-        known: picked[setting.id]?.known ?? !setting.id.startsWith("custom-"),
-        gone: false,
-      })),
+      .map((setting) => {
+        const exeStem =
+          setting.exePath.replace(/\\/g, "/").split("/").pop()?.replace(/\.exe$/i, "") || "";
+        return {
+          id: setting.id,
+          name: picked[setting.id]?.name ?? (setting.name || exeStem || setting.id),
+          systems: picked[setting.id]?.systems ?? "",
+          exePath: setting.exePath,
+          ownFolders: [] as string[],
+          addedByUser: true,
+          known: picked[setting.id]?.known ?? !setting.id.startsWith("custom-"),
+          gone: false,
+        };
+      }),
   ].filter((row) => !row.gone);
 
   const addEmulator = async () => {

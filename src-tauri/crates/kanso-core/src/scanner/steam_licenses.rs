@@ -230,6 +230,8 @@ pub struct SteamOwnership {
     owned_library_apps: HashSet<u64>,
     licensed_apps: HashSet<u64>,
     resolved_packages: usize,
+    non_default_licenses: usize,
+    resolved_non_default_packages: usize,
 }
 
 impl SteamOwnership {
@@ -239,10 +241,16 @@ impl SteamOwnership {
             packages.iter().map(|package| (package.id, package)).collect();
         let mut ownership = Self::default();
         for license in licenses {
+            if license.package_id != 0 {
+                ownership.non_default_licenses += 1;
+            }
             let Some(package) = package_by_id.get(&license.package_id).copied() else {
                 continue;
             };
             ownership.resolved_packages += 1;
+            if license.package_id != 0 {
+                ownership.resolved_non_default_packages += 1;
+            }
             let is_mine = license.owner_id == account_id;
             let is_family_lender = license.owner_id != 0 && license.owner_id != account_id;
             if is_family_lender && package.excluded_from_sharing {
@@ -287,6 +295,9 @@ impl SteamOwnership {
     /// uninstalled Steam games that no active licence covers anymore.
     pub fn can_prune_unlicensed(&self) -> bool {
         self.resolved_packages > 0
+            && (self.non_default_licenses == 0
+                || (self.resolved_non_default_packages > 0
+                    && self.resolved_non_default_packages * 2 >= self.non_default_licenses))
     }
 
     /// Appids of owned and current-family sharable packages active in `licensecache`.
@@ -495,5 +506,26 @@ pub(crate) mod tests {
         // A cache written for another account says nothing about this one
         fs::write(config.join("licensecache"), license_cache(me + 1, &[(200, me + 1)])).unwrap();
         assert_eq!(read_steam_ownership(root), None);
+    }
+
+    #[test]
+    fn unresolved_non_default_licenses_do_not_prune_library() {
+        let me = 12_345_678u32;
+        let default_pkg = SteamPackage {
+            id: 0,
+            app_ids: vec![570],
+            license_type: 1,
+            free_weekend: false,
+            counts_as_unowned: false,
+            excluded_from_sharing: false,
+        };
+        // Only package 0 is known in stale packageinfo.vdf while active game licenses fail to resolve
+        let licenses = [
+            SteamLicense { package_id: 0, owner_id: me },
+            SteamLicense { package_id: 100, owner_id: me },
+            SteamLicense { package_id: 200, owner_id: me },
+        ];
+        let stale = SteamOwnership::from_licenses(&licenses, &[default_pkg], me);
+        assert!(!stale.can_prune_unlicensed());
     }
 }

@@ -861,7 +861,7 @@ export const it = {
   "theme.ed.tabHoverColor": "Colore al passaggio",
   "theme.ed.cardShape": "Forma card",
   "theme.ed.shapeRounded": "Arrotondata",
-  "theme.ed.shapeSharp": "Squadrata",
+  "theme.ed.shapeSharp": "Taglio diagonale",
   "theme.ed.shapeCut": "Angoli tagliati",
   "theme.ed.cardAspect": "Proporzioni copertina",
   "theme.ed.cardCaption": "Titolo sulle card",

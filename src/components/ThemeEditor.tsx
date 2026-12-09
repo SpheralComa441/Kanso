@@ -58,11 +58,21 @@ function FontPicker({ id, label, value, defaultLabel, themeFonts, onChange }: Fo
   const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
 
-  const current = fontStackNames(value)[0] ?? null;
+  const names = fontStackNames(value);
+  const current = names[0] ?? null;
   const bundled = BUNDLED_FONTS.map((font) => font.family);
   const listed = [...new Set([...themeFonts, ...bundled])];
-  const isListed = current !== null && listed.some((name) => name === current);
-  const customValue = current !== null && !isListed ? (value ?? "") : "";
+  const isListed =
+    names.length === 1 && current !== null && listed.some((name) => name === current);
+  const externalCustom = current !== null && !isListed ? (value ?? "") : "";
+  const [customDraft, setCustomDraft] = useState(externalCustom);
+  const [editingCustom, setEditingCustom] = useState(false);
+
+  useEffect(() => {
+    if (!editingCustom) {
+      setCustomDraft(externalCustom);
+    }
+  }, [externalCustom, editingCustom]);
 
   const optionClass = (selected: boolean) =>
     `flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors ${
@@ -113,7 +123,11 @@ function FontPicker({ id, label, value, defaultLabel, themeFonts, onChange }: Fo
                 id={`${id}-option-default`}
                 type="button"
                 aria-pressed={current === null}
-                onClick={() => onChange(null)}
+                onClick={() => {
+                  setEditingCustom(false);
+                  setCustomDraft("");
+                  onChange(null);
+                }}
                 className={optionClass(current === null)}
               >
                 <span>{defaultLabel}</span>
@@ -121,14 +135,18 @@ function FontPicker({ id, label, value, defaultLabel, themeFonts, onChange }: Fo
               </button>
             </li>
             {listed.map((family) => {
-              const selected = current === family;
+              const selected = isListed && current === family;
               return (
                 <li key={family}>
                   <button
                     id={`${id}-option-${family.toLowerCase().replace(/\s+/g, "-")}`}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => onChange(family)}
+                    onClick={() => {
+                      setEditingCustom(false);
+                      setCustomDraft("");
+                      onChange(family);
+                    }}
                     className={optionClass(selected)}
                   >
                     <span className="min-w-0 truncate" style={{ fontFamily: `"${family}"` }}>
@@ -153,11 +171,18 @@ function FontPicker({ id, label, value, defaultLabel, themeFonts, onChange }: Fo
               id={`${id}-custom`}
               type="text"
               maxLength={200}
-              value={customValue}
+              value={customDraft}
               placeholder={t("theme.fontCustomPlaceholder")}
-              onChange={(e) =>
-                onChange(e.target.value.replace(/[^\p{L}\p{N} ,'"_-]/gu, "") || null)
-              }
+              onFocus={() => setEditingCustom(true)}
+              onBlur={() => {
+                setEditingCustom(false);
+                setCustomDraft(externalCustom);
+              }}
+              onChange={(e) => {
+                const cleaned = e.target.value.replace(/[^\p{L}\p{N} ,'"_-]/gu, "");
+                setCustomDraft(cleaned);
+                onChange(cleaned.trim() ? cleaned : null);
+              }}
               className="w-full rounded-md border border-oled-border bg-oled-surface px-2 py-1 text-xs text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
             />
           </label>
@@ -328,9 +353,8 @@ export function ThemeEditor({
 
   return (
     <aside
-      role="dialog"
       aria-labelledby="theme-editor-title"
-      className="below-header fixed bottom-0 right-0 z-50 flex w-[23rem] max-w-full flex-col border-l border-oled-border bg-oled-surface shadow-2xl"
+      className="below-header fixed bottom-0 right-0 z-[53] flex w-[23rem] max-w-full flex-col border-l border-oled-border bg-oled-surface shadow-2xl"
     >
       <div className="flex shrink-0 items-start justify-between gap-3 border-b border-oled-border px-5 py-3.5">
         <div>
@@ -627,7 +651,7 @@ export function ThemeEditor({
                 <input
                   id="theme-nav-rest-opacity"
                   type="range"
-                  min={0.1}
+                  min={0}
                   max={1}
                   step={0.02}
                   value={draft.nav.tabRestOpacity}
@@ -665,7 +689,7 @@ export function ThemeEditor({
                     id="theme-nav-speed"
                     type="range"
                     min={1.5}
-                    max={12}
+                    max={15}
                     step={0.5}
                     value={draft.nav.tabAnimationSpeed}
                     onChange={(e) => setNav({ tabAnimationSpeed: Number(e.target.value) })}
@@ -712,32 +736,44 @@ export function ThemeEditor({
               </div>
             </div>
 
-            <div className="space-y-2 rounded-lg border border-oled-border bg-oled-bg/50 p-3">
-              <OptionalColorField
-                id="theme-nav-frame-color"
-                label={t("theme.ed.tabFrameColor")}
-                value={draft.nav.tabFrameColor}
-                fallbackHex={draft.colors.accentSecondary}
-                resetLabel={t("theme.ed.resetAuto")}
-                onChange={(tabFrameColor) => setNav({ tabFrameColor })}
-              />
-              <OptionalColorField
-                id="theme-nav-frame-accent"
-                label={t("theme.ed.tabFrameAccent")}
-                value={draft.nav.tabFrameAccent}
-                fallbackHex={draft.colors.accent}
-                resetLabel={t("theme.ed.resetAuto")}
-                onChange={(tabFrameAccent) => setNav({ tabFrameAccent })}
-              />
-              <OptionalColorField
-                id="theme-nav-hover-color"
-                label={t("theme.ed.tabHoverColor")}
-                value={draft.nav.tabHoverColor}
-                fallbackHex={draft.colors.accentSecondary}
-                resetLabel={t("theme.ed.resetAuto")}
-                onChange={(tabHoverColor) => setNav({ tabHoverColor })}
-              />
-            </div>
+            {(() => {
+              const autoNavPagesHex =
+                draft.layout.navPages === "accent"
+                  ? draft.colors.accent
+                  : draft.layout.navPages === "text"
+                    ? draft.colors.text
+                    : draft.layout.navPages === "muted"
+                      ? draft.colors.textFaint
+                      : draft.colors.accentSecondary;
+              return (
+                <div className="space-y-2 rounded-lg border border-oled-border bg-oled-bg/50 p-3">
+                  <OptionalColorField
+                    id="theme-nav-frame-color"
+                    label={t("theme.ed.tabFrameColor")}
+                    value={draft.nav.tabFrameColor}
+                    fallbackHex={autoNavPagesHex}
+                    resetLabel={t("theme.ed.resetAuto")}
+                    onChange={(tabFrameColor) => setNav({ tabFrameColor })}
+                  />
+                  <OptionalColorField
+                    id="theme-nav-frame-accent"
+                    label={t("theme.ed.tabFrameAccent")}
+                    value={draft.nav.tabFrameAccent}
+                    fallbackHex={draft.colors.accent}
+                    resetLabel={t("theme.ed.resetAuto")}
+                    onChange={(tabFrameAccent) => setNav({ tabFrameAccent })}
+                  />
+                  <OptionalColorField
+                    id="theme-nav-hover-color"
+                    label={t("theme.ed.tabHoverColor")}
+                    value={draft.nav.tabHoverColor}
+                    fallbackHex={autoNavPagesHex}
+                    resetLabel={t("theme.ed.resetAuto")}
+                    onChange={(tabHoverColor) => setNav({ tabHoverColor })}
+                  />
+                </div>
+              );
+            })()}
 
             <div className="space-y-1.5">
               {(

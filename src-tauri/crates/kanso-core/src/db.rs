@@ -357,6 +357,12 @@ impl LibraryDb {
                 .map_err(classify)?;
             tx.commit().map_err(classify)?;
         }
+        self.conn
+            .execute_batch(
+                "CREATE INDEX IF NOT EXISTS play_sessions_game_id ON play_sessions (game_id);
+                 CREATE INDEX IF NOT EXISTS plugin_cache_game_id ON plugin_cache (game_id);",
+            )
+            .map_err(classify)?;
         Ok(())
     }
 

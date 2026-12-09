@@ -256,7 +256,7 @@ pub fn import_backup_file(
         }
     }
 
-    // 2. Merge AppConfig, keeping local API keys and local custom folders intact
+    // 2. Merge AppConfig, keeping local API keys, local custom folders and valid local emulators intact
     let local_config = AppConfig::load_from_file(config_path).unwrap_or_default();
     let mut merged_config = parsed.config.sanitized();
     if merged_config.steamgriddb_api_key.is_empty() && !local_config.steamgriddb_api_key.is_empty() {
@@ -265,6 +265,54 @@ pub fn import_backup_file(
     let mut combined_folders = local_config.custom_folders.clone();
     combined_folders.extend(merged_config.custom_folders);
     merged_config.custom_folders = combined_folders;
+
+    let local_emulators: std::collections::HashMap<String, crate::config::EmulatorSetting> = local_config
+        .emulators
+        .into_iter()
+        .map(|entry| (entry.id.clone(), entry))
+        .collect();
+    let mut merged_emulators = Vec::new();
+    let mut seen_emulator_ids = HashSet::new();
+    for mut incoming_emu in merged_config.emulators {
+        seen_emulator_ids.insert(incoming_emu.id.clone());
+        let local_entry = local_emulators.get(&incoming_emu.id);
+        let incoming_exe_ok = !incoming_emu.exe_path.is_empty()
+            && Path::new(&incoming_emu.exe_path).is_absolute()
+            && Path::new(&incoming_emu.exe_path).is_file();
+        if !incoming_exe_ok {
+            incoming_emu.exe_path = local_entry.map(|e| e.exe_path.clone()).unwrap_or_default();
+        }
+        let mut combined_emu_folders = local_entry.map(|e| e.folders.clone()).unwrap_or_default();
+        for folder in incoming_emu.folders {
+            let folder_path = Path::new(&folder);
+            if folder_path.is_absolute()
+                && folder_path.is_dir()
+                && !combined_emu_folders
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&folder))
+            {
+                combined_emu_folders.push(folder);
+            }
+        }
+        incoming_emu.folders = combined_emu_folders;
+        if incoming_emu.args.is_empty() {
+            if let Some(local_args) = local_entry.map(|e| &e.args).filter(|a| !a.is_empty()) {
+                incoming_emu.args = local_args.clone();
+            }
+        }
+        if !incoming_emu.exe_path.is_empty()
+            || !incoming_emu.folders.is_empty()
+            || !incoming_emu.args.is_empty()
+        {
+            merged_emulators.push(incoming_emu);
+        }
+    }
+    for (id, local_emu) in local_emulators {
+        if !seen_emulator_ids.contains(&id) {
+            merged_emulators.push(local_emu);
+        }
+    }
+    merged_config.emulators = merged_emulators;
 
     for (plugin_id, local_state) in &local_config.plugins {
         let entry = merged_config.plugins.entry(plugin_id.clone()).or_default();
@@ -275,8 +323,18 @@ pub fn import_backup_file(
         }
     }
 
-    let mut combined_collections = merged_config.collections;
-    combined_collections.extend(local_config.collections);
+    let mut combined_collections = local_config.collections;
+    let mut existing_col_ids: HashSet<String> =
+        combined_collections.iter().map(|c| c.id.clone()).collect();
+    for mut incoming_col in merged_config.collections {
+        if !incoming_col.id.is_empty() && existing_col_ids.contains(&incoming_col.id) {
+            incoming_col.id.clear();
+        }
+        if !incoming_col.id.is_empty() {
+            existing_col_ids.insert(incoming_col.id.clone());
+        }
+        combined_collections.push(incoming_col);
+    }
     merged_config.collections = sanitize_collections(combined_collections);
     let collections_imported = merged_config.collections.len();
 
@@ -350,6 +408,7 @@ pub fn import_backup_file(
                 let dir_exists = !incoming.install_dir.trim().is_empty()
                     && !incoming.install_dir.starts_with(r"\\")
                     && !incoming.install_dir.starts_with("//")
+                    && Path::new(&incoming.install_dir).is_absolute()
                     && Path::new(&incoming.install_dir).is_dir();
                 incoming.is_installed = dir_exists;
                 if !dir_exists {
@@ -359,7 +418,7 @@ pub fn import_backup_file(
             if !incoming
                 .cover_path
                 .as_deref()
-                .is_some_and(|p| p.starts_with("https://") || Path::new(p).is_file())
+                .is_some_and(|p| p.starts_with("https://"))
             {
                 incoming.cover_path = None;
                 incoming.metadata_attempted_at = 0;
@@ -558,5 +617,76 @@ mod tests {
         .unwrap();
         assert_eq!(second.sessions_imported, 0);
         assert_eq!(dst_db.load_play_sessions(0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn import_preserves_local_emulators_and_rejects_relative_install_dirs_or_foreign_cover_paths() {
+        use crate::config::EmulatorSetting;
+        let dir = tempdir().unwrap();
+        let cfg_path = dir.path().join("config.json");
+        let themes_dir = dir.path().join("themes");
+        let local_exe = dir.path().join("local-dolphin.exe");
+        let local_roms = dir.path().join("roms");
+        fs::write(&local_exe, b"exe").unwrap();
+        fs::create_dir_all(&local_roms).unwrap();
+        let local_cover = dir.path().join("foreign-cover.png");
+        fs::write(&local_cover, b"png").unwrap();
+
+        AppConfig {
+            emulators: vec![EmulatorSetting {
+                id: "dolphin".into(),
+                exe_path: local_exe.to_string_lossy().into_owned(),
+                folders: vec![local_roms.to_string_lossy().into_owned()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+        .save_to_file(&cfg_path)
+        .unwrap();
+
+        let backup_path = dir.path().join("edge.kanso-backup.json");
+        let payload = serde_json::json!({
+            "kansoBackup": 1,
+            "config": {
+                "emulators": [
+                    {
+                        "id": "dolphin",
+                        "exePath": "/nonexistent/other-pc/Dolphin.exe",
+                        "folders": ["/nonexistent/other-pc/roms"],
+                        "args": "-b -e {rom}"
+                    }
+                ]
+            },
+            "games": [
+                {
+                    "id": "gog:999",
+                    "title": "Relative Path Game",
+                    "cleanTitle": "Relative Path Game",
+                    "platform": "gog",
+                    "installDir": ".",
+                    "isInstalled": true,
+                    "coverPath": local_cover.to_string_lossy().to_string(),
+                    "metadataAttemptedAt": 12345
+                }
+            ]
+        });
+        fs::write(&backup_path, payload.to_string()).unwrap();
+
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        let report = import_backup_file(&backup_path, &cfg_path, &mut db, &themes_dir, Lang::En).unwrap();
+        let dolphin = report
+            .config
+            .emulators
+            .iter()
+            .find(|e| e.id == "dolphin")
+            .expect("local dolphin kept");
+        assert_eq!(dolphin.exe_path, local_exe.to_string_lossy());
+        assert_eq!(dolphin.folders, [local_roms.to_string_lossy()]);
+        assert_eq!(dolphin.args, "-b -e {rom}");
+
+        let imported = db.get_game("gog:999").unwrap().unwrap();
+        assert!(!imported.is_installed, "relative installDir '.' must not resolve against CWD");
+        assert_eq!(imported.cover_path, None, "non-https cover paths from backup must be dropped");
+        assert_eq!(imported.metadata_attempted_at, 0);
     }
 }

@@ -1152,3 +1152,55 @@ fn price_history_handles_more_than_64_games_title_fallback_and_zero_decimal_curr
     let data = bench.details(&plugin, &config, Lang::En, &other_game("gog:cp", "Cyberpunk 2077"));
     assert_eq!(stat(&data, "Best price now"), Some("2980 JPY · −50% · GOG"));
 }
+
+#[test]
+fn bundled_plugins_handle_html_entities_http_metacritic_and_wiki_colons() {
+    // 1. steam-news strips HTML tags produced by entity decoding (&lt;p&gt;...&lt;/p&gt;)
+    let news_bench = Bench::new(|_| {
+        ok_json(json!({"appnews": {"appid": 620, "newsitems": [{
+            "gid": "1",
+            "title": "Update &lt;b&gt;1.1&lt;/b&gt;",
+            "contents": "&lt;p&gt;Fixed crashes.&lt;/p&gt;",
+            "date": 1793896124
+        }]}}))
+    });
+    let news_data = news_bench.details(
+        &plugin("steam-news"),
+        &AppConfig::default(),
+        Lang::En,
+        &steam_game("620", "Portal 2"),
+    );
+    let Block::List { items } = &news_data.sections[0].blocks[0] else { panic!("list") };
+    assert_eq!(items[0].title, "Update 1.1");
+    assert!(items[0].subtitle.as_deref().unwrap().ends_with("Fixed crashes."));
+    assert!(!items[0].subtitle.as_deref().unwrap().contains("<p>"));
+
+    // 2. steam-reviews upgrades http://www.metacritic.com/... to https://
+    let reviews_bench = Bench::new(|request| {
+        if request.url.contains("IStoreBrowseService") {
+            ok_json(json!({"response": {"store_items": [{"item_type": 0, "id": 620, "success": 1, "reviews": {"summary_filtered": {
+                "review_count": 1000, "percent_positive": 98, "review_score": 9, "review_score_label": "Overwhelmingly Positive"
+            }}}]}}))
+        } else {
+            ok_json(json!({"620": {"success": true, "data": {"metacritic": {
+                "score": 95, "url": "http://www.metacritic.com/game/pc/portal-2"
+            }}}}))
+        }
+    });
+    let rev = reviews_bench.details(&plugin("steam-reviews"), &AppConfig::default(), Lang::Ru, &steam_game("620", "Portal 2"));
+    assert!(links(&rev).contains(&"https://www.metacritic.com/game/pc/portal-2"));
+
+    // 3. pcgamingwiki preserves colons in wiki URLs and avoids duplicate requests for identical title/cleanTitle
+    let pcgw_bench = Bench::new(|request| {
+        if request.url.contains("Missing_Title") || request.url.contains("Missing%20Title") {
+            ok_json(json!({"batchcomplete": true, "query": {"pages": [{"ns": 0, "title": "Missing Title", "missing": true}]}}))
+        } else {
+            wiki_page("Half-Life: Alyx", "{{Video\n|hdr = true\n}}")
+        }
+    });
+    let alyx = pcgw_bench.details(&plugin("pcgamingwiki"), &config_with("pcgamingwiki", &[]), Lang::En, &other_game("gog:hla", "Half-Life: Alyx"));
+    assert_eq!(links(&alyx), ["https://www.pcgamingwiki.com/wiki/Half-Life:_Alyx"]);
+    pcgw_bench.details(&plugin("pcgamingwiki"), &config_with("pcgamingwiki", &[]), Lang::En, &other_game("gog:miss", "Missing Title"));
+    let miss_calls = pcgw_bench.transport.urls().into_iter().filter(|u| u.contains("Missing%20Title")).count();
+    assert_eq!(miss_calls, 1, "identical title and cleanTitle must be queried once");
+}

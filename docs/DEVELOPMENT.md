@@ -49,7 +49,7 @@ npm run test:rust
 ```
 
 ```bash
-cargo clippy -p kanso-core --all-targets --manifest-path src-tauri/Cargo.toml
+cargo clippy -p kanso-core --all-targets --manifest-path src-tauri/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
 ```
 
 `npm run build` type-checks the interface (the four dictionaries in `src/i18n/` must have the
@@ -83,9 +83,10 @@ What no automated test covers is in [MANUAL-TESTS.md](MANUAL-TESTS.md).
     building the command line that starts a game.
   - `metadata.rs`, `owned.rs` — covers, descriptions, genres and tags (SteamGridDB and the
     Steam store), and the games that are owned but not installed.
-  - `store.rs`, `db.rs` — the library: merge rules and the SQLite database (`library.db` in
-    the app's local data folder), the single source of truth for games, metadata, favourites,
-    play history and manual edits. `config.json` holds the settings, `covers/` the cover art.
+  - `store.rs`, `db.rs`, `backup.rs` — the library: merge rules, the SQLite database (`library.db` in
+    the app's local data folder) as single source of truth for games, metadata, favourites,
+    play history and manual edits, plus library/settings backup and Smart Collections export/import.
+    `config.json` holds the settings, `covers/` the cover art.
   - `*_account.rs`, `accounts.rs`, `signin.rs`, `secrets.rs` — optional sign-in to the
     stores; see [ACCOUNTS.md](ACCOUNTS.md) for what is kept and where.
   - `theme.rs` — the theme format and its validator; see [THEMES.md](THEMES.md).

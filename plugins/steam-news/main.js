@@ -40,6 +40,7 @@ function plain(text) {
       .replace(/<[^>]+>/g, " ")
       .replace(/https?:\/\/\S+/g, " ")
   )
+    .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }

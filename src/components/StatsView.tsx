@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import { getPlaySessions } from "../lib/backend";
 import { GAME_STATUSES } from "../lib/library";
-import { platformLabel } from "../lib/platforms";
+import { sourceGroupLabel } from "../lib/platforms";
 import {
   historyStart,
   niceCeiling,
@@ -332,7 +332,7 @@ export function StatsView({ games, onOpenGame, onError }: StatsViewProps) {
                     total={stats.totalMinutes}
                     rows={stats.byPlatform.map(({ platform, minutes }) => ({
                       key: platform,
-                      label: platformLabel(platform, t),
+                      label: sourceGroupLabel(platform, t),
                       value: minutes,
                       valueLabel: compact(minutes),
                     }))}

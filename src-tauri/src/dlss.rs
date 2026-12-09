@@ -316,43 +316,53 @@ pub(crate) async fn dlss_update(
             _ => None,
         };
         let mut changed = 0;
-        for part in DlssPart::ALL {
-            // What the game has of this part that could be brought up to date
-            let Some(oldest) = files.libraries.iter().filter(|file| file.part == part && file.version.0[0] != 1).map(|file| file.version).min() else {
-                continue;
-            };
-            let library: PathBuf = match (&source, nvidia, &other_files) {
-                (DlssSource::Nvidia, Some(version), _) => {
-                    // Nothing is downloaded for a part the game already has as new
-                    if oldest >= version {
-                        continue;
+        let outcome = (|| -> Result<(), String> {
+            for part in DlssPart::ALL {
+                // What the game has of this part that could be brought up to date
+                let Some(oldest) = files.libraries.iter().filter(|file| file.part == part && file.version.0[0] != 1).map(|file| file.version).min() else {
+                    continue;
+                };
+                let library: PathBuf = match (&source, nvidia, &other_files) {
+                    (DlssSource::Nvidia, Some(version), _) => {
+                        // Nothing is downloaded for a part the game already has as new
+                        if oldest >= version {
+                            continue;
+                        }
+                        nvidia_library(&downloads, version, part)?
                     }
-                    nvidia_library(&downloads, version, part)?
-                }
-                (DlssSource::Game { .. }, _, Some(other_files)) => match newest_of(other_files, part) {
-                    Some(newest) if newest.version > oldest => newest.path.clone(),
+                    (DlssSource::Game { .. }, _, Some(other_files)) => match newest_of(other_files, part) {
+                        Some(newest) if newest.version > oldest => newest.path.clone(),
+                        _ => continue,
+                    },
+                    (DlssSource::File { path }, _, _) => {
+                        let path = PathBuf::from(path);
+                        // A file stands in for the part its name says, and for no other
+                        match path.file_name().and_then(|name| name.to_str()).and_then(DlssPart::of_file) {
+                            Some(named) if named == part => path,
+                            Some(_) => continue,
+                            None => return Err(T::DlssNotNvidia.s().to_string()),
+                        }
+                    }
                     _ => continue,
-                },
-                (DlssSource::File { path }, _, _) => {
-                    let path = PathBuf::from(path);
-                    // A file stands in for the part its name says, and for no other
-                    match path.file_name().and_then(|name| name.to_str()).and_then(DlssPart::of_file) {
-                        Some(named) if named == part => path,
-                        Some(_) => continue,
-                        None => return Err(T::DlssNotNvidia.s().to_string()),
-                    }
+                };
+                if !signature_of(&library).is_nvidias() {
+                    return Err(T::DlssNotNvidia.s().to_string());
                 }
-                _ => continue,
-            };
-            if !signature_of(&library).is_nvidias() {
-                return Err(T::DlssNotNvidia.s().to_string());
+                match replace_part(&files, part, &library) {
+                    Ok(replaced) => changed += replaced,
+                    Err(DlssError::NothingOlder) => {}
+                    Err(DlssError::NotALibrary) => return Err(T::DlssNotNvidia.s().to_string()),
+                    Err(DlssError::Busy(error)) => return Err(format!("{}: {error}", T::DlssBusy.s())),
+                }
             }
-            match replace_part(&files, part, &library) {
-                Ok(replaced) => changed += replaced,
-                Err(DlssError::NothingOlder) => {}
-                Err(DlssError::NotALibrary) => return Err(T::DlssNotNvidia.s().to_string()),
-                Err(DlssError::Busy(error)) => return Err(format!("{}: {error}", T::DlssBusy.s())),
+            Ok(())
+        })();
+        if let Err(err) = outcome {
+            if changed > 0 {
+                let libraries = summarize(&files_of(&game));
+                remember_game(&cache, &game, &libraries);
             }
+            return Err(err);
         }
         if changed == 0 {
             return Err(T::DlssNothingOlder.s().to_string());

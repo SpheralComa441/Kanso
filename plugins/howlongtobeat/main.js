@@ -134,8 +134,18 @@ function findGames(title) {
   let path = searchPath(false);
   let reply = search(title, path, authToken(path, false));
   if (!reply.ok) {
-    // The endpoint moved or the token expired: look everything up again, once
-    kanso.log("search answered " + reply.status + ", refreshing path and token");
+    // The token may have expired on this endpoint: try refreshing it once before re-scraping bundles
+    kanso.log("search answered " + reply.status + ", refreshing token");
+    try {
+      reply = search(title, path, authToken(path, true));
+    } catch (error) {
+      kanso.log("token refresh failed:", error);
+      reply = null;
+    }
+  }
+  if (!reply || !reply.ok) {
+    // The endpoint moved: look everything up again, once
+    kanso.log("refreshing path and token");
     path = searchPath(true);
     reply = search(title, path, authToken(path, true));
   }

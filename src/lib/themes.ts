@@ -161,6 +161,50 @@ export type ThemeInput = Pick<Theme, "name"> & {
  * plugins at the end, the library is always among the groups of the side panel, and the
  * Store page has at least one tab.
  */
+/**
+ * A color that stands apart from `accent` with the same strength: the accent turned 165
+ * degrees around the color wheel, its saturation and lightness kept. A grey stays itself.
+ * Mirrors `second_accent` in `kanso-core/src/theme.rs`.
+ */
+export function secondAccent(accent: string): string {
+  const full = toColorInputValue(accent);
+  const r = Number.parseInt(full.slice(1, 3), 16) / 255;
+  const g = Number.parseInt(full.slice(3, 5), 16) / 255;
+  const b = Number.parseInt(full.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const lightness = (max + min) / 2;
+  const spread = max - min;
+  if (spread < 1e-6) return full;
+  const saturation = spread / (1 - Math.abs(2 * lightness - 1));
+  let hue =
+    max === r
+      ? (((g - b) / spread) % 6 + 6) % 6
+      : max === g
+        ? (b - r) / spread + 2
+        : (r - g) / spread + 4;
+  hue = ((hue * 60 + 165) % 360 + 360) % 360;
+
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+  const x = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const sector = Math.floor(hue / 60);
+  let nr = 0;
+  let ng = 0;
+  let nb = 0;
+  if (sector === 0) [nr, ng, nb] = [chroma, x, 0];
+  else if (sector === 1) [nr, ng, nb] = [x, chroma, 0];
+  else if (sector === 2) [nr, ng, nb] = [0, chroma, x];
+  else if (sector === 3) [nr, ng, nb] = [0, x, chroma];
+  else if (sector === 4) [nr, ng, nb] = [x, 0, chroma];
+  else [nr, ng, nb] = [chroma, 0, x];
+  const lift = lightness - chroma / 2;
+  const hexByte = (v: number) =>
+    Math.min(255, Math.max(0, Math.round((v + lift) * 255)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${hexByte(nr)}${hexByte(ng)}${hexByte(nb)}`;
+}
+
 export function withThemeDefaults(input: ThemeInput): Theme {
   const home = { ...DEFAULT_HOME, ...input.home } as ThemeHome;
   if (input.kansoTheme !== undefined && input.kansoTheme < 3 && input.home?.sections && !home.sections.includes("plugins")) {
@@ -173,7 +217,7 @@ export function withThemeDefaults(input: ThemeInput): Theme {
   if (store.tabs.length === 0) store.tabs = DEFAULT_STORE.tabs;
   const colors: ThemeColors = {
     ...input.colors,
-    accentSecondary: input.colors.accentSecondary || input.colors.accent,
+    accentSecondary: input.colors.accentSecondary || secondAccent(input.colors.accent),
   };
   return {
     id: input.id ?? "",

@@ -114,7 +114,6 @@ export function TopNav({
         type="button"
         onClick={item.onClick}
         aria-current={item.active ? "page" : undefined}
-        aria-pressed={item.active}
         aria-label={!showLabels ? item.label : undefined}
         title={!showLabels ? item.label : undefined}
         className="top-nav-tab"

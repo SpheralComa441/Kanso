@@ -14,9 +14,17 @@ use tauri::{AppHandle, State};
 /// The emulators the last scan found (`None` until the first scan or check of this run).
 pub(crate) type SharedEmulators = Arc<Mutex<Option<Vec<Emulator>>>>;
 
-/// Emulated games started from Kanso: executable of the emulator → (game, when). The play
+/// Emulated games started from Kanso: executable of the emulator -> run state. The play
 /// time tracker credits the game for as long as that emulator keeps running.
-pub(crate) type EmulatedSessions = Arc<Mutex<HashMap<String, (String, u64)>>>;
+#[derive(Debug, Clone)]
+pub(crate) struct EmulatedRun {
+    pub(crate) game_id: String,
+    pub(crate) started_at: u64,
+    pub(crate) seen_running: bool,
+    pub(crate) missed_polls: u8,
+}
+
+pub(crate) type EmulatedSessions = Arc<Mutex<HashMap<String, EmulatedRun>>>;
 
 /// Where the emulators found by the scans are remembered: a list of paths in Kanso's own
 /// data folder.
@@ -110,10 +118,34 @@ pub(crate) fn launch_emulated_game(app: &AppHandle, state: &AppState, game: &Det
         .as_deref()
         .filter(|path| !path.trim().is_empty())
         .ok_or_else(|| format!("{} \"{}\".", T::NoLaunchTarget.s(), game.title))?;
-    spawn(&emulators::launch_command(&emulator, file)?)?;
+    let disk_path = file.split_once('#').map_or(file, |(archive, _)| archive);
+    if !Path::new(disk_path).exists() {
+        return Err(format!("{}: {disk_path}", T::ExeNotFound.s()));
+    }
+    let mut cmd = emulators::launch_command(&emulator, file)?;
+    if let Some(raw_args) = game.launch_args.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let extra = kanso_core::split_launch_args(raw_args);
+        if !extra.is_empty() {
+            let rom_pos = cmd
+                .args
+                .iter()
+                .rposition(|arg| arg.contains(file))
+                .unwrap_or(cmd.args.len());
+            cmd.args.splice(rom_pos..rom_pos, extra);
+        }
+    }
+    spawn(&cmd)?;
 
     if let Ok(mut sessions) = state.emulated_sessions.lock() {
-        sessions.insert(path_key(&emulator.exe_path.to_string_lossy()), (game.id.clone(), now_timestamp_ms()));
+        sessions.insert(
+            path_key(&emulator.exe_path.to_string_lossy()),
+            EmulatedRun {
+                game_id: game.id.clone(),
+                started_at: now_timestamp_ms(),
+                seen_running: false,
+                missed_polls: 0,
+            },
+        );
     }
     Ok(())
 }

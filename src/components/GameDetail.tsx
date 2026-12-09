@@ -17,6 +17,7 @@ import {
 import { useI18n, type I18n } from "../i18n";
 import { getPlaySessions, resolveCoverUrl } from "../lib/backend";
 import { GAME_STATUSES, genreKey } from "../lib/library";
+import { addDays } from "../lib/stats";
 import { PLATFORM_META, canInstall, platformLabel, uninstallMode, sourceOf } from "../lib/platforms";
 import { useBrokenCovers } from "../lib/useBrokenCovers";
 import type { DetectedGame, GameStatus, PlaySession, PluginInfo, ThemeDetail } from "../types/game";
@@ -73,6 +74,9 @@ interface GameDetailProps {
 function launchTarget(game: DetectedGame, t: I18n["t"]): string {
   if (game.customOverride && game.executablePath) return game.executablePath;
   if ((game.platform === "xbox" || game.platform === "Battle.net") && game.executablePath) {
+    return game.executablePath;
+  }
+  if (game.launchArgs?.trim() && game.executablePath) {
     return game.executablePath;
   }
   if (game.launchUri) {
@@ -720,7 +724,7 @@ interface ActivityDay {
 function useActivity(gameId: string | null): ActivityDay[] | null {
   const [sessions, setSessions] = useState<PlaySession[] | null>(null);
   const firstDay = useMemo(
-    () => startOfDay(Date.now()) - (ACTIVITY_DAYS - 1) * DAY_MS,
+    () => addDays(startOfDay(Date.now()), -(ACTIVITY_DAYS - 1)),
     // A new game is a new look at the calendar
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [gameId]
@@ -1280,7 +1284,7 @@ export function GameDetail({ game: openGame, layout, isTopmost, ...rest }: GameD
 
   return (
     <div
-      className={`detail-overlay motion-backdrop fixed inset-0 z-40 flex items-center justify-center overflow-hidden px-6 pb-6 ${
+      className={`detail-overlay motion-backdrop fixed inset-0 z-[41] flex items-center justify-center overflow-hidden px-6 pb-6 ${
         closing ? "motion-closing" : ""
       }`}
       ref={overlayRef}

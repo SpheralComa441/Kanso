@@ -851,7 +851,7 @@ export const en: Dictionary = {
   "theme.ed.tabHoverColor": "Hover color",
   "theme.ed.cardShape": "Card shape",
   "theme.ed.shapeRounded": "Rounded",
-  "theme.ed.shapeSharp": "Sharp",
+  "theme.ed.shapeSharp": "Slanted",
   "theme.ed.shapeCut": "Cut corners",
   "theme.ed.cardAspect": "Cover aspect ratio",
   "theme.ed.cardCaption": "Card title caption",

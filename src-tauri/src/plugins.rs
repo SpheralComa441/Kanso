@@ -189,7 +189,8 @@ pub(crate) fn install_plugin(
     Ok(saved)
 }
 
-/// Removes a plugin the user installed, with everything it cached and stored.
+/// Removes a plugin the user installed; if an official bundled plugin has the same id, it
+/// returns in its place without dropping user settings or library entries.
 #[tauri::command]
 pub(crate) fn remove_plugin(
     app: AppHandle,
@@ -198,12 +199,20 @@ pub(crate) fn remove_plugin(
 ) -> Result<AppConfig, String> {
     registry::remove_plugin(&state.plugins.dir, &id)?;
     let _ = lock_db(&state.db).clear_plugin_data(&id, true);
-    // The games its library brought go with it (those the user gave something stay, as not
-    // installed)
-    announce(&app, &library::reconcile(&state.db, &id, &[], now_timestamp_ms()));
+    let revealed_bundled = registry::bundled_plugins().iter().any(|plugin| plugin.manifest.id == id);
 
     let config_path = resolve_config_path(&app)?;
     let mut config = AppConfig::load_from_file(&config_path)?;
+    if revealed_bundled {
+        state.plugins.wake_background_fill();
+        sync_libraries_in_background(&app, &state);
+        let _ = app.emit(BADGES_UPDATED_EVENT, ());
+        return Ok(config);
+    }
+
+    // The games its library brought go with it (those the user gave something stay, as not
+    // installed)
+    announce(&app, &library::reconcile(&state.db, &id, &[], now_timestamp_ms()));
     config.plugins.remove(&id);
     // Its part of Home goes with it: installed again later, it shows until hidden again
     config.home.forget_plugin(&id);

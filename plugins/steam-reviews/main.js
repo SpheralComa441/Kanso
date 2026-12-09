@@ -15,7 +15,8 @@ const TEXT = {
 };
 
 function grouped(count) {
-  return String(count).replace(/\B(?=(\d{3})+(?!\d))/g, kanso.locale === "en" ? "," : ".");
+  const sep = kanso.locale === "en" ? "," : kanso.locale === "ru" ? "\u00a0" : ".";
+  return String(count).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
 }
 
 function steamSummary(appId) {
@@ -67,7 +68,10 @@ kanso.plugin({
     }
     if (critic) {
       blocks.push({ type: "stats", items: [{ label: kanso.t(TEXT.metacritic), value: critic.score + " / 100" }] });
-      if (critic.url) links.push({ label: kanso.t(TEXT.openMetacritic), url: critic.url });
+      if (critic.url) {
+        const criticUrl = String(critic.url).replace(/^http:\/\/((?:www\.)?metacritic\.com\/)/i, "https://$1");
+        links.push({ label: kanso.t(TEXT.openMetacritic), url: criticUrl });
+      }
     }
     blocks.push({ type: "links", items: links });
 
