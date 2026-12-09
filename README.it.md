@@ -11,7 +11,7 @@
 
 <p align="center"><a href="README.md">English</a></p>
 
-![La Home di Kanso con la barra di navigazione in alto: i giochi da riprendere, i prossimi da giocare e i più giocati](docs/screenshots/home.webp)
+![La Home di Kanso con la barra di navigazione in alto, scorciatoia Ctrl+K, Collezioni dinamiche e i nuovi store nella barra laterale](docs/screenshots/home.webp)
 
 ## Che cosa fa
 
@@ -35,8 +35,8 @@
 
 | | |
 |---|---|
-| ![La libreria come griglia di copertine; la copertina sotto il puntatore mostra generi, ore e ultima sessione](docs/screenshots/library.webp) | ![La scheda di un gioco: ore, ultima sessione, descrizione e attività](docs/screenshots/game.webp) |
-| ![Statistiche: ore per settimana, giochi più giocati, ore per piattaforma](docs/screenshots/statistics.webp) | ![La stessa libreria con quattro dei temi inclusi](docs/screenshots/themes.webp) |
+| ![La libreria come griglia di copertine con Collezioni dinamiche, ordinamento ed esportazione; la copertina sotto il puntatore mostra generi, ore, ultima sessione e valutazione ProtonDB / Steam Deck](docs/screenshots/library.webp) | ![La scheda di un gioco: selettore del profilo di avvio, copia scheda in Markdown, appunti personali in Markdown, attività e compatibilità ProtonDB & Steam Deck](docs/screenshots/game.webp) |
+| ![Statistiche: heatmap annuale di 365 giorni, serie consecutive, confronto anno su anno, filtri, giochi più giocati e ore per piattaforma](docs/screenshots/statistics.webp) | ![La stessa libreria con quattro dei temi inclusi](docs/screenshots/themes.webp) |
 
 ![Passaggio tra Home, Store, News, Statistiche ed Emulatori dalla barra di navigazione in alto, con tinta al passaggio del mouse, riquadro ad onda soft e transizioni fade](docs/screenshots/navigation-demo.gif)
 
@@ -114,7 +114,7 @@ Una volta installato, Kanso controlla automaticamente le nuove versioni su GitHu
 SHA-256 e installare gli aggiornamenti direttamente in app, con una finestra in linea con il
 tema attivo.
 
-![La finestra di aggiornamento in app coordinata con il tema attivo, con note di rilascio e verifica SHA-256](docs/screenshots/updater.webp)
+![La finestra di aggiornamento in app coordinata con il tema attivo, con le novità di Kanso 0.4.3 e verifica SHA-256](docs/screenshots/updater.webp)
 
 ## Temi e plugin
 

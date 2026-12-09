@@ -10,14 +10,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><img src="https://img.shields.io/github/v/release/SpheralComa441/Kanso?label=download" alt="Latest release"></a>
+  <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><img src="https://img.shields.io/github/v/release/SpheralComa441/Kanso?label=download&cacheSeconds=300" alt="Latest release"></a>
   <a href="https://github.com/SpheralComa441/Kanso/actions/workflows/build-windows.yml"><img src="https://github.com/SpheralComa441/Kanso/actions/workflows/build-windows.yml/badge.svg" alt="Build"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
 </p>
 
 <p align="center"><a href="README.it.md">Italiano</a></p>
 
-![The Home page of Kanso with the top navigation bar: what to pick up again, what to play next and the most played games](docs/screenshots/home.webp)
+![The Home page of Kanso with the top navigation bar, Ctrl+K quick palette, Smart Collections and multi-store sidebar: what to pick up again and what to play next](docs/screenshots/home.webp)
 
 ## What it does
 
@@ -41,8 +41,8 @@
 
 | | |
 |---|---|
-| ![The library as a grid of covers; the cover under the pointer shows genres, play time and last session](docs/screenshots/library.webp) | ![A game's sheet: play time, last session, description and activity](docs/screenshots/game.webp) |
-| ![Statistics: hours per week, most played games, hours by platform](docs/screenshots/statistics.webp) | ![The same library under four of the built-in themes](docs/screenshots/themes.webp) |
+| ![The library as a grid of covers with Smart Collections, catalog export and sort controls; the hovered cover shows genres, play time, last session and ProtonDB / Steam Deck rating](docs/screenshots/library.webp) | ![A game's sheet: launch profile selector, Markdown card copy, personal Markdown notes, 30-day activity and ProtonDB & Steam Deck compatibility](docs/screenshots/game.webp) |
+| ![Statistics: 365-day annual activity heatmap, streaks, year-over-year comparison, platform and genre filters, most played games and hours by platform](docs/screenshots/statistics.webp) | ![The same library under four of the built-in themes](docs/screenshots/themes.webp) |
 
 ![Switching between Home, Store, News, Statistics and Emulators from the top navigation bar, with hover tint, soft wave frame and fade transitions](docs/screenshots/navigation-demo.gif)
 
@@ -116,7 +116,7 @@ Once installed, Kanso checks GitHub Releases automatically on startup (configura
 *Settings → General*) and offers to download, SHA-256 verify and install new versions directly
 in the app, in a dialog styled to match your active theme.
 
-![The in-app update dialog styled to match the active theme, showing release notes and SHA-256 verification](docs/screenshots/updater.webp)
+![The in-app update dialog styled to match the active theme, showing Kanso 0.4.3 release notes and SHA-256 verification](docs/screenshots/updater.webp)
 
 ## Themes and plugins
 
