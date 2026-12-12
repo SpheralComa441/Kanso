@@ -6,6 +6,7 @@ import {
   CloudDownload,
   Download,
   EyeOff,
+  FilePlus2,
   History,
   LayoutGrid,
   Pencil,
@@ -42,6 +43,7 @@ import {
   completeLibraryInBackground,
   getSettings,
   installGame,
+  isCustomExecutableGame,
   isRunningInTauri,
   launchEmulator,
   launchGame,
@@ -49,6 +51,7 @@ import {
   listPlugins,
   listThemes,
   pluginBadges,
+  removeCustomExecutable,
   runPluginCommand,
   saveSettings,
   saveTheme,
@@ -119,6 +122,7 @@ import {
 } from "./lib/themes";
 import type {
   AccessibilityConfig,
+  AddCustomExecutableResult,
   AnimationsChoice,
   AppConfig,
   BadgeEntry,
@@ -181,10 +185,14 @@ const SmartCollectionModal = lazy(() =>
 const ExportLibraryModal = lazy(() =>
   import("./components/ExportLibraryModal").then((m) => ({ default: m.ExportLibraryModal }))
 );
+const AddLocalGameModal = lazy(() =>
+  import("./components/AddLocalGameModal").then((m) => ({ default: m.AddLocalGameModal }))
+);
 
 const INITIAL_CONFIG: AppConfig = {
   steamgriddbApiKey: "",
   customFolders: [],
+  customExecutables: [],
   minimizeToTrayOnLaunch: false,
   language: null,
   themeId: null,
@@ -316,6 +324,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     collection: CustomCollection | null;
   } | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isAddExeModalOpen, setIsAddExeModalOpen] = useState(false);
   const [detailGameId, setDetailGameId] = useState<string | null>(null);
   const [editingGameId, setEditingGameId] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -383,6 +392,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     editingGameId !== null ||
     collectionModalState !== null ||
     isExportModalOpen ||
+    isAddExeModalOpen ||
     isPaletteOpen;
   const mainRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -770,6 +780,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const handleSaveSettings = async (updated: AppConfig) => {
     const foldersChanged =
       JSON.stringify(updated.customFolders) !== JSON.stringify(config.customFolders) ||
+      JSON.stringify(updated.customExecutables ?? []) !== JSON.stringify(config.customExecutables ?? []) ||
       JSON.stringify(updated.disabledScanners ?? []) !== JSON.stringify(config.disabledScanners ?? []) ||
       // An emulator added, or a folder of games for one: the scan reads them
       JSON.stringify(updated.emulators) !== JSON.stringify(config.emulators);
@@ -783,6 +794,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       (updated.gamePassCatalog && !config.gamePassCatalog);
 
     const saved = await saveSettings(updated);
+    configRef.current = saved;
     onConfigChange(saved);
     // Plugins may have been switched on or off, or their labels hidden
     void reloadPlugins();
@@ -804,6 +816,51 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       void completeLibraryInBackground().catch(() => {});
     }
   };
+
+  const handleAddedCustomExecutable = useCallback(
+    (result: AddCustomExecutableResult) => {
+      configRef.current = result.config;
+      onConfigChange(result.config);
+      upsertSingleGameInState(result.game);
+      setDetailGameId(result.game.id);
+      setStatusMessage(
+        t(result.alreadyPresent ? "addExe.alreadyPresent" : "addExe.added", {
+          title: result.game.title,
+        })
+      );
+      if (!result.alreadyPresent && isRunningInTauri()) {
+        void completeGameDetails(result.game)
+          .then((enriched) => {
+            upsertSingleGameInState(enriched);
+          })
+          .catch(() => {});
+      }
+    },
+    [onConfigChange, upsertSingleGameInState, t]
+  );
+
+  const handleRemoveCustomExecutable = useCallback(
+    async (game: DetectedGame) => {
+      setStatusMessage(null);
+      try {
+        const savedConfig = await removeCustomExecutable(game.id);
+        configRef.current = savedConfig;
+        onConfigChange(savedConfig);
+        removeGamesFromState([game.id]);
+        setDetailGameId((prev) => (prev === game.id ? null : prev));
+        setStatusMessage(t("app.removedFromLibrary", { title: game.title }));
+      } catch (err) {
+        setStatusMessage(
+          typeof err === "string"
+            ? err
+            : err instanceof Error
+              ? err.message
+              : t("app.removeError")
+        );
+      }
+    },
+    [onConfigChange, removeGamesFromState, t]
+  );
 
   /** Starts a game (optionally using a custom LaunchProfile), or asks its client to install it. */
   const handleLaunchGame = async (game: DetectedGame, profileId?: string | null) => {
@@ -1482,7 +1539,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       isUpdateModalOpen ||
       isPaletteOpen ||
       collectionModalState ||
-      isExportModalOpen
+      isExportModalOpen ||
+      isAddExeModalOpen
   );
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.inert = hasBlockingModal;
@@ -1712,7 +1770,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           Number(isUpdateModalOpen) +
           Number(isPaletteOpen) +
           Number(Boolean(collectionModalState)) +
-          Number(isExportModalOpen)
+          Number(isExportModalOpen) +
+          Number(isAddExeModalOpen)
         }
         sheetOpen={Boolean(detailGame)}
         settingsDisabled={themeEditorBase !== null}
@@ -1875,7 +1934,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           ) : (
             <>
               {/* Active filters, Smart Collection saver, and themed sort selector */}
-              {platformPoolCount > 0 && (isNarrowed || activeTheme.library.showSort || activeTheme.library.showExport) && (
+              {platformPoolCount > 0 && (isNarrowed || activeTheme.library.showSort || activeTheme.library.showExport || activeTheme.library.showAddGame) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
                   <div className="flex flex-wrap items-center gap-2">
                     {isNarrowed && (
@@ -2069,8 +2128,19 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
                     )}
                   </div>
 
-                  {(activeTheme.library.showExport || activeTheme.library.showSort) && (
+                  {(activeTheme.library.showAddGame || activeTheme.library.showExport || activeTheme.library.showSort) && (
                     <div className="ml-auto flex items-center gap-2">
+                      {activeTheme.library.showAddGame && (
+                        <button
+                          id="library-add-exe-button"
+                          type="button"
+                          onClick={() => setIsAddExeModalOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-oled-border bg-oled-surface px-2.5 py-1 text-2xs font-medium text-zinc-200 transition-colors hover:border-zinc-700 hover:bg-oled-elevated"
+                        >
+                          <FilePlus2 className="h-3 w-3 text-accent" aria-hidden="true" />
+                          <span>{t("addExe.button")}</span>
+                        </button>
+                      )}
                       {activeTheme.library.showExport && (
                         <button
                           id="library-export-button"
@@ -2117,6 +2187,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
                 onLaunch={handleLaunchGame}
                 onToggleFavorite={handleToggleFavorite}
                 onOpenSettings={() => openSettings("library")}
+                onAddLocalGame={() => setIsAddExeModalOpen(true)}
                 badges={badges}
                 runningIds={runningIds}
                 cardInfo={config.cardInfo}
@@ -2143,6 +2214,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               !themeEditorBase &&
               !collectionModalState &&
               !isExportModalOpen &&
+              !isAddExeModalOpen &&
               !isUpdateModalOpen &&
               !isPaletteOpen
             }
@@ -2177,6 +2249,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               !themeEditorBase &&
               !collectionModalState &&
               !isExportModalOpen &&
+              !isAddExeModalOpen &&
               !isUpdateModalOpen &&
               !isPaletteOpen
             }
@@ -2234,6 +2307,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
                   setStatusMessage(typeof err === "string" ? err : err instanceof Error ? err.message : t("app.statusError"))
                 );
             }}
+            canRemoveFromLibrary={isCustomExecutableGame(detailGame, config)}
+            onRemoveFromLibrary={(game) => void handleRemoveCustomExecutable(game)}
             onOpenFolder={(game) => {
               openGameFolder(game).catch((err) =>
                 setStatusMessage(typeof err === "string" ? err : err instanceof Error ? err.message : t("app.statusError"))
@@ -2273,6 +2348,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               !themeEditorBase &&
               !collectionModalState &&
               !isExportModalOpen &&
+              !isAddExeModalOpen &&
               !isUpdateModalOpen &&
               !isPaletteOpen
             }
@@ -2330,6 +2406,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               !themeEditorBase &&
               !collectionModalState &&
               !isExportModalOpen &&
+              !isAddExeModalOpen &&
               !isUpdateModalOpen &&
               !isPaletteOpen
             }
@@ -2341,7 +2418,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         <Suspense fallback={null}>
           <ThemeEditor
             baseTheme={themeEditorBase}
-            isTopmost={!collectionModalState && !isExportModalOpen && !isUpdateModalOpen && !isPaletteOpen}
+            isTopmost={!collectionModalState && !isExportModalOpen && !isAddExeModalOpen && !isUpdateModalOpen && !isPaletteOpen}
             onPreview={setPreviewTheme}
             onClose={closeThemeEditor}
             onSave={async (draft, replaceId) => {
@@ -2370,7 +2447,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             knownTags={tags}
             existingIds={config.collections.map((c) => c.id)}
             installedOnly={installedOnly}
-            isTopmost={!isExportModalOpen && !isPaletteOpen && !isUpdateModalOpen}
+            isTopmost={!isExportModalOpen && !isAddExeModalOpen && !isPaletteOpen && !isUpdateModalOpen}
             zIndex={54}
             onClose={() => setCollectionModalState(null)}
             onSave={handleSaveSmartCollection}
@@ -2389,10 +2466,20 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             isNarrowed={isNarrowed}
             baseCollection={filters.collection}
             exportDefaults={resolvedExportDefaults}
-            isTopmost={!isPaletteOpen && !isUpdateModalOpen}
+            isTopmost={!isAddExeModalOpen && !isPaletteOpen && !isUpdateModalOpen}
             zIndex={54}
             onClose={() => setIsExportModalOpen(false)}
             onError={setStatusMessage}
+          />
+        </Suspense>
+      )}
+
+      {isAddExeModalOpen && (
+        <Suspense fallback={null}>
+          <AddLocalGameModal
+            onClose={() => setIsAddExeModalOpen(false)}
+            onAdded={handleAddedCustomExecutable}
+            isTopmost={!isPaletteOpen && !isSettingsOpen && !isUpdateModalOpen && !collectionModalState && !isExportModalOpen}
           />
         </Suspense>
       )}
@@ -2417,6 +2504,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setIsPaletteOpen(false);
               setCollectionModalState(null);
               setIsExportModalOpen(false);
+              setIsAddExeModalOpen(false);
               setDetailGameId(game.id);
             }}
             onLaunchGame={(game, profileId) => {
@@ -2430,6 +2518,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setIsSettingsOpen(false);
               setCollectionModalState(null);
               setIsExportModalOpen(false);
+              setIsAddExeModalOpen(false);
               selectSmartCollection(col);
             }}
             onNavigate={(view) => {
@@ -2439,6 +2528,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setIsSettingsOpen(false);
               setCollectionModalState(null);
               setIsExportModalOpen(false);
+              setIsAddExeModalOpen(false);
               if (view === "emulators") {
                 setOpenEmulatorId(null);
                 setSearchQuery("");
@@ -2456,6 +2546,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setIsSettingsOpen(false);
               setCollectionModalState(null);
               setIsExportModalOpen(false);
+              setIsAddExeModalOpen(false);
               setPreviewAccessibility(null);
               setPreviewAnimations(null);
               setPreviewTheme(activeTheme);
@@ -2473,12 +2564,21 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setIsPaletteOpen(false);
               setCollectionModalState(null);
               setIsExportModalOpen(false);
+              setIsAddExeModalOpen(false);
               openSettings();
             }}
             onOpenExport={() => {
               setIsPaletteOpen(false);
               setCollectionModalState(null);
+              setIsAddExeModalOpen(false);
               setIsExportModalOpen(true);
+            }}
+            onOpenAddExe={() => {
+              setIsPaletteOpen(false);
+              setIsSettingsOpen(false);
+              setCollectionModalState(null);
+              setIsExportModalOpen(false);
+              setIsAddExeModalOpen(true);
             }}
             onToggleInstalledOnly={() => {
               setIsPaletteOpen(false);

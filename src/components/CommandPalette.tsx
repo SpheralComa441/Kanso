@@ -4,6 +4,7 @@ import {
   Check,
   Compass,
   Download,
+  FilePlus2,
   FolderSync,
   Gamepad2,
   HardDrive,
@@ -36,6 +37,7 @@ interface PaletteItem {
   group: "games" | "collections" | "pages" | "themes" | "plugins" | "actions";
   title: string;
   subtitle?: string;
+  keywords?: string;
   icon: ReactNode;
   coverUrl?: string | null;
   canLaunch?: boolean;
@@ -68,6 +70,7 @@ export interface CommandPaletteProps {
   onScan: () => void;
   onOpenSettings: () => void;
   onOpenExport?: () => void;
+  onOpenAddExe?: () => void;
   onToggleInstalledOnly: () => void;
 }
 
@@ -97,6 +100,7 @@ export function CommandPalette({
   onScan,
   onOpenSettings,
   onOpenExport,
+  onOpenAddExe,
   onToggleInstalledOnly,
 }: CommandPaletteProps) {
   const { t, duration } = useI18n();
@@ -300,7 +304,7 @@ export function CommandPalette({
     }
 
     // 4. Quick Actions
-    const actions: Omit<PaletteItem, "group">[] = [
+    const actions: (Omit<PaletteItem, "group"> & { keywords?: string })[] = [
       {
         id: "action:scan",
         title: t("palette.actionScan"),
@@ -310,6 +314,20 @@ export function CommandPalette({
           onScan();
         },
       },
+      ...(onOpenAddExe
+        ? [
+            {
+              id: "action:add-exe",
+              title: t("palette.actionAddExe"),
+              keywords: "exe local file add standalone gioco locale aggiungi",
+              icon: <FilePlus2 className="h-3.5 w-3.5 text-accent" />,
+              onSelect: () => {
+                onClose();
+                onOpenAddExe();
+              },
+            },
+          ]
+        : []),
       ...(onOpenExport
         ? [
             {
@@ -357,8 +375,9 @@ export function CommandPalette({
           ]),
     ];
     for (const action of actions) {
-      if (matches(action.title)) {
-        out.push({ ...action, group: "actions" });
+      if (matches(action.title) || (action.keywords && matches(action.keywords))) {
+        const { keywords: _kw, ...rest } = action;
+        out.push({ ...rest, group: "actions" });
       }
     }
 
@@ -430,6 +449,7 @@ export function CommandPalette({
     onScan,
     onOpenSettings,
     onOpenExport,
+    onOpenAddExe,
     onToggleInstalledOnly,
   ]);
 

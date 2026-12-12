@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   CloudDownload,
   Download,
+  FilePlus2,
   FolderOpen,
   Gamepad2,
   Play,
@@ -30,6 +31,7 @@ interface GameListProps {
   onLaunch: (game: DetectedGame) => void;
   onToggleFavorite: (game: DetectedGame) => void;
   onOpenSettings: () => void;
+  onAddLocalGame?: () => void;
   /** Short labels plugins have for the games, by game id. */
   badges: Record<string, BadgeEntry[]>;
   /** Games Kanso sees running right now. */
@@ -79,6 +81,7 @@ export function GameList({
   onLaunch,
   onToggleFavorite,
   onOpenSettings,
+  onAddLocalGame,
   badges,
   runningIds,
   cardInfo,
@@ -126,15 +129,32 @@ export function GameList({
           <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-zinc-400">
             {t("list.emptyBody")}
           </p>
-          <button
-            id="empty-add-folder-button"
-            type="button"
-            onClick={onOpenSettings}
-            className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-accent-hover"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            <span>{t("list.addFolders")}</span>
-          </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            {onAddLocalGame && (
+              <button
+                id="empty-add-exe-button"
+                type="button"
+                onClick={onAddLocalGame}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-zinc-950 transition-colors hover:bg-accent-hover"
+              >
+                <FilePlus2 className="h-3.5 w-3.5" />
+                <span>{t("list.addLocalGame")}</span>
+              </button>
+            )}
+            <button
+              id="empty-add-folder-button"
+              type="button"
+              onClick={onOpenSettings}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                onAddLocalGame
+                  ? "border border-oled-border bg-oled-elevated text-zinc-200 hover:border-zinc-600"
+                  : "bg-accent text-zinc-950 hover:bg-accent-hover"
+              }`}
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              <span>{t("list.addFolders")}</span>
+            </button>
+          </div>
         </div>
       ) : games.length === 0 ? (
         <div className="rounded-xl border border-oled-border bg-oled-surface/40 px-6 py-12 text-center">

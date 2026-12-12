@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FilePlus2,
   FolderOpen,
   FolderPlus,
   Home,
@@ -50,16 +51,19 @@ import {
   importThemeFromFile,
   isRunningInTauri,
   listAutoBackupSnapshots,
+  normalizePathKey,
   openAutoBackupFolder,
   openThemesFolder,
   pickCustomFolder,
   pickDirectoryPath,
+  pickExecutableFile,
   restoreAutoBackupSnapshot,
   runAutoBackupNow,
   searchWeatherPlaces,
   DEAL_STORES,
   homePluginPart,
   withAutoBackup,
+  withCustomExecutables,
   withDisabledScanners,
   withExportDefaults,
 } from "../lib/backend";
@@ -240,6 +244,10 @@ export function SettingsModal({
   const [showKey, setShowKey] = useState(false);
   const [folders, setFolders] = useState<string[]>(initialConfig.customFolders);
   const [manualFolderInput, setManualFolderInput] = useState("");
+  const [executables, setExecutables] = useState<string[]>(() =>
+    withCustomExecutables(initialConfig.customExecutables)
+  );
+  const [manualExeInput, setManualExeInput] = useState("");
   const [minimizeOnLaunch, setMinimizeOnLaunch] = useState(
     initialConfig.minimizeToTrayOnLaunch
   );
@@ -309,6 +317,8 @@ export function SettingsModal({
       if (initialSection) setSection(initialSection);
       setApiKey(initialConfig.steamgriddbApiKey);
       setFolders(initialConfig.customFolders);
+      setExecutables(withCustomExecutables(initialConfig.customExecutables));
+      setManualExeInput("");
       setMinimizeOnLaunch(initialConfig.minimizeToTrayOnLaunch);
       setLanguage(currentLanguage);
       setThemeId(initialConfig.themeId);
@@ -507,6 +517,8 @@ export function SettingsModal({
     const saved = report.config;
     setApiKey(saved.steamgriddbApiKey);
     setFolders(saved.customFolders);
+    setExecutables(withCustomExecutables(saved.customExecutables));
+    setManualExeInput("");
     setMinimizeOnLaunch(saved.minimizeToTrayOnLaunch);
     if (isLanguageCode(saved.language)) setLanguage(saved.language);
     setThemeId(saved.themeId);
@@ -665,6 +677,60 @@ export function SettingsModal({
     setManualFolderInput("");
   };
 
+  const addExecutablePath = (rawPath: string) => {
+    const trimmed = rawPath.trim();
+    if (!trimmed) return;
+    if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) {
+      setErrorMsg(t("addExe.uncError"));
+      return;
+    }
+    const fileName = trimmed.split(/[\\/]/).pop() ?? "";
+    if (
+      trimmed.length > 520 ||
+      /[\u0000-\u001F\u007F]/.test(trimmed) ||
+      !/\.exe$/i.test(fileName) ||
+      fileName.slice(0, -4).trim().length === 0
+    ) {
+      setErrorMsg(t("addExe.invalidPath"));
+      return;
+    }
+    setErrorMsg(null);
+    setExecutables((prev) => {
+      if (prev.some((item) => normalizePathKey(item) === normalizePathKey(trimmed))) {
+        return prev;
+      }
+      if (prev.length >= 500) return prev;
+      return [...prev, trimmed];
+    });
+  };
+
+  const handleBrowseExecutable = async () => {
+    try {
+      const picked = await pickExecutableFile();
+      if (picked) addExecutablePath(picked);
+    } catch (err) {
+      setErrorMsg(
+        typeof err === "string" ? err : t("settings.exePickerError")
+      );
+    }
+  };
+
+  const handleAddManualExecutable = () => {
+    const trimmed = manualExeInput.trim();
+    if (!trimmed) return;
+    const beforeError =
+      trimmed.startsWith("\\\\") ||
+      trimmed.startsWith("//") ||
+      trimmed.length > 520 ||
+      /[\u0000-\u001F\u007F]/.test(trimmed) ||
+      !/\.exe$/i.test(trimmed.split(/[\\/]/).pop() ?? "") ||
+      (trimmed.split(/[\\/]/).pop() ?? "").slice(0, -4).trim().length === 0;
+    addExecutablePath(trimmed);
+    if (!beforeError) {
+      setManualExeInput("");
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanAutoDir = autoBackup.customDir?.trim() ?? "";
@@ -678,6 +744,7 @@ export function SettingsModal({
       await onSave({
         steamgriddbApiKey: apiKey.trim(),
         customFolders: folders,
+        customExecutables: withCustomExecutables(executables),
         minimizeToTrayOnLaunch: minimizeOnLaunch,
         language,
         themeId: selectedTheme.id,
@@ -1742,6 +1809,86 @@ export function SettingsModal({
                 </p>
               </section>
 
+              {/* Individual Local Executables */}
+              <section id="settings-custom-executables" className="space-y-2.5 border-t border-oled-border/70 pt-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-200">
+                    {t("settings.executables")}
+                  </span>
+                  {isRunningInTauri() && (
+                    <button
+                      id="browse-custom-exe-button"
+                      type="button"
+                      onClick={() => void handleBrowseExecutable()}
+                      className={smallButton}
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5 text-accent" />
+                      <span>{t("common.browse")}...</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    id="manual-exe-input"
+                    type="text"
+                    value={manualExeInput}
+                    onChange={(e) => setManualExeInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddManualExecutable();
+                      }
+                    }}
+                    placeholder={t("settings.exePlaceholder")}
+                    className="flex-1 rounded-lg border border-oled-border bg-oled-bg px-3 py-1.5 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
+                  />
+                  <button
+                    id="add-manual-exe-button"
+                    type="button"
+                    onClick={handleAddManualExecutable}
+                    className="inline-flex items-center gap-1 rounded-lg border border-oled-border bg-oled-elevated px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{t("common.add")}</span>
+                  </button>
+                </div>
+
+                {executables.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-oled-border bg-oled-bg/50 px-3 py-3 text-center text-xs text-zinc-500">
+                    {t("settings.noExecutables")}
+                  </div>
+                ) : (
+                  <ul className="max-h-36 space-y-1.5 scroll-area overflow-y-auto pr-1">
+                    {executables.map((exe, index) => (
+                      <li
+                        key={`${exe}-${index}`}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-oled-border bg-oled-bg px-3 py-1.5 text-xs"
+                      >
+                        <span className="truncate font-mono text-zinc-300" title={exe}>
+                          {exe}
+                        </span>
+                        <button
+                          id={`remove-exe-${index}`}
+                          type="button"
+                          onClick={() =>
+                            setExecutables((prev) => prev.filter((_, i) => i !== index))
+                          }
+                          aria-label={t("settings.removeExecutable", { exe })}
+                          className="rounded p-1 text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <p className="text-2xs text-zinc-500">
+                  {t("settings.executablesHelp")}
+                </p>
+              </section>
+
               {/* Active platform / source scanners */}
               <section id="settings-scanners" className="space-y-2.5 border-t border-oled-border/70 pt-5">
                 <div>
@@ -1760,7 +1907,9 @@ export function SettingsModal({
                         ? t("sidebar.emulators")
                         : scannerId === "customFolders"
                           ? t("settings.folders")
-                          : platformLabel(scannerId, t);
+                          : scannerId === "customExecutables"
+                            ? t("settings.executables")
+                            : platformLabel(scannerId, t);
                     return (
                       <label
                         key={scannerId}

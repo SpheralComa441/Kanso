@@ -381,6 +381,7 @@ export interface AccessibilityConfig {
 export interface AppConfig {
   steamgriddbApiKey: string;
   customFolders: string[];
+  customExecutables: string[];
   minimizeToTrayOnLaunch: boolean;
   /** `it`, `en`, `es` or `ru`; `null` until chosen or detected on first run. */
   language: string | null;
@@ -800,6 +801,13 @@ export interface ThemeLibrary {
   defaultSort: LibrarySort;
   showSort: boolean;
   showExport: boolean;
+  showAddGame: boolean;
+}
+
+export interface AddCustomExecutableResult {
+  game: DetectedGame;
+  config: AppConfig;
+  alreadyPresent: boolean;
 }
 
 /** How a theme styles and initializes the Statistics page. */

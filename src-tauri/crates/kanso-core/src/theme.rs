@@ -666,6 +666,8 @@ pub struct ThemeLibrary {
     pub show_sort: bool,
     /// Whether the quick "Export catalog" action is shown in the library header bar.
     pub show_export: bool,
+    /// Whether the quick "Add game (.exe)" action is shown in the library header bar.
+    pub show_add_game: bool,
 }
 
 impl Default for ThemeLibrary {
@@ -674,6 +676,7 @@ impl Default for ThemeLibrary {
             default_sort: LibrarySort::Title,
             show_sort: true,
             show_export: true,
+            show_add_game: true,
         }
     }
 }
@@ -1621,6 +1624,7 @@ impl Theme {
             default_sort: lib.choice("defaultSort", d.default_sort)?,
             show_sort: lib.flag("showSort", d.show_sort)?,
             show_export: lib.flag("showExport", d.show_export)?,
+            show_add_game: lib.flag("showAddGame", d.show_add_game)?,
         };
 
         let st = Fields::section(&root, "stats")?;

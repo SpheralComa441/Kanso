@@ -124,6 +124,7 @@ export const DEFAULT_LIBRARY: ThemeLibrary = {
   defaultSort: "title",
   showSort: true,
   showExport: true,
+  showAddGame: true,
 };
 export const DEFAULT_STATS: ThemeStats = {
   defaultRange: "weeks",

@@ -2,6 +2,11 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## 0.4.4
+
+- **Add individual local games (`.exe`).** Add single game executables directly to your library alongside custom game folders, without scanning an entire directory (also supporting games launched via files such as `Launcher.exe`). Includes a dedicated *Add local game (.exe)* dialog accessible from the Library toolbar (customizable via `library.showAddGame` in themes), the empty-library screen, and the `Ctrl+K` Command Palette (`Add local game (.exe)…`), plus full list management and an independent *Individual games (.exe)* scanner toggle (`customExecutables`) in *Settings → Library*.
+- **Safe tracking, title overrides, portable backups & non-destructive removal.** Automatically suggests clean titles while preserving custom display titles across rescans, keeps `installDir` empty when an `.exe` lives in a shared folder (such as *Desktop*, *Downloads*, or *Games*) so playtime tracking and DLSS checks stay scoped, merges existing local executables safely on backup import, and adds a one-click *Remove from library* button on the game detail sheet that never touches files on disk.
+
 ## 0.4.3
 
 - **Periodic automatic backups (`autoBackup`).** Scheduled background snapshot rotation keeps up

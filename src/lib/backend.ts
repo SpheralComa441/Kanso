@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import packageJson from "../../package.json";
 import type {
+  AddCustomExecutableResult,
   AppConfig,
   AppUpdateInfo,
   AutoBackupConfig,
@@ -115,6 +116,7 @@ export const SCANNABLE_PLATFORMS = [
   "hoyoplay",
   "emulators",
   "customFolders",
+  "customExecutables",
 ] as const;
 
 export const EXPORT_COLUMNS = [
@@ -158,9 +160,175 @@ function normalizeScannerId(raw: string): string | null {
   if (trimmed.toLowerCase() === "custom_folders" || trimmed.toLowerCase() === "customfolders") {
     return "customFolders";
   }
+  if (
+    trimmed.toLowerCase() === "custom_executables" ||
+    trimmed.toLowerCase() === "customexecutables"
+  ) {
+    return "customExecutables";
+  }
   return (
     SCANNABLE_PLATFORMS.find((known) => known.toLowerCase() === trimmed.toLowerCase()) ?? null
   );
+}
+
+export function normalizePathKey(path: string): string {
+  return path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+export function withCustomExecutables(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (
+      !trimmed ||
+      trimmed.length > 520 ||
+      /[\u0000-\u001F\u007F]/.test(trimmed) ||
+      isUncPath(trimmed)
+    ) {
+      continue;
+    }
+    const key = normalizePathKey(trimmed);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(trimmed);
+      if (out.length >= 500) break;
+    }
+  }
+  return out;
+}
+
+export function standaloneGameId(exePath: string): string {
+  const bytes = new TextEncoder().encode(normalizePathKey(exePath));
+  let hash = 0xcbf29ce484222325n;
+  for (const b of bytes) {
+    hash ^= BigInt(b);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return `standalone:${hash.toString(16).padStart(16, "0")}`;
+}
+
+export function isCustomExecutableGame(game: DetectedGame, config: AppConfig): boolean {
+  if (game.platform !== "standalone") return false;
+  const exes = config.customExecutables ?? [];
+  const gameExeKey = game.executablePath ? normalizePathKey(game.executablePath) : null;
+  return exes.some(
+    (entry) =>
+      standaloneGameId(entry) === game.id ||
+      (gameExeKey !== null && normalizePathKey(entry) === gameExeKey)
+  );
+}
+
+const GENERIC_BIN_DIRS = new Set([
+  "bin",
+  "binaries",
+  "win64",
+  "win32",
+  "x64",
+  "x86",
+  "release",
+  "game",
+  "retail",
+]);
+
+const CONTAINER_DIRS = new Set([
+  "desktop",
+  "downloads",
+  "documents",
+  "games",
+  "giochi",
+  "juegos",
+  "program files",
+  "program files (x86)",
+  "programs",
+  "apps",
+  "software",
+  "portable",
+  "indie",
+  "users",
+  "home",
+  "public",
+  "tmp",
+  "temp",
+  "roms",
+]);
+
+const GENERIC_EXE_STEMS = new Set([
+  "game",
+  "launcher",
+  "play",
+  "start",
+  "run",
+  "main",
+  "client",
+  "shipping",
+  "application",
+  "app",
+  "bin",
+  "win64",
+  "win32",
+]);
+
+function prettifyName(name: string): string {
+  const replaced = !name.includes(" ") && name.includes("_") ? name.replace(/_/g, " ") : name;
+  return replaced.trim().split(/\s+/).filter(Boolean).join(" ");
+}
+
+function prettifyExeStem(stem: string): string {
+  let working = stem;
+  for (const suffix of ["-Win64-Shipping", "-Win32-Shipping", "_Win64_Shipping"]) {
+    if (
+      working.length > suffix.length &&
+      working.toLowerCase().endsWith(suffix.toLowerCase())
+    ) {
+      working = working.slice(0, working.length - suffix.length);
+      break;
+    }
+  }
+  return prettifyName(working);
+}
+
+export function suggestTitleFromExePath(exePath: string): string {
+  const parts = exePath.trim().split(/[\\/]+/).filter(Boolean);
+  if (parts.length === 0) return "";
+  const file = parts[parts.length - 1];
+  const stem = file.toLowerCase().endsWith(".exe") ? file.slice(0, -4) : file;
+  const prettyStem = prettifyExeStem(stem);
+
+  let dirIdx = parts.length - 2;
+  while (dirIdx >= 0 && GENERIC_BIN_DIRS.has(parts[dirIdx].toLowerCase())) {
+    dirIdx -= 1;
+  }
+  const candidateDir =
+    dirIdx >= 0 && !/^[a-zA-Z]:$/.test(parts[dirIdx]) ? parts[dirIdx] : "";
+  const safeDirName =
+    candidateDir && !CONTAINER_DIRS.has(candidateDir.toLowerCase()) ? candidateDir : "";
+
+  if (!prettyStem || GENERIC_EXE_STEMS.has(prettyStem.toLowerCase())) {
+    if (safeDirName) {
+      const prettyDir = prettifyName(safeDirName);
+      if (prettyDir) return prettyDir;
+    }
+  }
+  return prettyStem || safeDirName;
+}
+
+function deriveSafeInstallDirPreview(exePath: string): string {
+  const normalized = exePath.trim().replace(/\\/g, "/");
+  const parts = normalized.split("/").filter(Boolean);
+  let dirIdx = parts.length - 2;
+  while (dirIdx >= 0 && GENERIC_BIN_DIRS.has(parts[dirIdx].toLowerCase())) {
+    dirIdx -= 1;
+  }
+  if (dirIdx < 0) return "";
+  const folderName = parts[dirIdx];
+  if (/^[a-zA-Z]:$/.test(folderName) || CONTAINER_DIRS.has(folderName.toLowerCase())) {
+    return "";
+  }
+  const prefix = normalized.startsWith("/") ? "/" : "";
+  return prefix + parts.slice(0, dirIdx + 1).join(exePath.includes("\\") ? "\\" : "/");
 }
 
 export function withDisabledScanners(raw: unknown): string[] {
@@ -213,6 +381,7 @@ export function withExportDefaults(raw: unknown): ExportDefaultsConfig {
 const DEFAULT_CONFIG: AppConfig = {
   steamgriddbApiKey: "",
   customFolders: [],
+  customExecutables: [],
   minimizeToTrayOnLaunch: false,
   language: null,
   themeId: null,
@@ -422,6 +591,86 @@ function previewLibrary(): DetectedGame[] {
 let previewGamesState: DetectedGame[] = [...previewLibrary()].sort((a, b) =>
   a.title.toLowerCase().localeCompare(b.title.toLowerCase())
 );
+const BUILTIN_PREVIEW_GAME_IDS = new Set(previewGamesState.map((g) => g.id));
+
+function buildPreviewCustomExeGame(exePath: string, explicitTitle?: string): DetectedGame {
+  const trimmed = exePath.trim();
+  const derived = suggestTitleFromExePath(trimmed) || "Local game";
+  const cleanedExplicit = explicitTitle
+    ? explicitTitle
+        .replace(/[\u0000-\u001F\u007F]/g, "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .join(" ")
+        .slice(0, 160)
+    : "";
+  const title = cleanedExplicit || derived;
+  return {
+    id: standaloneGameId(trimmed),
+    title,
+    cleanTitle: title,
+    platform: "standalone",
+    platformAppId: null,
+    installDir: deriveSafeInstallDirPreview(trimmed),
+    executablePath: trimmed,
+    launchUri: null,
+    steamgriddbId: null,
+    coverPath: null,
+    shortDescription: null,
+    genres: [],
+    isFavorite: false,
+    metadataSynced: false,
+    customOverride: Boolean(cleanedExplicit && cleanedExplicit !== derived),
+    titleProvisional: false,
+    appType: null,
+    isHidden: false,
+    metadataAttemptedAt: 0,
+    lastPlayedAt: null,
+    playCount: 0,
+    metadataLang: null,
+    tags: [],
+    tagsLang: null,
+    playtimeMinutes: null,
+    status: null,
+    achievementsUnlocked: null,
+    achievementsTotal: null,
+    steamStoreAppid: null,
+    isInstalled: true,
+    customGenres: [],
+    version: null,
+    isFamilyShared: false,
+    notes: null,
+    launchArgs: null,
+    launchProfiles: [],
+    activeLaunchProfile: null,
+    updatedAt: Date.now(),
+  };
+}
+
+function syncPreviewCustomExecutables(cfg: AppConfig): void {
+  const validExes = withCustomExecutables(cfg.customExecutables);
+  const exeKeys = new Set(validExes.map((e) => normalizePathKey(e)));
+  const exeIds = new Set(validExes.map((e) => standaloneGameId(e)));
+
+  previewGamesState = previewGamesState.filter((g) => {
+    if (BUILTIN_PREVIEW_GAME_IDS.has(g.id) || g.platform !== "standalone") return true;
+    const key = g.executablePath ? normalizePathKey(g.executablePath) : null;
+    return exeIds.has(g.id) || (key !== null && exeKeys.has(key));
+  });
+
+  for (const exe of validExes) {
+    const id = standaloneGameId(exe);
+    const key = normalizePathKey(exe);
+    const exists = previewGamesState.some(
+      (g) => g.id === id || (g.executablePath !== null && normalizePathKey(g.executablePath) === key)
+    );
+    if (!exists) {
+      previewGamesState.push(buildPreviewCustomExeGame(exe));
+    }
+  }
+  previewGamesState.sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
+}
 
 export function isRunningInTauri(): boolean {
   return isTauri();
@@ -465,6 +714,7 @@ export async function getSettings(): Promise<AppConfig> {
       customFolders: Array.isArray(parsed.customFolders)
         ? parsed.customFolders
         : [],
+      customExecutables: withCustomExecutables(parsed.customExecutables),
       minimizeToTrayOnLaunch: Boolean(parsed.minimizeToTrayOnLaunch),
       language: typeof parsed.language === "string" ? parsed.language : null,
       themeId: typeof parsed.themeId === "string" ? parsed.themeId : null,
@@ -507,6 +757,7 @@ export async function saveSettings(config: AppConfig): Promise<AppConfig> {
     customFolders: Array.from(
       new Set(config.customFolders.map((f) => f.trim()).filter(Boolean))
     ),
+    customExecutables: withCustomExecutables(config.customExecutables),
     minimizeToTrayOnLaunch: config.minimizeToTrayOnLaunch,
     language: config.language,
     themeId: config.themeId,
@@ -555,11 +806,118 @@ export async function scanGames(thorough = false): Promise<ScanReport> {
 
   const cfg = await getSettings();
   syncPreviewPluginLibraries(cfg);
+  syncPreviewCustomExecutables(cfg);
   const disabled = new Set((cfg.disabledScanners ?? []).map((s) => s.toLowerCase()));
-  const filtered = previewGamesState.filter(
-    (g) => !disabled.has(g.platform.toLowerCase())
-  );
+  const filtered = previewGamesState.filter((g) => {
+    if (g.platform === "standalone") {
+      if (isCustomExecutableGame(g, cfg)) return !disabled.has("customexecutables");
+      return !disabled.has("customfolders");
+    }
+    return !disabled.has(g.platform.toLowerCase());
+  });
   return { games: filtered, warnings: [] };
+}
+
+export async function addCustomExecutable(
+  exePath: string,
+  title?: string
+): Promise<AddCustomExecutableResult> {
+  if (isTauri()) {
+    return invoke<AddCustomExecutableResult>("add_custom_executable", {
+      exePath,
+      title: title?.trim() || null,
+    });
+  }
+
+  const trimmed = exePath.trim();
+  const fileName = trimmed.split(/[\\/]/).pop() ?? "";
+  if (
+    !trimmed ||
+    trimmed.length > 520 ||
+    /[\u0000-\u001F\u007F]/.test(trimmed) ||
+    isUncPath(trimmed) ||
+    !/\.exe$/i.test(fileName) ||
+    fileName.slice(0, -4).trim().length === 0
+  ) {
+    throw new Error("Invalid executable path");
+  }
+
+  const cfg = await getSettings();
+  syncPreviewCustomExecutables(cfg);
+  const exeKey = normalizePathKey(trimmed);
+  const gameId = standaloneGameId(trimmed);
+
+  const existing = previewGamesState.find(
+    (g) => g.id === gameId || (g.executablePath !== null && normalizePathKey(g.executablePath) === exeKey)
+  );
+  if (existing) {
+    let nextCfg = cfg;
+    if (existing.platform === "standalone") {
+      const nextExes = cfg.customExecutables.some((e) => normalizePathKey(e) === exeKey)
+        ? cfg.customExecutables
+        : [...cfg.customExecutables, trimmed];
+      const nextDisabled = (cfg.disabledScanners ?? []).filter(
+        (s) => s.toLowerCase() !== "customexecutables"
+      );
+      if (
+        nextExes.length !== cfg.customExecutables.length ||
+        nextDisabled.length !== (cfg.disabledScanners ?? []).length
+      ) {
+        nextCfg = await saveSettings({
+          ...cfg,
+          customExecutables: nextExes,
+          disabledScanners: nextDisabled,
+        });
+      }
+    }
+    if (!existing.isInstalled && existing.platform === "standalone") {
+      existing.isInstalled = true;
+      existing.executablePath = trimmed;
+      existing.updatedAt = Date.now();
+    }
+    return { game: { ...existing }, config: nextCfg, alreadyPresent: true };
+  }
+
+  const nextExes = withCustomExecutables([...cfg.customExecutables, trimmed]);
+  if (!nextExes.some((e) => normalizePathKey(e) === exeKey)) {
+    throw new Error("Maximum number of custom executables reached");
+  }
+  const nextDisabled = (cfg.disabledScanners ?? []).filter(
+    (s) => s.toLowerCase() !== "customexecutables"
+  );
+  const savedConfig = await saveSettings({
+    ...cfg,
+    customExecutables: nextExes,
+    disabledScanners: nextDisabled,
+  });
+  const created = buildPreviewCustomExeGame(trimmed, title);
+  previewGamesState.push(created);
+  previewGamesState.sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
+  return { game: { ...created }, config: savedConfig, alreadyPresent: false };
+}
+
+export async function removeCustomExecutable(gameId: string): Promise<AppConfig> {
+  if (isTauri()) {
+    return invoke<AppConfig>("remove_custom_executable", { gameId });
+  }
+
+  const cfg = await getSettings();
+  const target = previewGamesState.find((g) => g.id === gameId);
+  if (!target || target.platform !== "standalone") {
+    throw new Error("Game not found");
+  }
+  const targetExeKey = target.executablePath ? normalizePathKey(target.executablePath) : null;
+  const nextExes = cfg.customExecutables.filter(
+    (entry) =>
+      standaloneGameId(entry) !== gameId &&
+      (targetExeKey === null || normalizePathKey(entry) !== targetExeKey)
+  );
+  const savedConfig = await saveSettings({
+    ...cfg,
+    customExecutables: nextExes,
+  });
+  previewGamesState = previewGamesState.filter((g) => g.id !== gameId);
+  return savedConfig;
 }
 
 /**

@@ -1067,6 +1067,21 @@ export function ThemeEditor({
                 />
               </label>
 
+              <label className="flex items-center justify-between pt-1 text-xs text-zinc-300">
+                <span>{t("theme.ed.libraryShowAddGame")}</span>
+                <input
+                  type="checkbox"
+                  checked={draft.library.showAddGame}
+                  onChange={(e) =>
+                    update({
+                      ...draft,
+                      library: { ...draft.library, showAddGame: e.target.checked },
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded border-zinc-600 bg-oled-surface accent-accent"
+                />
+              </label>
+
               <div className="mt-2 space-y-2 border-t border-oled-border pt-2.5">
                 <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">
                   {t("theme.ed.statsSection")}

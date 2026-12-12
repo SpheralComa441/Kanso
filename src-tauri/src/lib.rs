@@ -828,6 +828,173 @@ fn update_game_details(
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddCustomExecutableResult {
+    game: DetectedGame,
+    config: AppConfig,
+    already_present: bool,
+}
+
+#[tauri::command]
+fn add_custom_executable(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    exe_path: String,
+    title: Option<String>,
+) -> Result<AddCustomExecutableResult, String> {
+    use kanso_core::scanner::standalone::{
+        build_standalone_game_from_exe, is_exe_path, normalize_path_key, standalone_game_id,
+    };
+
+    let trimmed = exe_path.trim().to_string();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > 520
+        || trimmed.chars().any(char::is_control)
+        || is_unc_path_str(&trimmed)
+    {
+        return Err(T::NotAnExecutable.s().to_string());
+    }
+    let path = PathBuf::from(&trimmed);
+    if !path.is_absolute() {
+        return Err(T::NotAnExecutable.s().to_string());
+    }
+    if !path.exists() {
+        return Err(format!("{}: {}", T::CustomExeMissing.s(), path.display()));
+    }
+    if !path.is_file() || !is_exe_path(&path) {
+        return Err(format!("{}: {}", T::NotAnExecutable.s(), path.display()));
+    }
+
+    let config_path = resolve_config_path(&app)?;
+    let mut next_config = AppConfig::load_from_file(&config_path)?;
+    let exe_key = normalize_path_key(&trimmed);
+    let game_id = standalone_game_id(&trimmed);
+
+    let existing = {
+        let db = lock_db(&state.db);
+        if let Some(by_id) = db.get_game(&game_id)? {
+            Some(by_id)
+        } else {
+            db.load_games()?.into_iter().find(|g| {
+                g.executable_path
+                    .as_deref()
+                    .is_some_and(|exe| normalize_path_key(exe) == exe_key)
+            })
+        }
+    };
+
+    if let Some(mut found) = existing {
+        let mut config_changed = false;
+        if found.platform == GamePlatform::Standalone {
+            let in_config = next_config
+                .custom_executables
+                .iter()
+                .any(|e| normalize_path_key(e) == exe_key);
+            if !in_config {
+                next_config.custom_executables.push(trimmed.clone());
+                config_changed = true;
+            }
+            if next_config
+                .disabled_scanners
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case("customExecutables"))
+            {
+                next_config
+                    .disabled_scanners
+                    .retain(|s| !s.eq_ignore_ascii_case("customExecutables"));
+                config_changed = true;
+            }
+        }
+        let saved_config = if config_changed {
+            next_config.save_to_file(&config_path)?
+        } else {
+            next_config
+        };
+        if !found.is_installed && found.platform == GamePlatform::Standalone {
+            found.is_installed = true;
+            found.executable_path = Some(trimmed);
+            found.updated_at = now_timestamp_ms();
+            lock_db(&state.db).upsert_game(&found)?;
+            let _ = app.emit(GAME_UPDATED_EVENT, found.clone());
+        }
+        return Ok(AddCustomExecutableResult {
+            game: found,
+            config: saved_config,
+            already_present: true,
+        });
+    }
+
+    let in_config = next_config
+        .custom_executables
+        .iter()
+        .any(|e| normalize_path_key(e) == exe_key);
+    if !in_config {
+        next_config.custom_executables.push(trimmed);
+    }
+    next_config
+        .disabled_scanners
+        .retain(|s| !s.eq_ignore_ascii_case("customExecutables"));
+    let saved_config = next_config.save_to_file(&config_path)?;
+    if !saved_config
+        .custom_executables
+        .iter()
+        .any(|e| normalize_path_key(e) == exe_key)
+    {
+        return Err(T::OperationFailed.s().to_string());
+    }
+
+    let mut game = build_standalone_game_from_exe(&path, title.as_deref());
+    game.updated_at = now_timestamp_ms();
+    lock_db(&state.db).upsert_game(&game)?;
+    let _ = app.emit(GAME_UPDATED_EVENT, game.clone());
+
+    Ok(AddCustomExecutableResult {
+        game,
+        config: saved_config,
+        already_present: false,
+    })
+}
+
+#[tauri::command]
+fn remove_custom_executable(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    game_id: String,
+) -> Result<AppConfig, String> {
+    use kanso_core::scanner::standalone::{normalize_path_key, standalone_game_id};
+
+    let game = lock_db(&state.db)
+        .get_game(&game_id)?
+        .ok_or_else(|| game_not_found(&game_id))?;
+    if game.platform != GamePlatform::Standalone {
+        return Err(T::OperationFailed.s().to_string());
+    }
+
+    let exe_key = game.executable_path.as_deref().map(normalize_path_key);
+    let config_path = resolve_config_path(&app)?;
+    let mut next_config = AppConfig::load_from_file(&config_path)?;
+    next_config.custom_executables.retain(|entry| {
+        if standalone_game_id(entry) == game_id {
+            return false;
+        }
+        if let Some(ref target_key) = exe_key {
+            if normalize_path_key(entry) == *target_key {
+                return false;
+            }
+        }
+        true
+    });
+    let saved_config = next_config.save_to_file(&config_path)?;
+
+    {
+        let db = lock_db(&state.db);
+        db.delete_games(&[game_id.clone()])?;
+    }
+    let _ = app.emit(GAMES_REMOVED_EVENT, vec![game_id]);
+    Ok(saved_config)
+}
+
 #[tauri::command]
 async fn set_game_local_cover(
     app: AppHandle,
@@ -1918,6 +2085,8 @@ pub fn run() {
             search_steamgriddb_games,
             apply_steamgriddb_match,
             update_game_details,
+            add_custom_executable,
+            remove_custom_executable,
             set_game_local_cover,
             set_game_favorite,
             set_game_hidden,

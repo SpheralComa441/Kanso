@@ -211,7 +211,7 @@ they had before. The one difference between versions is about `home.sections`, e
     "tabTransitionMs": 380
   },
   "categories": { "platforms": true },
-  "library": { "defaultSort": "title", "showSort": true, "showExport": true },
+  "library": { "defaultSort": "title", "showSort": true, "showExport": true, "showAddGame": true },
   "stats": {
     "defaultRange": "weeks",
     "showHeatmap": true,
@@ -534,6 +534,7 @@ Ordine predefinito dei giochi e visibilità del selettore di ordinamento nella b
 | `defaultSort` | `title`, `recent`, `playtime`, `launches`, `achievements` | Ordine iniziale della libreria: alfabetico (`title`), giocati di recente (`recent`), ore giocate (`playtime`), numero di avvii (`launches`) o obiettivi sbloccati (`achievements`) |
 | `showSort` | `true` / `false` | Mostra o nasconde il selettore di ordinamento nell'intestazione della libreria |
 | `showExport` | `true` / `false` | Mostra o nasconde il pulsante rapido per esportare il catalogo nell'intestazione della libreria |
+| `showAddGame` | `true` / `false` | Mostra o nasconde il pulsante rapido per aggiungere un singolo gioco (`.exe`) nell'intestazione della libreria |
 
 ### `stats` — La pagina Statistiche
 

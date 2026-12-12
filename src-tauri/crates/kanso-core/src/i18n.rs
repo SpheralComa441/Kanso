@@ -114,6 +114,8 @@ pub enum T {
     InvalidManifest,
     CustomFolderMissing,
     NotAFolder,
+    CustomExeMissing,
+    NotAnExecutable,
     LocalGame,
     AppDataUnavailable,
     ScanFailed,
@@ -292,6 +294,18 @@ impl T {
                 "The path is not a valid folder",
                 "La ruta no es una carpeta válida",
                 "Путь не является папкой",
+            ],
+            T::CustomExeMissing => [
+                "L'eseguibile del gioco non esiste o non è raggiungibile",
+                "The game executable does not exist or cannot be reached",
+                "El ejecutable del juego no existe o no es accesible",
+                "Исполняемый файл игры не существует или недоступен",
+            ],
+            T::NotAnExecutable => [
+                "Il percorso selezionato non è un file .exe valido",
+                "The selected path is not a valid .exe file",
+                "La ruta seleccionada no es un archivo .exe válido",
+                "Выбранный путь не является действительным файлом .exe",
             ],
             T::LocalGame => ["Gioco locale", "Local game", "Juego local", "Локальная игра"],
             T::AppDataUnavailable => [

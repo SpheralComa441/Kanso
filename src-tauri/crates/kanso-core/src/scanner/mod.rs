@@ -137,6 +137,24 @@ pub fn scan_library(
         report.warnings.extend(standalone_out.warnings);
     }
 
+    if !config.is_scanner_disabled("customExecutables") && !config.custom_executables.is_empty() {
+        let existing_exe_keys: std::collections::HashSet<String> = report
+            .games
+            .iter()
+            .filter_map(|g| g.executable_path.as_deref())
+            .map(standalone::normalize_path_key)
+            .collect();
+        let existing_ids: std::collections::HashSet<String> =
+            report.games.iter().map(|g| g.id.clone()).collect();
+        let exe_out = standalone::scan_custom_executables(
+            &config.custom_executables,
+            &existing_exe_keys,
+            &existing_ids,
+        );
+        report.games.extend(exe_out.games);
+        report.warnings.extend(exe_out.warnings);
+    }
+
     let emulators = if !config.is_scanner_disabled("emulators") {
         let places = Places::of_this_pc();
         let mut found = emulator_exes;
@@ -325,5 +343,59 @@ mod tests {
             game("steam:2", GamePlatform::Steam, r"D:\Steam\steamapps\common\Shared"),
         ]);
         assert_eq!(merge_scan_sources(vec![steam]).games.len(), 2);
+    }
+
+    #[test]
+    fn scan_library_deduplicates_custom_executables_and_respects_toggle() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let folder = tmp.path().join("Games");
+        let game_dir = folder.join("Hades");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        let hades_exe = game_dir.join("Hades.exe");
+        let launcher_exe = game_dir.join("HadesLauncher.exe");
+        std::fs::write(&hades_exe, b"mock").unwrap();
+        std::fs::write(&launcher_exe, b"mock").unwrap();
+
+        let other_dir = tmp.path().join("Desktop");
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let solo_exe = other_dir.join("SoloGame.exe");
+        std::fs::write(&solo_exe, b"mock").unwrap();
+
+        let all_stores_disabled = vec![
+            "steam", "epic", "gog", "ubisoft", "ea", "Battle.net", "xbox",
+            "amazon", "rockstar", "riot", "hoyoplay", "emulators",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+
+        let cfg = AppConfig {
+            custom_folders: vec![folder.to_string_lossy().to_string()],
+            custom_executables: vec![
+                hades_exe.to_string_lossy().to_string(),
+                launcher_exe.to_string_lossy().to_string(),
+                solo_exe.to_string_lossy().to_string(),
+            ],
+            disabled_scanners: all_stores_disabled.clone(),
+            ..Default::default()
+        };
+
+        let (report, _) = scan_library(&cfg, None, false);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        // Hades (from folder, deduped against custom_executables), HadesLauncher (explicitly kept), SoloGame
+        assert_eq!(report.games.len(), 3);
+
+        let mut disabled_exes = all_stores_disabled;
+        disabled_exes.push("customExecutables".to_string());
+        let (report_no_exe, _) = scan_library(
+            &AppConfig {
+                disabled_scanners: disabled_exes,
+                ..cfg
+            },
+            None,
+            false,
+        );
+        assert_eq!(report_no_exe.games.len(), 1);
+        assert_eq!(report_no_exe.games[0].title, "Hades");
     }
 }

@@ -794,6 +794,8 @@ pub struct AppConfig {
     pub steamgriddb_api_key: String,
     /// User-added directories scanned for standalone `.exe` games.
     pub custom_folders: Vec<String>,
+    /// User-added individual game `.exe` paths managed manually.
+    pub custom_executables: Vec<String>,
     /// Whether Kanso should minimize to the system tray when launching a game.
     pub minimize_to_tray_on_launch: bool,
     /// Interface language (`it`, `en`, `es`, `ru`). `None` until the user or the first-run
@@ -865,7 +867,7 @@ pub struct AppConfig {
 }
 
 /// Platform / source IDs that can be individually toggled on or off in Settings → Library.
-pub const SCANNABLE_PLATFORMS: [&str; 13] = [
+pub const SCANNABLE_PLATFORMS: [&str; 14] = [
     "steam",
     "epic",
     "gog",
@@ -879,6 +881,7 @@ pub const SCANNABLE_PLATFORMS: [&str; 13] = [
     "hoyoplay",
     "emulators",
     "customFolders",
+    "customExecutables",
 ];
 
 fn normalize_scanner_id(raw: &str) -> Option<&'static str> {
@@ -888,6 +891,11 @@ fn normalize_scanner_id(raw: &str) -> Option<&'static str> {
     }
     if trimmed.eq_ignore_ascii_case("custom_folders") || trimmed.eq_ignore_ascii_case("customfolders") {
         return Some("customFolders");
+    }
+    if trimmed.eq_ignore_ascii_case("custom_executables")
+        || trimmed.eq_ignore_ascii_case("customexecutables")
+    {
+        return Some("customExecutables");
     }
     SCANNABLE_PLATFORMS
         .iter()
@@ -986,6 +994,7 @@ impl Default for AppConfig {
         Self {
             steamgriddb_api_key: String::new(),
             custom_folders: Vec::new(),
+            custom_executables: Vec::new(),
             minimize_to_tray_on_launch: false,
             language: None,
             theme_id: None,
@@ -1054,10 +1063,31 @@ impl AppConfig {
                 folders.push(trimmed);
             }
         }
+        let mut seen_exes = HashSet::new();
+        let mut executables = Vec::new();
+        for exe in self.custom_executables {
+            let trimmed = exe.trim().to_string();
+            if trimmed.is_empty()
+                || trimmed.chars().count() > 520
+                || trimmed.chars().any(char::is_control)
+                || trimmed.starts_with(r"\\")
+                || trimmed.starts_with("//")
+            {
+                continue;
+            }
+            let dedup_key = trimmed.replace('\\', "/").to_lowercase();
+            if seen_exes.insert(dedup_key) {
+                executables.push(trimmed);
+                if executables.len() >= 500 {
+                    break;
+                }
+            }
+        }
 
         Self {
             steamgriddb_api_key: self.steamgriddb_api_key.trim().to_string(),
             custom_folders: folders,
+            custom_executables: executables,
             minimize_to_tray_on_launch: self.minimize_to_tray_on_launch,
             // Unsupported codes are dropped rather than stored
             language: self
@@ -1540,6 +1570,7 @@ mod tests {
                 "AMAZON".into(),
                 "battlenet".into(),
                 "custom_folders".into(),
+                "custom_executables".into(),
                 "unknown".into(),
                 "amazon".into(),
             ],
@@ -1579,10 +1610,11 @@ mod tests {
 
         assert_eq!(
             cfg.disabled_scanners,
-            ["Battle.net", "amazon", "customFolders"]
+            ["Battle.net", "amazon", "customFolders", "customExecutables"]
         );
         assert!(cfg.is_scanner_disabled("amazon"));
         assert!(cfg.is_scanner_disabled("battlenet"));
+        assert!(cfg.is_scanner_disabled("customexecutables"));
         assert!(!cfg.is_scanner_disabled("steam"));
 
         assert!(!cfg.auto_backup.enabled);
@@ -1607,6 +1639,33 @@ mod tests {
         assert_eq!(col.exclude_statuses, ["abandoned", "none"]);
         assert_eq!(col.min_playtime_minutes, Some(120));
         assert_eq!(col.max_playtime_minutes, Some(600));
+    }
+
+    #[test]
+    fn sanitizes_custom_executables_with_dedup_limits_and_safety_filters() {
+        let too_long = format!("C:/Games/{}.exe", "a".repeat(520));
+        let mut many = vec![
+            "  D:\\Games\\Hades\\Hades.exe  ".to_string(),
+            "d:/games/hades/hades.exe".to_string(),
+            "  ".to_string(),
+            r"\\server\share\game.exe".to_string(),
+            "//server/share/game.exe".to_string(),
+            "C:/Games/bad\npath.exe".to_string(),
+            too_long,
+        ];
+        for i in 0..510 {
+            many.push(format!(r"E:\Lib\Game{i}\game{i}.exe"));
+        }
+
+        let cfg = AppConfig {
+            custom_executables: many,
+            ..Default::default()
+        }
+        .sanitized();
+
+        assert_eq!(cfg.custom_executables.len(), 500);
+        assert_eq!(cfg.custom_executables[0], r"D:\Games\Hades\Hades.exe");
+        assert_eq!(cfg.custom_executables[1], r"E:\Lib\Game0\game0.exe");
     }
 
 }

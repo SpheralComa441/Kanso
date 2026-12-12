@@ -18,8 +18,8 @@
 - **Una sola libreria.** Kanso trova sul PC i giochi di Steam, Epic Games, GOG, Ubisoft
   Connect, EA app, Battle.net, app Xbox, Amazon Games, Rockstar Games Launcher, Riot Client
   e HoYoPlay (con ogni scanner attivabile o disattivabile nelle impostazioni), più le cartelle
-  di giochi sfusi che gli indichi. Elenca anche quelli che possiedi ma non hai installato, e
-  quando vuoi installarne uno lo passa al client del suo store.
+  e i singoli eseguibili (`.exe`) di giochi sfusi che gli indichi. Elenca anche quelli che
+  possiedi ma non hai installato, e quando vuoi installarne uno lo passa al client del suo store.
 - **Nessuna registrazione.** Non esiste un account Kanso, né un server, né telemetria. Quasi
   tutto quello che Kanso sa lo legge dai file che i client degli store tengono già sul PC.
   Accedere a uno store è facoltativo e avviene sulla pagina dello store stesso.
@@ -57,11 +57,12 @@ Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e rus
   scegli. *Solo installati* lascia fuori tutto il resto in un colpo, e i giochi della
   condivisione familiare di Steam sono contrassegnati, installati o no. Ogni scheda gioco
   supporta appunti personali in Markdown, copia rapida della scheda in Markdown, fino a 8
-  profili di avvio personalizzati ed esportazione del catalogo.
+  profili di avvio personalizzati, aggiunta rapida di singoli file `.exe` oltre alle cartelle
+  personalizzate ed esportazione del catalogo.
 - **Palette rapida e supporto controller**: premi `Ctrl+K` ovunque per cercare e avviare
-  giochi o profili di avvio, aprire collezioni, cambiare pagina o tema ed eseguire azioni
-  rapide e comandi dei plugin, oppure muoviti nello spazio con un controller / gamepad
-  collegato.
+  giochi o profili di avvio, aggiungere un gioco locale (`.exe`), aprire collezioni, cambiare
+  pagina o tema ed eseguire azioni rapide e comandi dei plugin, oppure muoviti nello spazio con
+  un controller / gamepad collegato.
 - **Backup locale portabile**: esporta e importa impostazioni, collezioni, preferiti, stati,
   appunti, sessioni di gioco e temi utente in un singolo file `.kanso-backup.json` privo di
   chiavi segrete, con supporto agli snapshot automatici in background.

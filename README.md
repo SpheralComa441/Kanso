@@ -23,9 +23,9 @@
 
 - **One library.** Kanso finds the games of Steam, Epic Games, GOG, Ubisoft Connect, EA app,
   Battle.net, the Xbox app, Amazon Games, Rockstar Games Launcher, Riot Client and HoYoPlay on
-  your PC, plus the folders of loose games you point it at (with individual scanner toggles in
-  Settings). It also lists what you own but have not installed, and hands a game to its store's
-  client when you want to install it.
+  your PC, plus the folders and individual `.exe` executables of loose games you point it at
+  (with individual scanner toggles in Settings). It also lists what you own but have not
+  installed, and hands a game to its store's client when you want to install it.
 - **Nothing to sign up for.** There is no Kanso account, no server and no telemetry. Most of
   what Kanso knows it reads from the files the store clients already keep on your PC. Signing
   in to a store is optional, and happens on the store's own page.
@@ -56,16 +56,17 @@
   playtime, launches, achievements), instant search, boolean **Smart Collections** (`ALL` / `ANY`
   rules combining platforms, statuses, genres, tags, playtime ranges and keywords, saved and
   shared via `.kanso-collections.json`), up to 8 per-game **launch profiles** (alternate
-  executable, CLI arguments, working directory and filtered environment variables), and one-click
-  **catalog export** (Markdown, formula-safe CSV, JSON) plus shareable Markdown game cards.
+  executable, CLI arguments, working directory and filtered environment variables), quick addition
+  of individual `.exe` games alongside custom folders, and one-click **catalog export**
+  (Markdown, formula-safe CSV, JSON) plus shareable Markdown game cards.
   Genres and tags also open as walls of covers, counted on every platform or on the one you
   pick. *Installed only* leaves everything else out at once, and games that reach you through
   Steam family sharing are marked, installed or not. Each game's sheet supports personal
   Markdown notes and custom launch arguments.
 - **Quick palette & controller support**: press `Ctrl+K` anywhere to search and launch games
-  (including individual launch profiles), switch Smart Collections, jump between pages, export
-  the library, change themes or run plugin commands, or navigate spatially with a connected
-  controller / gamepad.
+  (including individual launch profiles), add a local `.exe` game, switch Smart Collections, jump
+  between pages, export the library, change themes or run plugin commands, or navigate spatially
+  with a connected controller / gamepad.
 - **Portable local backup & automatic snapshots**: export and import settings, Smart
   Collections, curations, notes, play sessions and user themes in a single secret-free
   `.kanso-backup.json` file, and enable periodic background snapshot rotation (configurable

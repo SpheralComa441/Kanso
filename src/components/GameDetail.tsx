@@ -55,6 +55,8 @@ interface GameDetailProps {
   onOpenFolder: (game: DetectedGame) => void;
   /** Asks the game's client to uninstall it, or to show it where that is all it can do. */
   onUninstall: (game: DetectedGame) => void;
+  canRemoveFromLibrary?: boolean;
+  onRemoveFromLibrary?: (game: DetectedGame) => void;
   onSelectGenre: (genreKey: string) => void;
   onSelectTag: (tagKey: string) => void;
   /** Kanso sees one of the game's processes right now. */
@@ -383,6 +385,8 @@ type ActionsProps = Pick<
   | "onEdit"
   | "onOpenFolder"
   | "onUninstall"
+  | "canRemoveFromLibrary"
+  | "onRemoveFromLibrary"
   | "onError"
 > & {
   game: DetectedGame;
@@ -402,6 +406,8 @@ function Actions({
   onEdit,
   onOpenFolder,
   onUninstall,
+  canRemoveFromLibrary,
+  onRemoveFromLibrary,
   onError,
   playButtonRef,
   stacked = false,
@@ -522,7 +528,7 @@ function Actions({
       </div>
 
       {/* What is on disk: its folder, one click away */}
-      {game.isInstalled && (game.executablePath || game.installDir) && (
+      {game.isInstalled && (game.executablePath || game.installDir) ? (
         <div className={stacked ? "flex items-center gap-2" : "contents"}>
           <button
             id="detail-folder-button"
@@ -548,7 +554,35 @@ function Actions({
               {!stacked && <span>{t("detail.uninstall")}</span>}
             </button>
           )}
+          {!removal && canRemoveFromLibrary && onRemoveFromLibrary && (
+            <button
+              id="detail-remove-library-button"
+              type="button"
+              onClick={() => onRemoveFromLibrary(game)}
+              title={t("detail.removeFromLibraryHelp")}
+              aria-label={`${t("detail.removeFromLibrary")}: ${t("detail.removeFromLibraryHelp")}`}
+              className={`${secondary} border-oled-border bg-oled-bg/60 text-zinc-300 hover:border-red-400/50 hover:text-red-300`}
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+              {!stacked && <span>{t("detail.removeFromLibrary")}</span>}
+            </button>
+          )}
         </div>
+      ) : (
+        canRemoveFromLibrary &&
+        onRemoveFromLibrary && (
+          <button
+            id="detail-remove-library-button"
+            type="button"
+            onClick={() => onRemoveFromLibrary(game)}
+            title={t("detail.removeFromLibraryHelp")}
+            aria-label={`${t("detail.removeFromLibrary")}: ${t("detail.removeFromLibraryHelp")}`}
+            className={`${secondary} border-oled-border bg-oled-bg/60 text-zinc-300 hover:border-red-400/50 hover:text-red-300`}
+          >
+            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+            <span>{t("detail.removeFromLibrary")}</span>
+          </button>
+        )
       )}
     </div>
   );

@@ -375,6 +375,17 @@ pub fn import_backup_file(
     combined_folders.extend(merged_config.custom_folders);
     merged_config.custom_folders = combined_folders;
 
+    let mut combined_executables = local_config.custom_executables.clone();
+    combined_executables.extend(merged_config.custom_executables.into_iter().filter(|raw| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || is_unc_path_str(trimmed) {
+            return false;
+        }
+        let path = Path::new(trimmed);
+        path.is_absolute() && path.is_file() && crate::scanner::standalone::is_exe_path(path)
+    }));
+    merged_config.custom_executables = combined_executables;
+
     let local_emulators: std::collections::HashMap<String, crate::config::EmulatorSetting> = local_config
         .emulators
         .into_iter()
@@ -983,12 +994,19 @@ mod tests {
         let themes_dir = dir.path().join("themes");
         let local_exe = dir.path().join("local-dolphin.exe");
         let local_roms = dir.path().join("roms");
+        let local_single_exe = dir.path().join("local-game.exe");
+        let incoming_valid_exe = dir.path().join("incoming-valid.exe");
+        let incoming_txt = dir.path().join("notes.txt");
         fs::write(&local_exe, b"exe").unwrap();
+        fs::write(&local_single_exe, b"exe").unwrap();
+        fs::write(&incoming_valid_exe, b"exe").unwrap();
+        fs::write(&incoming_txt, b"txt").unwrap();
         fs::create_dir_all(&local_roms).unwrap();
         let local_cover = dir.path().join("foreign-cover.png");
         fs::write(&local_cover, b"png").unwrap();
 
         AppConfig {
+            custom_executables: vec![local_single_exe.to_string_lossy().into_owned()],
             emulators: vec![EmulatorSetting {
                 id: "dolphin".into(),
                 exe_path: local_exe.to_string_lossy().into_owned(),
@@ -1004,6 +1022,12 @@ mod tests {
         let payload = serde_json::json!({
             "kansoBackup": 1,
             "config": {
+                "customExecutables": [
+                    incoming_valid_exe.to_string_lossy().to_string(),
+                    "/nonexistent/other-pc/MissingGame.exe",
+                    "\\\\nas\\share\\remote.exe",
+                    incoming_txt.to_string_lossy().to_string()
+                ],
                 "emulators": [
                     {
                         "id": "dolphin",
@@ -1030,6 +1054,13 @@ mod tests {
 
         let mut db = LibraryDb::open_in_memory().unwrap();
         let report = import_backup_file(&backup_path, &cfg_path, &mut db, &themes_dir, Lang::En).unwrap();
+        assert_eq!(
+            report.config.custom_executables,
+            vec![
+                local_single_exe.to_string_lossy().to_string(),
+                incoming_valid_exe.to_string_lossy().to_string()
+            ]
+        );
         let dolphin = report
             .config
             .emulators

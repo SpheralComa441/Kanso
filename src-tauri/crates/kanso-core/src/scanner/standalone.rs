@@ -36,15 +36,66 @@ const GENERIC_BIN_DIRS: &[&str] = &[
     "retail",
 ];
 
+/// Shared parent container directory names that should never be treated as a single game's
+/// `install_dir` (which would broaden playtime process tracking and DLSS scans to unrelated apps).
+const CONTAINER_DIRS: &[&str] = &[
+    "desktop",
+    "downloads",
+    "documents",
+    "games",
+    "giochi",
+    "juegos",
+    "program files",
+    "program files (x86)",
+    "programs",
+    "apps",
+    "software",
+    "portable",
+    "indie",
+    "users",
+    "home",
+    "public",
+    "tmp",
+    "temp",
+    "roms",
+];
+
+/// Generic executable stems that should fall back to the parent game directory name when present.
+const GENERIC_EXE_STEMS: &[&str] = &[
+    "game",
+    "launcher",
+    "play",
+    "start",
+    "run",
+    "main",
+    "client",
+    "shipping",
+    "application",
+    "app",
+    "bin",
+    "win64",
+    "win32",
+];
+
+/// Returns `true` if `path` looks like an `.exe` file path (without applying helper-binary exclusions).
+pub fn is_exe_path(path: &Path) -> bool {
+    let has_exe_ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if !has_exe_ext {
+        return false;
+    }
+    let raw = path.to_string_lossy();
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    base.len() > 4 && base[..base.len() - 4].chars().any(|c| !c.is_whitespace())
+}
+
 /// Returns `true` if `path` has an `.exe` extension and its filename does NOT
 /// contain any of the excluded substrings (`unins`, `crash`, `redist`, `dxsetup`,
 /// `vc_redist`, `launcher`, etc.).
 pub fn is_valid_game_executable(path: &Path) -> bool {
-    let is_exe = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
-    if !is_exe {
+    if !is_exe_path(path) {
         return false;
     }
 
@@ -159,7 +210,7 @@ pub fn scan_custom_folders(
                 total_in_root,
             );
 
-            let id = format!("standalone:{:016x}", fnv1a_64(exe_key.as_bytes()));
+            let id = standalone_game_id(&exe_str);
             let clean = clean_game_title(&title);
 
             output.games.push(DetectedGame::new_detected(
@@ -173,6 +224,146 @@ pub fn scan_custom_folders(
                 None,
             ));
         }
+    }
+
+    output
+}
+
+/// Deterministic ID shared by standalone folder scans and individual `.exe` entries.
+pub fn standalone_game_id(exe_path: &str) -> String {
+    let exe_key = normalize_path_key(exe_path);
+    format!("standalone:{:016x}", fnv1a_64(exe_key.as_bytes()))
+}
+
+fn derive_single_exe_title_and_dir(exe: &Path) -> (String, String) {
+    let mut dir = exe.parent();
+    while let Some(d) = dir {
+        let Some(name) = d.file_name().and_then(|n| n.to_str()) else {
+            break;
+        };
+        if GENERIC_BIN_DIRS.iter().any(|g| g.eq_ignore_ascii_case(name)) {
+            dir = d.parent();
+        } else {
+            break;
+        }
+    }
+
+    let safe_dir = dir.filter(|d| {
+        d.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+            let trimmed = name.trim();
+            !trimmed.is_empty()
+                && !CONTAINER_DIRS.iter().any(|c| c.eq_ignore_ascii_case(trimmed))
+        })
+    });
+
+    let raw_stem = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let pretty_stem = prettify_exe_stem(raw_stem);
+    let stem_is_generic = pretty_stem.is_empty()
+        || GENERIC_EXE_STEMS
+            .iter()
+            .any(|g| g.eq_ignore_ascii_case(&pretty_stem));
+
+    let title = if stem_is_generic {
+        safe_dir
+            .and_then(|d| d.file_name())
+            .and_then(|n| n.to_str())
+            .map(prettify_name)
+            .filter(|s| !s.is_empty())
+            .or_else(|| (!pretty_stem.is_empty()).then_some(pretty_stem.clone()))
+            .unwrap_or_else(|| T::LocalGame.s().to_string())
+    } else {
+        pretty_stem
+    };
+
+    let install_dir = safe_dir
+        .map(|d| d.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    (title, install_dir)
+}
+
+/// Builds a `DetectedGame` for an individual user-picked `.exe` path.
+pub fn build_standalone_game_from_exe(
+    exe: &Path,
+    explicit_title: Option<&str>,
+) -> DetectedGame {
+    let exe_str = exe.to_string_lossy().to_string();
+    let (derived_title, install_dir) = derive_single_exe_title_and_dir(exe);
+    let explicit = explicit_title
+        .map(|raw| {
+            raw.chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(160)
+                .collect::<String>()
+        })
+        .filter(|t| !t.is_empty());
+    let has_custom_title = explicit.as_deref().is_some_and(|t| t != derived_title);
+    let title = explicit.unwrap_or(derived_title);
+    let clean = clean_game_title(&title);
+    let id = standalone_game_id(&exe_str);
+    let mut game = DetectedGame::new_detected(
+        id,
+        title,
+        clean,
+        GamePlatform::Standalone,
+        None,
+        install_dir,
+        Some(exe_str),
+        None,
+    );
+    game.custom_override = has_custom_title;
+    game.version = crate::pe_version::file_version(exe).map(|v| v.short());
+    game
+}
+
+/// Scans individual user-added `.exe` paths, keeping explicitly chosen launchers/executables
+/// and skipping entries already present in `existing_exe_keys` or `existing_ids`.
+pub fn scan_custom_executables(
+    custom_executables: &[String],
+    existing_exe_keys: &HashSet<String>,
+    existing_ids: &HashSet<String>,
+) -> SourceScanOutput {
+    let mut output = SourceScanOutput::default();
+    let mut seen_exe_keys = HashSet::new();
+
+    for raw_exe in custom_executables {
+        let trimmed = raw_exe.trim();
+        if trimmed.is_empty() || trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+            continue;
+        }
+        let exe_path = PathBuf::from(trimmed);
+        if !exe_path.exists() {
+            output.warnings.push(format!(
+                "{}: {}",
+                T::CustomExeMissing.s(),
+                exe_path.display()
+            ));
+            continue;
+        }
+        if !exe_path.is_file() || !is_exe_path(&exe_path) {
+            output.warnings.push(format!(
+                "{}: {}",
+                T::NotAnExecutable.s(),
+                exe_path.display()
+            ));
+            continue;
+        }
+
+        let exe_key = normalize_path_key(trimmed);
+        if existing_exe_keys.contains(&exe_key) || !seen_exe_keys.insert(exe_key) {
+            continue;
+        }
+        let id = standalone_game_id(trimmed);
+        if existing_ids.contains(&id) {
+            continue;
+        }
+
+        output.games.push(build_standalone_game_from_exe(&exe_path, None));
     }
 
     output
@@ -260,7 +451,7 @@ fn prettify_name(name: &str) -> String {
     replaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn normalize_path_key(path: &str) -> String {
+pub fn normalize_path_key(path: &str) -> String {
     path.replace('\\', "/")
         .trim_end_matches('/')
         .to_lowercase()
@@ -357,5 +548,91 @@ mod tests {
         );
         assert_eq!(out.games.len(), 1);
         assert_eq!(out.games[0].title, "Portal 2");
+    }
+
+    #[test]
+    fn builds_and_scans_individual_custom_executables_with_safe_dirs_and_no_launcher_filter() {
+        let tmp = tempdir().expect("tempdir");
+
+        let desktop_dir = tmp.path().join("Desktop");
+        fs::create_dir_all(&desktop_dir).unwrap();
+        let desktop_exe = desktop_dir.join("Celeste.exe");
+        fs::write(&desktop_exe, b"mock").unwrap();
+
+        let desktop_game = build_standalone_game_from_exe(&desktop_exe, None);
+        assert_eq!(desktop_game.title, "Celeste");
+        assert!(!desktop_game.custom_override);
+        assert!(
+            desktop_game.install_dir.is_empty(),
+            "shared Desktop dir must not become install_dir"
+        );
+        assert_eq!(
+            desktop_game.executable_path.as_deref(),
+            Some(desktop_exe.to_string_lossy().as_ref())
+        );
+
+        let shipping_dir = tmp
+            .path()
+            .join("Games")
+            .join("AwesomeIndie")
+            .join("Binaries")
+            .join("Win64");
+        fs::create_dir_all(&shipping_dir).unwrap();
+        let shipping_exe = shipping_dir.join("Game-Win64-Shipping.exe");
+        fs::write(&shipping_exe, b"mock").unwrap();
+        let shipping_game = build_standalone_game_from_exe(&shipping_exe, None);
+        assert_eq!(shipping_game.title, "AwesomeIndie");
+        assert!(!shipping_game.custom_override);
+        assert_eq!(
+            Path::new(&shipping_game.install_dir),
+            tmp.path().join("Games").join("AwesomeIndie")
+        );
+
+        let custom_titled =
+            build_standalone_game_from_exe(&shipping_exe, Some("  My\n  Custom Title  "));
+        assert_eq!(custom_titled.title, "My Custom Title");
+        assert!(custom_titled.custom_override);
+
+        // Rescanning preserves the explicit user-provided title via custom_override.
+        let mut store = crate::store::LibraryStore {
+            games: vec![custom_titled.clone()],
+        };
+        let mut rescan_report = crate::models::ScanReport {
+            games: vec![build_standalone_game_from_exe(&shipping_exe, None)],
+            warnings: Vec::new(),
+        };
+        rescan_report = store.merge_with_scan(rescan_report);
+        assert_eq!(rescan_report.games[0].title, "My Custom Title");
+
+        // Explicit *launcher*.exe is kept when user picks it individually, missing/non-exe warn.
+        let folder_dir = tmp.path().join("MyGame");
+        fs::create_dir_all(&folder_dir).unwrap();
+        let launcher_exe = folder_dir.join("GameLauncher.exe");
+        let text_file = folder_dir.join("readme.txt");
+        fs::write(&launcher_exe, b"mock").unwrap();
+        fs::write(&text_file, b"hello").unwrap();
+
+        let existing_keys: HashSet<String> =
+            [normalize_path_key(&desktop_exe.to_string_lossy())]
+                .into_iter()
+                .collect();
+        let existing_ids: HashSet<String> = HashSet::new();
+        let out = scan_custom_executables(
+            &[
+                desktop_exe.to_string_lossy().to_string(),
+                launcher_exe.to_string_lossy().to_string(),
+                launcher_exe.to_string_lossy().to_string(),
+                text_file.to_string_lossy().to_string(),
+                folder_dir
+                    .join("Missing.exe")
+                    .to_string_lossy()
+                    .to_string(),
+            ],
+            &existing_keys,
+            &existing_ids,
+        );
+        assert_eq!(out.games.len(), 1);
+        assert_eq!(out.games[0].title, "GameLauncher");
+        assert_eq!(out.warnings.len(), 2);
     }
 }
