@@ -36,7 +36,6 @@ fn clean_genre_label(raw: &str, max_chars: Option<usize>) -> String {
 
 fn has_user_data(game: &DetectedGame) -> bool {
     game.is_favorite
-        || game.is_hidden
         || game.status.is_some()
         || !game.custom_genres.is_empty()
         || game.notes.is_some()
@@ -45,6 +44,93 @@ fn has_user_data(game: &DetectedGame) -> bool {
         || game.custom_override
         || game.play_count > 0
         || game.playtime_minutes.is_some_and(|minutes| minutes > 0)
+}
+
+fn path_is_inside_folder(candidate_key: &str, folder_key: &str) -> bool {
+    !folder_key.is_empty()
+        && (candidate_key == folder_key
+            || candidate_key
+                .strip_prefix(folder_key)
+                .is_some_and(|rest| rest.starts_with('/')))
+}
+
+/// Returns IDs of `Standalone` games that belonged to custom folders or custom `.exe` paths
+/// removed between `(previous_folders, previous_executables)` and `(next_folders, next_executables)`
+/// and are no longer covered by any remaining custom folder or executable entry.
+pub fn standalone_ids_orphaned_by_config_change(
+    games: &[DetectedGame],
+    previous_folders: &[String],
+    previous_executables: &[String],
+    next_folders: &[String],
+    next_executables: &[String],
+) -> Vec<String> {
+    use crate::scanner::standalone::normalize_path_key;
+
+    let next_folder_keys: Vec<String> = next_folders
+        .iter()
+        .map(|p| normalize_path_key(p))
+        .filter(|k| !k.is_empty())
+        .collect();
+    let next_exe_keys: HashSet<String> = next_executables
+        .iter()
+        .map(|p| normalize_path_key(p))
+        .filter(|k| !k.is_empty())
+        .collect();
+
+    let removed_folder_keys: Vec<String> = previous_folders
+        .iter()
+        .map(|p| normalize_path_key(p))
+        .filter(|k| !k.is_empty() && !next_folder_keys.contains(k))
+        .collect();
+    let removed_exe_keys: HashSet<String> = previous_executables
+        .iter()
+        .map(|p| normalize_path_key(p))
+        .filter(|k| !k.is_empty() && !next_exe_keys.contains(k))
+        .collect();
+
+    if removed_folder_keys.is_empty() && removed_exe_keys.is_empty() {
+        return Vec::new();
+    }
+
+    let mut orphaned = Vec::new();
+    for game in games {
+        if game.platform != GamePlatform::Standalone {
+            continue;
+        }
+        let exe_key = game
+            .executable_path
+            .as_deref()
+            .map(normalize_path_key)
+            .filter(|k| !k.is_empty());
+        let dir_key = normalize_path_key(&game.install_dir);
+
+        let still_covered = exe_key.as_ref().is_some_and(|ek| {
+            next_exe_keys.contains(ek)
+                || next_folder_keys
+                    .iter()
+                    .any(|fk| path_is_inside_folder(ek, fk))
+        }) || (!dir_key.is_empty()
+            && next_folder_keys
+                .iter()
+                .any(|fk| path_is_inside_folder(&dir_key, fk)));
+        if still_covered {
+            continue;
+        }
+
+        let belonged_to_removed = exe_key.as_ref().is_some_and(|ek| {
+            removed_exe_keys.contains(ek)
+                || removed_folder_keys
+                    .iter()
+                    .any(|fk| path_is_inside_folder(ek, fk))
+        }) || (!dir_key.is_empty()
+            && removed_folder_keys
+                .iter()
+                .any(|fk| path_is_inside_folder(&dir_key, fk)));
+        if belonged_to_removed {
+            orphaned.push(game.id.clone());
+        }
+    }
+    orphaned
 }
 
 fn is_kept_cover(path: &str) -> bool {
@@ -287,6 +373,12 @@ impl LibraryStore {
                 if scanned.launch_uri.is_none() {
                     scanned.launch_uri = twin.launch_uri.clone();
                 }
+                if twin.custom_launch && twin.executable_path.is_some() {
+                    scanned.custom_launch = true;
+                    scanned.executable_path = twin.executable_path.clone();
+                } else if scanned.executable_path.is_none() {
+                    scanned.executable_path = twin.executable_path.clone();
+                }
                 if scanned.achievements_total.is_none() {
                     scanned.achievements_unlocked = twin.achievements_unlocked;
                     scanned.achievements_total = twin.achievements_total;
@@ -346,7 +438,9 @@ impl LibraryStore {
         auto_hide: bool,
     ) -> Option<DetectedGame> {
         let existing = self.games.iter().find(|g| g.id == enriched.id)?;
-        if existing.custom_override && !enriched.custom_override {
+        if (existing.custom_override || existing.updated_at > enriched.updated_at)
+            && !enriched.custom_override
+        {
             return None;
         }
         // User-owned state may have changed while the HTTP requests were in flight
@@ -366,6 +460,7 @@ impl LibraryStore {
         enriched.platform_app_id = existing.platform_app_id.clone();
         enriched.launch_uri = existing.launch_uri.clone();
         enriched.executable_path = existing.executable_path.clone();
+        enriched.custom_launch = existing.custom_launch;
         enriched.version = existing.version.clone();
         enriched.is_family_shared = existing.is_family_shared;
         enriched.achievements_unlocked = existing.achievements_unlocked;
@@ -526,7 +621,7 @@ impl LibraryStore {
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty())
         {
-            Some(path) if is_unc_path(&path) => {
+            Some(path) if !crate::models::is_absolute_local_path(&path) => {
                 return Err(format!("{}: {path}", T::ExeNotFound.s()));
             }
             other => other,
@@ -588,7 +683,10 @@ impl LibraryStore {
         );
         let keep_detected_exe = cleaned_exe.is_none()
             && game.executable_path.is_some()
-            && (direct_exe_store || game.launch_args.is_some() || !game.launch_profiles.is_empty());
+            && (direct_exe_store
+                || game.launch_uri.is_none()
+                || game.launch_args.is_some()
+                || !game.launch_profiles.is_empty());
         if !keep_detected_exe {
             if let Some(ref new_exe) = cleaned_exe {
                 if previous_exe.as_ref() != Some(new_exe) || (!direct_exe_store && game.launch_uri.is_some()) {
@@ -1593,6 +1691,172 @@ mod tests {
         assert_eq!(
             healed.games.iter().find(|g| g.id == "xbox:Studio.Game").unwrap().executable_path.as_deref(),
             Some(r"C:\XboxGames\Game\game.exe")
+        );
+    }
+
+    #[test]
+    fn hidden_standalone_game_leaves_when_removed_from_disk_and_orphan_detector_handles_config_changes() {
+        let mut hidden_in_folder = DetectedGame::new_detected(
+            "standalone:0001".into(),
+            "Utility".into(),
+            "Utility".into(),
+            GamePlatform::Standalone,
+            None,
+            r"D:\Games\Indie\Utility".into(),
+            Some(r"D:\Games\Indie\Utility\tool.exe".into()),
+            None,
+        );
+        hidden_in_folder.is_hidden = true;
+
+        let mut fav_in_removed_folder = DetectedGame::new_detected(
+            "standalone:0002".into(),
+            "Hades".into(),
+            "Hades".into(),
+            GamePlatform::Standalone,
+            None,
+            r"D:\Games\Indie\Hades".into(),
+            Some(r"D:\Games\Indie\Hades\Hades.exe".into()),
+            None,
+        );
+        fav_in_removed_folder.is_favorite = true;
+
+        let covered_by_exe = DetectedGame::new_detected(
+            "standalone:0003".into(),
+            "Celeste".into(),
+            "Celeste".into(),
+            GamePlatform::Standalone,
+            None,
+            String::new(),
+            Some(r"D:\Games\Indie\Celeste\Celeste.exe".into()),
+            None,
+        );
+
+        let store_games = vec![
+            hidden_in_folder.clone(),
+            fav_in_removed_folder.clone(),
+            covered_by_exe.clone(),
+        ];
+        let orphaned = standalone_ids_orphaned_by_config_change(
+            &store_games,
+            &[r"D:\Games\Indie".into()],
+            &[r"D:\Games\Indie\Celeste\Celeste.exe".into()],
+            &[],
+            &[r"D:\Games\Indie\Celeste\Celeste.exe".into()],
+        );
+        assert_eq!(orphaned, vec!["standalone:0001", "standalone:0002"]);
+
+        // Hidden-only game disappears completely when rescan no longer sees its folder.
+        let mut hidden_only_store = LibraryStore {
+            games: vec![hidden_in_folder],
+        };
+        let merged = hidden_only_store.merge_with_scan(ScanReport::default());
+        assert!(merged.games.is_empty());
+    }
+
+    #[test]
+    fn preserves_custom_launch_across_enrichment_twins_and_standalone_manual_updates() {
+        let mut steam = DetectedGame::new_detected(
+            "steam:10".into(),
+            "Game".into(),
+            "Game".into(),
+            GamePlatform::Steam,
+            Some("10".into()),
+            r"C:\Steam\Game".into(),
+            Some(r"C:\Steam\Game\mod.exe".into()),
+            Some("steam://rungameid/10".into()),
+        );
+        steam.custom_launch = true;
+        steam.is_favorite = true;
+        steam.updated_at = 2_000;
+
+        let mut store = LibraryStore {
+            games: vec![steam.clone()],
+        };
+
+        let mut stale_enriched = steam.clone();
+        stale_enriched.updated_at = 1_000;
+        stale_enriched.short_description = Some("Stale".into());
+        assert!(
+            store.commit_enriched_game(stale_enriched, false).is_none(),
+            "older background enrichment must not overwrite newer updated_at"
+        );
+
+        let mut fresh_enriched = steam;
+        fresh_enriched.custom_launch = false;
+        fresh_enriched.short_description = Some("Fresh".into());
+        let committed = store.commit_enriched_game(fresh_enriched, false).unwrap();
+        assert!(committed.custom_launch, "commit_enriched_game must keep custom_launch");
+
+        // Twin migration preserves custom_launch and executable_path.
+        let mut epic_old = DetectedGame::new_detected(
+            "epic:old".into(),
+            "Hades".into(),
+            "Hades".into(),
+            GamePlatform::Epic,
+            None,
+            r"C:\Epic\Hades".into(),
+            Some(r"C:\Epic\Hades\mod.exe".into()),
+            Some("com.epicgames.launcher://apps/old".into()),
+        );
+        epic_old.custom_launch = true;
+        epic_old.is_favorite = true;
+        let mut twin_store = LibraryStore {
+            games: vec![epic_old],
+        };
+        let scanned_twin = DetectedGame::new_detected(
+            "epic:new".into(),
+            "Hades".into(),
+            "Hades".into(),
+            GamePlatform::Epic,
+            Some("AppNew".into()),
+            r"C:\Epic\Hades".into(),
+            Some(r"C:\Epic\Hades\default.exe".into()),
+            Some("com.epicgames.launcher://apps/new".into()),
+        );
+        let (report, renames) = twin_store.merge_with_scan_tracking_renames(ScanReport {
+            games: vec![scanned_twin],
+            warnings: vec![],
+        });
+        assert_eq!(renames, vec![("epic:old".into(), "epic:new".into())]);
+        assert!(report.games[0].custom_launch);
+        assert_eq!(
+            report.games[0].executable_path.as_deref(),
+            Some(r"C:\Epic\Hades\mod.exe")
+        );
+
+        // Standalone game manual edit rejects relative paths and keeps exe when omitted.
+        let standalone = DetectedGame::new_detected(
+            "standalone:abc".into(),
+            "Solo".into(),
+            "Solo".into(),
+            GamePlatform::Standalone,
+            None,
+            r"D:\Games\Solo".into(),
+            Some(r"D:\Games\Solo\solo.exe".into()),
+            None,
+        );
+        let mut s_store = LibraryStore {
+            games: vec![standalone],
+        };
+        assert!(s_store
+            .apply_manual_update(GameManualUpdate {
+                id: "standalone:abc".into(),
+                title: "Solo".into(),
+                executable_path: Some("relative/solo.exe".into()),
+                ..Default::default()
+            })
+            .is_err());
+        let kept = s_store
+            .apply_manual_update(GameManualUpdate {
+                id: "standalone:abc".into(),
+                title: "Solo Edited".into(),
+                executable_path: None,
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(
+            kept.executable_path.as_deref(),
+            Some(r"D:\Games\Solo\solo.exe")
         );
     }
 }

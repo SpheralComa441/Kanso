@@ -506,7 +506,7 @@ impl LibraryDb {
         )
         .map_err(db_err)?;
         tx.execute(
-            "DELETE FROM plugin_cache WHERE game_id NOT IN (SELECT id FROM keep_ids)",
+            "DELETE FROM plugin_cache WHERE game_id NOT LIKE '@%' AND game_id NOT IN (SELECT id FROM keep_ids)",
             [],
         )
         .map_err(db_err)?;
@@ -1398,6 +1398,8 @@ mod tests {
         };
         db.put_plugin_cache("hltb", "standalone:old", &cached).unwrap();
         db.put_plugin_cache("hltb", "standalone:gone", &cached).unwrap();
+        db.put_plugin_cache("news", "@home", &cached).unwrap();
+        db.put_plugin_cache("news", "@library", &cached).unwrap();
 
         db.replace_all_games_with_renames(
             &[sample("epic:hades", "Hades")],
@@ -1410,5 +1412,7 @@ mod tests {
         assert_eq!(sessions[0].game_id, "epic:hades");
         assert!(db.get_plugin_cache("hltb", "epic:hades").unwrap().is_some());
         assert!(db.get_plugin_cache("hltb", "standalone:gone").unwrap().is_none());
+        assert!(db.get_plugin_cache("news", "@home").unwrap().is_some());
+        assert!(db.get_plugin_cache("news", "@library").unwrap().is_some());
     }
 }

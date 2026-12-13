@@ -3,6 +3,7 @@ import { FilePlus2, FolderOpen, Sparkles, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import {
   addCustomExecutable,
+  isAbsoluteLocalPath,
   isRunningInTauri,
   pickExecutableFile,
   suggestTitleFromExePath,
@@ -18,7 +19,7 @@ export interface AddLocalGameModalProps {
 
 function isValidLocalExeInput(raw: string): boolean {
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 520 || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+  if (!trimmed || trimmed.length > 520 || !isAbsoluteLocalPath(trimmed)) {
     return false;
   }
   const fileName = trimmed.split(/[\\/]/).pop() ?? "";
@@ -46,7 +47,7 @@ export function AddLocalGameModal({
   useEffect(() => {
     if (!isTopmost) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isSubmitting) {
+      if (e.key === "Escape" && !e.defaultPrevented && !isSubmitting) {
         e.preventDefault();
         onClose();
       }
@@ -119,8 +120,8 @@ export function AddLocalGameModal({
     <div
       id="add-local-game-backdrop"
       style={{ zIndex }}
-      className="fixed inset-0 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      onClick={(e) => {
+      className="below-header fixed inset-x-0 bottom-0 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm motion-backdrop"
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isSubmitting) onClose();
       }}
     >
@@ -129,9 +130,9 @@ export function AddLocalGameModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-local-game-title"
-        className="w-full max-w-lg rounded-xl border border-oled-border bg-oled-surface shadow-2xl"
+        className="motion-sheet flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-xl border border-oled-border bg-oled-surface shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-oled-border px-5 py-4">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-oled-border px-5 py-4">
           <div className="flex items-start gap-2.5">
             <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent">
               <FilePlus2 className="h-4 w-4" aria-hidden="true" />
@@ -160,78 +161,80 @@ export function AddLocalGameModal({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
-          {errorMsg && (
-            <div
-              role="alert"
-              className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200"
-            >
-              {errorMsg}
-            </div>
-          )}
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto scroll-area px-5 py-4">
+            {errorMsg && (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+              >
+                {errorMsg}
+              </div>
+            )}
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="add-exe-path-input"
-              className="block text-xs font-medium text-zinc-200"
-            >
-              {t("addExe.exeLabel")}
-            </label>
-            <div className="flex gap-2">
-              <input
-                ref={pathInputRef}
-                id="add-exe-path-input"
-                type="text"
-                value={exePath}
-                disabled={isSubmitting}
-                onChange={(e) => applyExePath(e.target.value)}
-                placeholder={t("addExe.exePlaceholder")}
-                className="min-w-0 flex-1 rounded-lg border border-oled-border bg-oled-bg px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none disabled:opacity-60"
-              />
-              {isRunningInTauri() && (
-                <button
-                  id="add-exe-browse-button"
-                  type="button"
+            <div className="space-y-1.5">
+              <label
+                htmlFor="add-exe-path-input"
+                className="block text-xs font-medium text-zinc-200"
+              >
+                {t("addExe.exeLabel")}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  ref={pathInputRef}
+                  id="add-exe-path-input"
+                  type="text"
+                  value={exePath}
                   disabled={isSubmitting}
-                  onClick={() => void handleBrowse()}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-oled-border bg-oled-elevated px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-800 disabled:opacity-50"
-                >
-                  <FolderOpen className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-                  <span>{t("common.browse")}...</span>
-                </button>
-              )}
+                  onChange={(e) => applyExePath(e.target.value)}
+                  placeholder={t("addExe.exePlaceholder")}
+                  className="min-w-0 flex-1 rounded-lg border border-oled-border bg-oled-bg px-3 py-2 font-mono text-xs text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none disabled:opacity-60"
+                />
+                {isRunningInTauri() && (
+                  <button
+                    id="add-exe-browse-button"
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void handleBrowse()}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-oled-border bg-oled-elevated px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-600 hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+                    <span>{t("common.browse")}...</span>
+                  </button>
+                )}
+              </div>
             </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="add-exe-title-input"
+                className="block text-xs font-medium text-zinc-200"
+              >
+                {t("addExe.titleLabel")}
+              </label>
+              <input
+                id="add-exe-title-input"
+                type="text"
+                value={titleInput}
+                disabled={isSubmitting}
+                maxLength={160}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setTitleInput(next);
+                  setTitleTouched(next.trim().length > 0);
+                }}
+                placeholder={t("addExe.titlePlaceholder")}
+                className="w-full rounded-lg border border-oled-border bg-oled-bg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none disabled:opacity-60"
+              />
+            </div>
+
+            <p className="flex items-start gap-2 rounded-lg border border-oled-border/70 bg-oled-bg/50 px-3 py-2 text-2xs leading-relaxed text-zinc-400">
+              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
+              <span>{t("addExe.hint")}</span>
+            </p>
           </div>
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="add-exe-title-input"
-              className="block text-xs font-medium text-zinc-200"
-            >
-              {t("addExe.titleLabel")}
-            </label>
-            <input
-              id="add-exe-title-input"
-              type="text"
-              value={titleInput}
-              disabled={isSubmitting}
-              maxLength={160}
-              onChange={(e) => {
-                const next = e.target.value;
-                setTitleInput(next);
-                setTitleTouched(next.trim().length > 0);
-              }}
-              placeholder={t("addExe.titlePlaceholder")}
-              className="w-full rounded-lg border border-oled-border bg-oled-bg px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none disabled:opacity-60"
-            />
-          </div>
-
-          <p className="flex items-start gap-2 rounded-lg border border-oled-border/70 bg-oled-bg/50 px-3 py-2 text-2xs leading-relaxed text-zinc-400">
-            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
-            <span>{t("addExe.hint")}</span>
-          </p>
-
-          <div className="flex items-center justify-end gap-2 border-t border-oled-border pt-4">
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-oled-border px-5 py-3.5">
             <button
               id="add-exe-cancel-button"
               type="button"

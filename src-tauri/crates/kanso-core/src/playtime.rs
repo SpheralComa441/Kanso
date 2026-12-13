@@ -308,10 +308,21 @@ pub fn steam_sessions_between(
     after: &[DetectedGame],
     now_ms: u64,
 ) -> Vec<PlaySession> {
-    let known: HashMap<&str, u32> = before
+    let steam_before: Vec<&DetectedGame> = before
         .iter()
         .filter(|game| game.platform == GamePlatform::Steam)
-        .filter_map(|game| Some((game.id.as_str(), game.playtime_minutes?)))
+        .collect();
+    let has_steam_stats = steam_before
+        .iter()
+        .any(|game| game.playtime_minutes.is_some());
+    let known: HashMap<&str, u32> = steam_before
+        .into_iter()
+        .filter_map(|game| {
+            let previous = game
+                .playtime_minutes
+                .or_else(|| has_steam_stats.then_some(0))?;
+            Some((game.id.as_str(), previous))
+        })
         .collect();
 
     after
@@ -556,20 +567,37 @@ mod tests {
         let mut other_store_after = other_store.clone();
         other_store_after.playtime_minutes = Some(50);
 
+        let mut unplayed_before = game("steam:15", GamePlatform::Steam, "/s/15", None);
+        let mut played_first_time = unplayed_before.clone();
+        played_first_time.playtime_minutes = Some(45);
+        played_first_time.last_played_at = Some(5_500_000_000);
+        unplayed_before.playtime_minutes = None;
+
         let sessions = steam_sessions_between(
-            &[stored, unchanged.clone(), other_store],
-            &[played, unchanged, brand_new, other_store_after],
+            &[stored, unchanged.clone(), other_store, unplayed_before.clone()],
+            &[played, unchanged, brand_new, other_store_after, played_first_time.clone()],
             6_000_000_000,
         );
         assert_eq!(
             sessions,
-            [PlaySession {
-                game_id: "steam:10".into(),
-                started_at: 5_000_000_000 - 90 * 60_000,
-                seconds: 90 * 60,
-                source: SOURCE_STEAM.into(),
-            }]
+            [
+                PlaySession {
+                    game_id: "steam:10".into(),
+                    started_at: 5_000_000_000 - 90 * 60_000,
+                    seconds: 90 * 60,
+                    source: SOURCE_STEAM.into(),
+                },
+                PlaySession {
+                    game_id: "steam:15".into(),
+                    started_at: 5_500_000_000 - 45 * 60_000,
+                    seconds: 45 * 60,
+                    source: SOURCE_STEAM.into(),
+                },
+            ]
         );
+
+        // When no Steam stats existed at all before, None -> Some must not fabricate a session.
+        assert!(steam_sessions_between(&[unplayed_before], &[played_first_time], 6_000_000_000).is_empty());
     }
 
     #[test]

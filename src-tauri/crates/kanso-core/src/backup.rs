@@ -372,7 +372,13 @@ pub fn import_backup_file(
         }
     }
     let mut combined_folders = local_config.custom_folders.clone();
-    combined_folders.extend(merged_config.custom_folders);
+    combined_folders.extend(merged_config.custom_folders.into_iter().filter(|raw| {
+        let trimmed = raw.trim();
+        !trimmed.is_empty()
+            && !is_unc_path_str(trimmed)
+            && Path::new(trimmed).is_absolute()
+            && Path::new(trimmed).is_dir()
+    }));
     merged_config.custom_folders = combined_folders;
 
     let mut combined_executables = local_config.custom_executables.clone();
@@ -569,8 +575,16 @@ pub fn import_backup_file(
                     && !is_unc_path_str(&incoming.install_dir)
                     && Path::new(&incoming.install_dir).is_absolute()
                     && Path::new(&incoming.install_dir).is_dir();
-                incoming.is_installed = dir_exists;
-                if !dir_exists {
+                let exe_exists = incoming.platform == GamePlatform::Standalone
+                    && incoming.executable_path.as_deref().is_some_and(|raw| {
+                        let trimmed = raw.trim();
+                        !trimmed.is_empty()
+                            && !is_unc_path_str(trimmed)
+                            && Path::new(trimmed).is_absolute()
+                            && Path::new(trimmed).is_file()
+                    });
+                incoming.is_installed = dir_exists || exe_exists;
+                if !incoming.is_installed {
                     incoming.version = None;
                 }
             }
@@ -583,7 +597,7 @@ pub fn import_backup_file(
                 incoming.metadata_attempted_at = 0;
             }
             if let Some(exe) = incoming.executable_path.as_deref() {
-                if is_unc_path_str(exe) {
+                if !crate::models::is_absolute_local_path(exe) {
                     incoming.executable_path = None;
                 }
             }

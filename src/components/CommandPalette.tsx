@@ -509,7 +509,11 @@ export function CommandPalette({
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             if (items.length > 0) setActiveIndex((i) => (i - 1 + items.length) % items.length);
-          } else if (e.key === "Enter" && safeIndex >= 0) {
+          } else if (
+            e.key === "Enter" &&
+            safeIndex >= 0 &&
+            !(e.target instanceof HTMLButtonElement)
+          ) {
             e.preventDefault();
             const chosen = items[safeIndex];
             if ((e.ctrlKey || e.metaKey) && chosen.onLaunch) {

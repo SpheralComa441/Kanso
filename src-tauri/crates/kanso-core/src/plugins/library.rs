@@ -155,6 +155,19 @@ pub fn is_allowed_address(address: &str, opens: &[String]) -> bool {
         .any(|client| (client.accepts)(address))
 }
 
+/// Returns whether `address` is a plain launcher or web URL accepted for plugin games
+/// (`https://`, `http://`, or any built-in launcher scheme like `steam://` or `com.epicgames.launcher://`).
+pub fn is_known_plugin_launch_uri(address: &str) -> bool {
+    let address = address.trim();
+    if !is_plain_address(address) {
+        return false;
+    }
+    if address.starts_with("https://") {
+        return is_web_address(address);
+    }
+    CLIENTS.iter().any(|client| (client.accepts)(address))
+}
+
 /// Whether `cover` is a picture the plugin may point at: a web address like the ones above,
 /// on one of the hosts its manifest declares, the only ones the user agreed it contacts.
 fn is_allowed_cover(cover: &str, hosts: &[String]) -> bool {

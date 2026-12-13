@@ -125,7 +125,7 @@ pub fn scan_custom_folders(
 
     for raw_folder in custom_folders {
         let trimmed = raw_folder.trim();
-        if trimmed.is_empty() {
+        if !crate::models::is_absolute_local_path(trimmed) {
             continue;
         }
         let root = PathBuf::from(trimmed);
@@ -333,7 +333,7 @@ pub fn scan_custom_executables(
 
     for raw_exe in custom_executables {
         let trimmed = raw_exe.trim();
-        if trimmed.is_empty() || trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        if !crate::models::is_absolute_local_path(trimmed) {
             continue;
         }
         let exe_path = PathBuf::from(trimmed);
@@ -452,7 +452,8 @@ fn prettify_name(name: &str) -> String {
 }
 
 pub fn normalize_path_key(path: &str) -> String {
-    path.replace('\\', "/")
+    path.trim()
+        .replace('\\', "/")
         .trim_end_matches('/')
         .to_lowercase()
 }

@@ -2,6 +2,12 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## 0.4.5
+
+- **Themed modal transitions & UX polish.** Updated *Add local game (.exe)* to match Kanso's current theme animation style (`motion-backdrop`, `motion-sheet`, `below-header`), scrollable dialog layout, and backdrop `onMouseDown` dismissal. Kept `GameDetail` mounted after first open so close transitions play smoothly, styled library status notices with auto-dismissing tones (`success` / `info` / `error`), made overlapping modal triggers mutually exclusive, allowed removing uninstalled standalone games from the detail sheet, and fixed Escape/Enter propagation across inline editors, Command Palette buttons, and gamepad navigation.
+- **Complete folder cleanup & standalone `.exe` re-adding.** Removing a custom folder or executable in *Settings* now deletes orphaned standalone library entries immediately — including hidden files (`isHidden`), preventing stale hidden records from lingering or triggering "already in library" errors when re-adding the game's single `.exe`. Re-adding an absent or hidden standalone `.exe` cleanly restores it to the visible library.
+- **Core, scanner, DLSS & backup fixes.** Guarded background metadata enrichment against overwriting newer manual timestamps while preserving `customLaunch` across sync and ID twin merges, kept literal `#` characters in existing ROM/game paths, populated the DLSS game list when downloading libraries directly, skipped HoYoPlay version containers (`1_0`) during detection, enforced `isAbsoluteLocalPath` validation across Rust and preview settings, serialized `config.json` writes with `config_lock` and unique atomic temp files, preserved `@home`/`@library` plugin cache entries, and added `plugin:*` filters plus key-safe tag toggles in Smart Collections.
+
 ## 0.4.4
 
 - **Add individual local games (`.exe`).** Add single game executables directly to your library alongside custom game folders, without scanning an entire directory (also supporting games launched via files such as `Launcher.exe`). Includes a dedicated *Add local game (.exe)* dialog accessible from the Library toolbar (customizable via `library.showAddGame` in themes), the empty-library screen, and the `Ctrl+K` Command Palette (`Add local game (.exe)…`), plus full list management and an independent *Individual games (.exe)* scanner toggle (`customExecutables`) in *Settings → Library*.

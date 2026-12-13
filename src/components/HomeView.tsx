@@ -516,7 +516,8 @@ export function HomeView({
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
-                  event.stopPropagation();
+                  event.preventDefault();
+                  event.nativeEvent.stopPropagation();
                   setPicking(false);
                   setQuery("");
                 }

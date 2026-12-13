@@ -86,7 +86,8 @@ function FontPicker({ id, label, value, defaultLabel, themeFonts, onChange }: Fo
       className="space-y-1"
       onKeyDown={(e) => {
         if (isOpen && e.key === "Escape") {
-          e.stopPropagation();
+          e.preventDefault();
+          e.nativeEvent.stopPropagation();
           setIsOpen(false);
         }
       }}
@@ -277,7 +278,7 @@ export function ThemeEditor({
   useEffect(() => {
     if (!baseId || !isTopmost) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

@@ -511,7 +511,7 @@ pub fn sanitize_launch_uri(platform: &GamePlatform, raw: Option<&str>) -> Option
             lower.starts_with("msxbox://") || lower.starts_with("ms-windows-store://")
         }
         GamePlatform::BattleNet => lower.starts_with("battlenet://"),
-        GamePlatform::Plugin => lower.starts_with("https://") || lower.starts_with("http://"),
+        GamePlatform::Plugin => crate::plugins::library::is_known_plugin_launch_uri(trimmed),
         GamePlatform::Standalone
         | GamePlatform::Amazon
         | GamePlatform::Rockstar
@@ -526,6 +526,20 @@ pub fn sanitize_launch_uri(platform: &GamePlatform, raw: Option<&str>) -> Option
 pub fn is_unc_path_str(path: &str) -> bool {
     let trimmed = path.trim();
     trimmed.starts_with(r"\\") || trimmed.starts_with("//")
+}
+
+/// Returns whether `path` is an anchored local filesystem path (Windows `C:\...` / `C:/...`
+/// or Unix `/...`) and not empty, drive-relative (`C:foo`), relative, or a UNC/device path.
+pub fn is_absolute_local_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || is_unc_path_str(trimmed) {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/') {
+        return true;
+    }
+    trimmed.starts_with('/')
 }
 
 /// A named per-game launch configuration (alternative executable, custom flags, env vars, working directory).
@@ -943,5 +957,39 @@ mod tests {
         assert_eq!(sanitized[0].env.get("DXVK_HUD").map(String::as_str), Some("fps,devinfo"));
         assert_eq!(sanitized[1].id, "modded-2");
         assert_eq!(sanitized[1].working_dir, None, "UNC workingDir must be stripped");
+    }
+
+    #[test]
+    fn validates_local_paths_and_plugin_launch_uris() {
+        assert!(is_absolute_local_path(r"C:\Games\Hades\Hades.exe"));
+        assert!(is_absolute_local_path("D:/Games/Hades"));
+        assert!(is_absolute_local_path("/home/deck/Games/hades"));
+        assert!(!is_absolute_local_path(""));
+        assert!(!is_absolute_local_path("   "));
+        assert!(!is_absolute_local_path("relative/game.exe"));
+        assert!(!is_absolute_local_path("C:relative.exe"));
+        assert!(!is_absolute_local_path(r"\\nas\share\game.exe"));
+        assert!(!is_absolute_local_path("//nas/share/game.exe"));
+
+        assert_eq!(
+            sanitize_launch_uri(&GamePlatform::Plugin, Some("https://play.example.org/app")).as_deref(),
+            Some("https://play.example.org/app")
+        );
+        assert_eq!(
+            sanitize_launch_uri(&GamePlatform::Plugin, Some("itch://games/12345")).as_deref(),
+            Some("itch://games/12345")
+        );
+        assert_eq!(
+            sanitize_launch_uri(&GamePlatform::Plugin, Some("heroic://launch/gog/1234")).as_deref(),
+            Some("heroic://launch/gog/1234")
+        );
+        assert_eq!(
+            sanitize_launch_uri(&GamePlatform::Plugin, Some("http://127.0.0.1/evil")),
+            None
+        );
+        assert_eq!(
+            sanitize_launch_uri(&GamePlatform::Plugin, Some("javascript:alert(1)")),
+            None
+        );
     }
 }

@@ -1055,7 +1055,7 @@ impl AppConfig {
         let mut folders = Vec::new();
         for folder in self.custom_folders {
             let trimmed = folder.trim().to_string();
-            if trimmed.is_empty() {
+            if !crate::models::is_absolute_local_path(&trimmed) {
                 continue;
             }
             let dedup_key = normalize_folder_key(&trimmed);
@@ -1067,11 +1067,9 @@ impl AppConfig {
         let mut executables = Vec::new();
         for exe in self.custom_executables {
             let trimmed = exe.trim().to_string();
-            if trimmed.is_empty()
-                || trimmed.chars().count() > 520
+            if trimmed.chars().count() > 520
                 || trimmed.chars().any(char::is_control)
-                || trimmed.starts_with(r"\\")
-                || trimmed.starts_with("//")
+                || !crate::models::is_absolute_local_path(&trimmed)
             {
                 continue;
             }
@@ -1217,10 +1215,15 @@ impl AppConfig {
             .map_err(|e| format!("{} config.json: {e}", T::CannotSave.s()))?;
         // Write to a sibling file and rename over the target: a crash mid-write can no longer
         // leave a truncated config.json (and with it a lost API key) behind
-        let tmp_path = path.with_extension("json.tmp");
-        fs::write(&tmp_path, serialized)
-            .and_then(|()| fs::rename(&tmp_path, path))
-            .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), path.display()))?;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+        let seq = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), seq));
+        if let Err(e) = fs::write(&tmp_path, serialized).and_then(|()| fs::rename(&tmp_path, path))
+        {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("{} {}: {e}", T::CannotSave.s(), path.display()));
+        }
         Ok(clean)
     }
 }
@@ -1650,6 +1653,8 @@ mod tests {
             "  ".to_string(),
             r"\\server\share\game.exe".to_string(),
             "//server/share/game.exe".to_string(),
+            "relative/game.exe".to_string(),
+            "C:drive_relative.exe".to_string(),
             "C:/Games/bad\npath.exe".to_string(),
             too_long,
         ];
@@ -1658,11 +1663,17 @@ mod tests {
         }
 
         let cfg = AppConfig {
+            custom_folders: vec![
+                "  C:\\Games\\Indie  ".to_string(),
+                "relative/folder".to_string(),
+                r"\\nas\games".to_string(),
+            ],
             custom_executables: many,
             ..Default::default()
         }
         .sanitized();
 
+        assert_eq!(cfg.custom_folders, vec![r"C:\Games\Indie"]);
         assert_eq!(cfg.custom_executables.len(), 500);
         assert_eq!(cfg.custom_executables[0], r"D:\Games\Hades\Hades.exe");
         assert_eq!(cfg.custom_executables[1], r"E:\Lib\Game0\game0.exe");

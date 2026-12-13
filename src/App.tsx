@@ -313,19 +313,35 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const [settingsEverOpened, setSettingsEverOpened] = useState(false);
   // The category Settings opens on when it is opened for something in particular
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
-  const openSettings = (section: SettingsSection | null = null) => {
-    if (themeEditorBase) return;
-    setSettingsEverOpened(true);
-    setSettingsSection(section);
-    setIsSettingsOpen(true);
-  };
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [collectionModalState, setCollectionModalState] = useState<{
     collection: CustomCollection | null;
   } | null>(null);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isAddExeModalOpen, setIsAddExeModalOpen] = useState(false);
+  const openSettings = (section: SettingsSection | null = null) => {
+    if (themeEditorBase) return;
+    setIsPaletteOpen(false);
+    setCollectionModalState(null);
+    setIsExportModalOpen(false);
+    setIsAddExeModalOpen(false);
+    setSettingsEverOpened(true);
+    setSettingsSection(section);
+    setIsSettingsOpen(true);
+  };
+  const openAddExeModal = () => {
+    if (themeEditorBase) return;
+    setIsPaletteOpen(false);
+    setIsSettingsOpen(false);
+    setCollectionModalState(null);
+    setIsExportModalOpen(false);
+    setIsAddExeModalOpen(true);
+  };
   const [detailGameId, setDetailGameId] = useState<string | null>(null);
+  const [detailEverOpened, setDetailEverOpened] = useState(false);
+  useEffect(() => {
+    if (detailGameId) setDetailEverOpened(true);
+  }, [detailGameId]);
   const [editingGameId, setEditingGameId] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -359,7 +375,27 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     readUiPreference(VIEW_MODE_PREF_KEY, ["grid", "list"], "grid")
   );
   const [launchingId, setLaunchingId] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{
+    text: string;
+    tone: "error" | "success" | "info";
+  } | null>(null);
+  const showStatus = useCallback(
+    (text: string, tone: "error" | "success" | "info" = "error") => {
+      setStatusNotice({ text, tone });
+    },
+    []
+  );
+  const setStatusMessage = useCallback(
+    (next: string | null) => {
+      setStatusNotice(next ? { text: next, tone: "error" } : null);
+    },
+    []
+  );
+  useEffect(() => {
+    if (!statusNotice || statusNotice.tone === "error") return;
+    const timer = window.setTimeout(() => setStatusNotice(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [statusNotice]);
   const [userThemes, setUserThemes] = useState<Theme[]>([]);
   const [themeWarnings, setThemeWarnings] = useState<string[]>([]);
   /** The installed themes were read once: until then the saved theme may not be the one on screen. */
@@ -724,6 +760,19 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         // A scan the user asked for also searches the disks for emulators
         const res = await scanGames(userRequested);
         setReport(res);
+        const liveIds = new Set(res.games.map((g) => g.id));
+        setDetailGameId((prev) => (prev && !liveIds.has(prev) ? null : prev));
+        setEditingGameId((prev) => (prev && !liveIds.has(prev) ? null : prev));
+        setLaunchingId((prev) => (prev && !liveIds.has(prev) ? null : prev));
+        setRunningIds((prev) => {
+          let changed = false;
+          const next = new Set<string>();
+          for (const id of prev) {
+            if (liveIds.has(id)) next.add(id);
+            else changed = true;
+          }
+          return changed ? next : prev;
+        });
         // The scan is what finds the emulators kept in the user's games folders
         void listEmulators()
           .then(setEmulators)
@@ -746,6 +795,18 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     if (ids.length === 0) return;
     const gone = new Set(ids);
     setReport((prev) => ({ ...prev, games: prev.games.filter((game) => !gone.has(game.id)) }));
+    setDetailGameId((prev) => (prev && gone.has(prev) ? null : prev));
+    setEditingGameId((prev) => (prev && gone.has(prev) ? null : prev));
+    setLaunchingId((prev) => (prev && gone.has(prev) ? null : prev));
+    setRunningIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (!gone.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
   }, []);
 
   // First scan once the settings (and with them the backend language) are in place
@@ -823,10 +884,11 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       onConfigChange(result.config);
       upsertSingleGameInState(result.game);
       setDetailGameId(result.game.id);
-      setStatusMessage(
+      showStatus(
         t(result.alreadyPresent ? "addExe.alreadyPresent" : "addExe.added", {
           title: result.game.title,
-        })
+        }),
+        result.alreadyPresent ? "info" : "success"
       );
       if (!result.alreadyPresent && isRunningInTauri()) {
         void completeGameDetails(result.game)
@@ -836,7 +898,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           .catch(() => {});
       }
     },
-    [onConfigChange, upsertSingleGameInState, t]
+    [onConfigChange, upsertSingleGameInState, showStatus, t]
   );
 
   const handleRemoveCustomExecutable = useCallback(
@@ -848,7 +910,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         onConfigChange(savedConfig);
         removeGamesFromState([game.id]);
         setDetailGameId((prev) => (prev === game.id ? null : prev));
-        setStatusMessage(t("app.removedFromLibrary", { title: game.title }));
+        showStatus(t("app.removedFromLibrary", { title: game.title }), "success");
       } catch (err) {
         setStatusMessage(
           typeof err === "string"
@@ -859,7 +921,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         );
       }
     },
-    [onConfigChange, removeGamesFromState, t]
+    [onConfigChange, removeGamesFromState, showStatus, setStatusMessage, t]
   );
 
   /** Starts a game (optionally using a custom LaunchProfile), or asks its client to install it. */
@@ -2134,7 +2196,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
                         <button
                           id="library-add-exe-button"
                           type="button"
-                          onClick={() => setIsAddExeModalOpen(true)}
+                          onClick={openAddExeModal}
                           className="inline-flex items-center gap-1.5 rounded-md border border-oled-border bg-oled-surface px-2.5 py-1 text-2xs font-medium text-zinc-200 transition-colors hover:border-zinc-700 hover:bg-oled-elevated"
                         >
                           <FilePlus2 className="h-3 w-3 text-accent" aria-hidden="true" />
@@ -2231,19 +2293,20 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         </Suspense>
       )}
 
-      {detailGame && (
+      {(detailGame || detailEverOpened) && (
         <Suspense fallback={null}>
           <GameDetail
             game={detailGame}
             layout={activeTheme.detail.layout}
             cards={activeTheme.detail.cards}
             emulatorName={
-              detailGame.platform === "emulator"
+              detailGame?.platform === "emulator"
                 ? (emulators.find((emulator) => emulator.id === detailGame.platformAppId)?.name ?? null)
                 : null
             }
-            isLaunching={launchingId !== null && launchingId === detailGameId}
+            isLaunching={Boolean(detailGame && launchingId !== null && launchingId === detailGameId)}
             isTopmost={
+              Boolean(detailGame) &&
               !editingGame &&
               !isSettingsOpen &&
               !themeEditorBase &&
@@ -2261,6 +2324,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             onEdit={(game) => setEditingGameId(game.id)}
             onError={setStatusMessage}
             onSelectGenre={(key) => {
+              if (!detailGame) return;
               setActiveCollectionId(null);
               setFilters({
                 ...EMPTY_FILTERS,
@@ -2273,6 +2337,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               closeDetail();
             }}
             onSelectTag={(key) => {
+              if (!detailGame) return;
               const isEmulatedDetail = detailGame.platform === "emulator";
               const genrePool = isEmulatedDetail ? emulatedGenres : genres;
               const isGenreInstead =
@@ -2289,7 +2354,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               showView("library");
               closeDetail();
             }}
-            isRunning={runningIds.has(detailGame.id)}
+            isRunning={detailGame ? runningIds.has(detailGame.id) : false}
             onSetStatus={handleSetStatus}
             onSetGenres={handleSetGenres}
             onSetNotes={handleSetNotes}
@@ -2297,17 +2362,23 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             onUninstall={(game) => {
               uninstallGame(game)
                 .then(() =>
-                  setStatusMessage(
+                  showStatus(
                     t(uninstallMode(game) === "uninstall" ? "app.uninstallSent" : "app.uninstallOpened", {
                       client: game.platform === "xbox" ? "Windows" : platformLabel(sourceOf(game), t),
-                    })
+                    }),
+                    "info"
                   )
                 )
                 .catch((err) =>
                   setStatusMessage(typeof err === "string" ? err : err instanceof Error ? err.message : t("app.statusError"))
                 );
             }}
-            canRemoveFromLibrary={isCustomExecutableGame(detailGame, config)}
+            canRemoveFromLibrary={
+              detailGame
+                ? isCustomExecutableGame(detailGame, config) ||
+                  (detailGame.platform === "standalone" && !detailGame.isInstalled)
+                : false
+            }
             onRemoveFromLibrary={(game) => void handleRemoveCustomExecutable(game)}
             onOpenFolder={(game) => {
               openGameFolder(game).catch((err) =>
@@ -2320,18 +2391,24 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         </Suspense>
       )}
 
-      {/* Errors float above every dialog: a failed launch from the detail view stays readable.
+      {/* Notices float above every dialog: a failed launch or action confirmation stays readable.
           Fixed colors: the toast must stand out on any theme. */}
-      {statusMessage && (
+      {statusNotice && (
         <div
-          role="alert"
-          className="fixed bottom-5 left-1/2 z-[60] flex w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 items-start justify-between gap-4 rounded-lg border border-red-500/40 bg-red-950 px-4 py-3 text-xs leading-relaxed text-red-100 shadow-2xl"
+          role={statusNotice.tone === "error" ? "alert" : "status"}
+          className={`fixed bottom-5 left-1/2 z-[60] flex w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 items-start justify-between gap-4 rounded-lg border px-4 py-3 text-xs leading-relaxed shadow-2xl ${
+            statusNotice.tone === "success"
+              ? "border-emerald-500/40 bg-emerald-950 text-emerald-100"
+              : statusNotice.tone === "info"
+                ? "border-sky-500/40 bg-sky-950 text-sky-100"
+                : "border-red-500/40 bg-red-950 text-red-100"
+          }`}
         >
-          <span className="min-w-0 select-text break-words">{statusMessage}</span>
+          <span className="min-w-0 select-text break-words">{statusNotice.text}</span>
           <button
             type="button"
-            onClick={() => setStatusMessage(null)}
-            className="shrink-0 font-medium text-red-100 underline-offset-2 hover:underline"
+            onClick={() => setStatusNotice(null)}
+            className="shrink-0 font-medium underline-offset-2 hover:underline"
           >
             {t("common.close")}
           </button>
@@ -2460,6 +2537,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           <ExportLibraryModal
             isOpen={isExportModalOpen}
             activeCollectionName={activeCollection?.name ?? null}
+            activeCollectionInstalled={activeCollection?.installed ?? null}
             filteredGameIds={filteredGameIds}
             totalGamesCount={visibleGamesCount}
             installedOnly={installedOnly}
@@ -2560,26 +2638,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setIsPaletteOpen(false);
               void performScan(true);
             }}
-            onOpenSettings={() => {
-              setIsPaletteOpen(false);
-              setCollectionModalState(null);
-              setIsExportModalOpen(false);
-              setIsAddExeModalOpen(false);
-              openSettings();
-            }}
+            onOpenSettings={() => openSettings()}
             onOpenExport={() => {
               setIsPaletteOpen(false);
               setCollectionModalState(null);
               setIsAddExeModalOpen(false);
               setIsExportModalOpen(true);
             }}
-            onOpenAddExe={() => {
-              setIsPaletteOpen(false);
-              setIsSettingsOpen(false);
-              setCollectionModalState(null);
-              setIsExportModalOpen(false);
-              setIsAddExeModalOpen(true);
-            }}
+            onOpenAddExe={openAddExeModal}
             onToggleInstalledOnly={() => {
               setIsPaletteOpen(false);
               changeInstalledOnly(!installedOnly);

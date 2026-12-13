@@ -1763,10 +1763,12 @@ fn theme_path(themes_dir: &Path, id: &str) -> PathBuf {
 }
 
 fn stem_to_theme_id(stem: &str) -> String {
-    let cleaned = if stem.len() > ".kanso-theme".len()
-        && stem[stem.len() - ".kanso-theme".len()..].eq_ignore_ascii_case(".kanso-theme")
+    const SUFFIX: &[u8] = b".kanso-theme";
+    let bytes = stem.as_bytes();
+    let cleaned = if bytes.len() > SUFFIX.len()
+        && bytes[bytes.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
     {
-        &stem[..stem.len() - ".kanso-theme".len()]
+        &stem[..bytes.len() - SUFFIX.len()]
     } else {
         stem
     };
@@ -2892,5 +2894,12 @@ mod tests {
         let (deduped, _) = list_user_themes(themes_dir);
         assert_eq!(deduped.iter().filter(|t| t.id == "dup").count(), 1);
         assert_eq!(deduped.len(), 2);
+    }
+
+    #[test]
+    fn stem_to_theme_id_handles_multibyte_utf8_without_panicking() {
+        assert!(stem_to_theme_id("è.kanso-theme").starts_with("u-"));
+        assert_eq!(stem_to_theme_id("Caffè_Élite.KANSO-THEME"), "caff-lite");
+        assert_eq!(stem_to_theme_id("xéééééé"), "x");
     }
 }

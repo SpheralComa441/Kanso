@@ -270,13 +270,24 @@ pub(crate) async fn dlss_download(app: AppHandle, state: State<'_, AppState>) ->
     }
     let downloads = downloads_dir(&app)?;
     let cache = Arc::clone(&state.dlss_cache);
+    let db = Arc::clone(&state.db);
     tauri::async_runtime::spawn_blocking(move || {
         let (_, version) = latest_version(&cache, false).map_err(|error| format!("{}: {error}", T::DlssDownloadFailed.s()))?;
         for part in DlssPart::ALL {
             nvidia_library(&downloads, version, part)?;
         }
         forget_other_versions(&downloads, version);
-        let games = cache.lock().unwrap_or_else(|p| p.into_inner()).games.clone().unwrap_or_default();
+        let cached_games = cache.lock().unwrap_or_else(|p| p.into_inner()).games.clone();
+        let games = match cached_games {
+            Some(games) => games,
+            None => {
+                let library = lock_db(&db).load_games().unwrap_or_default();
+                let mut games = survey(&library);
+                games.sort_by_key(|game| game.title.to_lowercase());
+                cache.lock().unwrap_or_else(|p| p.into_inner()).games = Some(games.clone());
+                games
+            }
+        };
         Ok(status(&cache, &downloads, true, false, games))
     })
     .await

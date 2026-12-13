@@ -215,11 +215,14 @@ pub(crate) fn install_plugin(
     let lock = host.lock_for(&id);
     let saved = {
         let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
-        let config_path = resolve_config_path(&app)?;
-        let mut config = AppConfig::load_from_file(&config_path)?;
-        let new_state = installed_state(config.plugins.get(&id));
-        config.plugins.insert(id.clone(), new_state);
-        let saved = config.save_to_file(&config_path)?;
+        let saved = {
+            let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let config_path = resolve_config_path(&app)?;
+            let mut config = AppConfig::load_from_file(&config_path)?;
+            let new_state = installed_state(config.plugins.get(&id));
+            config.plugins.insert(id.clone(), new_state);
+            config.save_to_file(&config_path)?
+        };
 
         // Answers of the version it replaces are not this version's
         let _ = lock_db(&state.db).clear_plugin_data(&id, false);
@@ -251,14 +254,17 @@ pub(crate) fn remove_plugin(
             .iter()
             .any(|plugin| plugin.manifest.id == id);
 
-        let config_path = resolve_config_path(&app)?;
-        let mut config = AppConfig::load_from_file(&config_path)?;
         if revealed_bundled {
-            (config, true)
+            let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let config_path = resolve_config_path(&app)?;
+            (AppConfig::load_from_file(&config_path)?, true)
         } else {
             // The games its library brought go with it (those the user gave something stay, as not
             // installed)
             announce(&app, &library::reconcile(&state.db, &id, &[], now_timestamp_ms()));
+            let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let config_path = resolve_config_path(&app)?;
+            let mut config = AppConfig::load_from_file(&config_path)?;
             config.plugins.remove(&id);
             // Its part of Home goes with it: installed again later, it shows until hidden again
             config.home.forget_plugin(&id);

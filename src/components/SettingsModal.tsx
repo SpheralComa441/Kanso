@@ -49,6 +49,7 @@ import {
   importBackupFromFile,
   importCollectionsFromFile,
   importThemeFromFile,
+  isAbsoluteLocalPath,
   isRunningInTauri,
   listAutoBackupSnapshots,
   normalizePathKey,
@@ -650,14 +651,24 @@ export function SettingsModal({
     }
   };
 
-  const addFolderPath = (rawPath: string) => {
+  const addFolderPath = (rawPath: string): boolean => {
     const trimmed = rawPath.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
+    if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) {
+      setErrorMsg(t("addExe.uncError"));
+      return false;
+    }
+    if (!isAbsoluteLocalPath(trimmed)) {
+      setErrorMsg(t("settings.folderPickerError"));
+      return false;
+    }
+    setErrorMsg(null);
     const norm = (f: string) =>
       f.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
     if (!folders.some((f) => norm(f) === norm(trimmed))) {
       setFolders((prev) => [...prev, trimmed]);
     }
+    return true;
   };
 
   const handleBrowseFolder = async () => {
@@ -673,26 +684,27 @@ export function SettingsModal({
 
   const handleAddManualFolder = () => {
     if (!manualFolderInput.trim()) return;
-    addFolderPath(manualFolderInput);
-    setManualFolderInput("");
+    if (addFolderPath(manualFolderInput)) {
+      setManualFolderInput("");
+    }
   };
 
-  const addExecutablePath = (rawPath: string) => {
+  const addExecutablePath = (rawPath: string): boolean => {
     const trimmed = rawPath.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
     if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) {
       setErrorMsg(t("addExe.uncError"));
-      return;
+      return false;
     }
     const fileName = trimmed.split(/[\\/]/).pop() ?? "";
     if (
       trimmed.length > 520 ||
-      /[\u0000-\u001F\u007F]/.test(trimmed) ||
+      !isAbsoluteLocalPath(trimmed) ||
       !/\.exe$/i.test(fileName) ||
       fileName.slice(0, -4).trim().length === 0
     ) {
       setErrorMsg(t("addExe.invalidPath"));
-      return;
+      return false;
     }
     setErrorMsg(null);
     setExecutables((prev) => {
@@ -702,6 +714,7 @@ export function SettingsModal({
       if (prev.length >= 500) return prev;
       return [...prev, trimmed];
     });
+    return true;
   };
 
   const handleBrowseExecutable = async () => {
@@ -718,15 +731,7 @@ export function SettingsModal({
   const handleAddManualExecutable = () => {
     const trimmed = manualExeInput.trim();
     if (!trimmed) return;
-    const beforeError =
-      trimmed.startsWith("\\\\") ||
-      trimmed.startsWith("//") ||
-      trimmed.length > 520 ||
-      /[\u0000-\u001F\u007F]/.test(trimmed) ||
-      !/\.exe$/i.test(trimmed.split(/[\\/]/).pop() ?? "") ||
-      (trimmed.split(/[\\/]/).pop() ?? "").slice(0, -4).trim().length === 0;
-    addExecutablePath(trimmed);
-    if (!beforeError) {
+    if (addExecutablePath(trimmed)) {
       setManualExeInput("");
     }
   };

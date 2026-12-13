@@ -274,7 +274,8 @@ function Genres({ game, onSelectGenre, onSelectTag, onSetGenres, knownGenres }: 
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
                     // Leaves the field, not the sheet, without saving what was typed
-                    event.stopPropagation();
+                    event.preventDefault();
+                    event.nativeEvent.stopPropagation();
                     draftRef.current = "";
                     setDraft("");
                     setAdding(false);
@@ -421,10 +422,9 @@ function Actions({
   // The main button starts the game, or asks its store's client to install it
   const canLaunch = game.isInstalled
     ? Boolean(
-        game.launchUri ||
+        activeProfile?.executablePath ||
           game.executablePath ||
-          activeProfile?.executablePath ||
-          profiles.some((p) => Boolean(p.executablePath))
+          (game.platform !== "emulator" && game.launchUri)
       )
     : canInstall(game);
   const hideLabel = game.isHidden ? t("detail.unhide") : t("detail.hide");
@@ -842,7 +842,8 @@ function GameNotesEditor({
         className="space-y-2"
         onKeyDown={(e) => {
           if (e.key === "Escape") {
-            e.stopPropagation();
+            e.preventDefault();
+            e.nativeEvent.stopPropagation();
             onCancelEdit();
           } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
             e.preventDefault();
@@ -1463,7 +1464,7 @@ export function GameDetail({ game: openGame, layout, isTopmost, ...rest }: GameD
   useEffect(() => {
     if (!gameId || !isTopmost) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

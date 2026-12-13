@@ -16,6 +16,7 @@ import type {
 export interface ExportLibraryModalProps {
   isOpen: boolean;
   activeCollectionName: string | null;
+  activeCollectionInstalled?: boolean | null;
   filteredGameIds: string[];
   totalGamesCount: number;
   installedOnly: boolean;
@@ -37,6 +38,7 @@ const FORMATS: { id: ExportFormat; icon: typeof FileText; labelKey: "export.fmtM
 export function ExportLibraryModal({
   isOpen,
   activeCollectionName,
+  activeCollectionInstalled,
   filteredGameIds,
   totalGamesCount,
   installedOnly: globalInstalledOnly,
@@ -84,7 +86,13 @@ export function ExportLibraryModal({
     setSliceOnly(
       isNarrowed ?? (filteredGameIds.length > 0 && filteredGameIds.length < totalGamesCount)
     );
-    setInstalledOnly(baseCollection === "notInstalled" ? false : globalInstalledOnly);
+    setInstalledOnly(
+      activeCollectionInstalled !== undefined && activeCollectionInstalled !== null
+        ? activeCollectionInstalled
+        : baseCollection === "notInstalled"
+          ? false
+          : globalInstalledOnly
+    );
     setIncludeHidden(baseCollection === "hidden");
     setCopied(false);
   }, [
@@ -93,6 +101,7 @@ export function ExportLibraryModal({
     filteredGameIds.length,
     totalGamesCount,
     globalInstalledOnly,
+    activeCollectionInstalled,
     isNarrowed,
     baseCollection,
   ]);
@@ -100,7 +109,7 @@ export function ExportLibraryModal({
   useEffect(() => {
     if (!isOpen || !isTopmost) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !e.defaultPrevented) onClose();
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);

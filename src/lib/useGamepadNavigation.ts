@@ -181,7 +181,9 @@ export function useGamepadNavigation({
         // B (east): Escape / back
         if (justPressed(1)) {
           markGamepadActive();
-          window.dispatchEvent(
+          const target =
+            document.activeElement instanceof HTMLElement ? document.activeElement : window;
+          target.dispatchEvent(
             new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
           );
         }

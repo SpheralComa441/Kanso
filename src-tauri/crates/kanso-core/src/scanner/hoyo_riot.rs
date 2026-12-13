@@ -36,8 +36,24 @@ pub fn scan_riot_installed() -> SourceScanOutput {
 
 pub fn scan_hoyoplay_installed() -> SourceScanOutput {
     let mut hyp_subkeys = Vec::new();
+    let mut seen_paths = HashSet::new();
     for (hive, path) in HOYO_REGISTRY_KEYS {
-        hyp_subkeys.extend(read_registry_subkeys(*hive, path));
+        let mut inspect = |hive: RegistryHive, reg_path: &str, entries: &mut Vec<RegistryEntry>| {
+            if !seen_paths.insert(format!("{hive:?}:{reg_path}").to_ascii_lowercase()) {
+                return;
+            }
+            for entry in read_registry_subkeys(hive, reg_path) {
+                if is_version_container_key(&entry.subkey_name) {
+                    let nested = format!("{reg_path}\\{}", entry.subkey_name.trim());
+                    if seen_paths.insert(format!("{hive:?}:{nested}").to_ascii_lowercase()) {
+                        entries.extend(read_registry_subkeys(hive, &nested));
+                    }
+                } else {
+                    entries.push(entry);
+                }
+            }
+        };
+        inspect(*hive, path, &mut hyp_subkeys);
     }
     let uninstall_entries = read_uninstall_entries();
     scan_hoyoplay_from_sources(&hyp_subkeys, &uninstall_entries)
@@ -418,6 +434,15 @@ pub fn is_hoyo_uninstall_entry(entry: &RegistryEntry) -> bool {
         || publisher.contains("mihoyo")
 }
 
+fn is_version_container_key(subkey_name: &str) -> bool {
+    let trimmed = subkey_name.trim();
+    !trimmed.is_empty()
+        && trimmed.bytes().any(|b| b.is_ascii_digit())
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'_' || b == b'.')
+}
+
 pub fn scan_hoyoplay_from_sources(
     hyp_subkeys: &[RegistryEntry],
     uninstall_entries: &[RegistryEntry],
@@ -427,6 +452,10 @@ pub fn scan_hoyoplay_from_sources(
     let mut seen_dirs = HashSet::new();
 
     for entry in hyp_subkeys {
+        let biz = entry.subkey_name.trim();
+        if is_version_container_key(biz) {
+            continue;
+        }
         let install_dir = {
             let p = entry.get("GameInstallPath");
             if !p.is_empty() {
@@ -442,7 +471,6 @@ pub fn scan_hoyoplay_from_sources(
         if !install_path.is_dir() {
             continue;
         }
-        let biz = entry.subkey_name.trim();
         let known = hoyo_known_game(biz);
         let fallback_name = entry.get("GameName");
         let title = known
@@ -455,7 +483,14 @@ pub fn scan_hoyoplay_from_sources(
                     biz.to_string()
                 }
             });
-        if title.is_empty() || HOYO_SKIP_NAMES.contains(&title.to_ascii_lowercase().as_str()) {
+        let title_lower = title.to_ascii_lowercase();
+        let biz_lower = biz.to_ascii_lowercase();
+        if title.is_empty()
+            || HOYO_SKIP_NAMES.contains(&title_lower.as_str())
+            || HOYO_SKIP_NAMES.contains(&biz_lower.as_str())
+            || title_lower.starts_with("hoyoplay")
+            || biz_lower.starts_with("hoyoplay")
+        {
             continue;
         }
         let dir_key = normalize_dir_key(install_dir);
@@ -651,10 +686,26 @@ mod tests {
         fs::write(&gi_exe, b"mz").unwrap();
         fs::write(&zzz_exe, b"mz").unwrap();
 
-        let hyp_subkeys = vec![RegistryEntry::new(
-            "hk4e_global",
-            &[("GameInstallPath", genshin_dir.to_str().unwrap())],
-        )];
+        let hyp_subkeys = vec![
+            RegistryEntry::new(
+                "1_0",
+                &[
+                    ("InstallPath", dir.path().to_str().unwrap()),
+                    ("GameInstallPath", dir.path().to_str().unwrap()),
+                ],
+            ),
+            RegistryEntry::new(
+                "HoYoPlay",
+                &[
+                    ("GameName", "HoYoPlay Launcher"),
+                    ("InstallPath", dir.path().to_str().unwrap()),
+                ],
+            ),
+            RegistryEntry::new(
+                "hk4e_global",
+                &[("GameInstallPath", genshin_dir.to_str().unwrap())],
+            ),
+        ];
         let uninstall = vec![
             RegistryEntry::new(
                 "HoYoPlay",

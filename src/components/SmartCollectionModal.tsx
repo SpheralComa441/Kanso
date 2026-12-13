@@ -14,6 +14,7 @@ import type {
   CollectionMatchMode,
   CustomCollection,
   DetectedGame,
+  GameSource,
   LibrarySort,
 } from "../types/game";
 import { STATUS_LABEL_KEYS } from "./StatusIcon";
@@ -244,9 +245,27 @@ export function SmartCollectionModal({
     return list.slice(0, 36);
   }, [knownTags, tagFilterQuery]);
 
+  const pluginPlatformChoices = useMemo<GameSource[]>(() => {
+    const ids = new Set<string>();
+    for (const g of allGames) {
+      if (g.platform === "plugin" && g.platformAppId) {
+        ids.add(`plugin:${g.platformAppId}`);
+      }
+    }
+    for (const p of [...platforms, ...excludePlatforms]) {
+      if (p.toLowerCase().startsWith("plugin:")) {
+        const pluginId = p.slice(7).trim();
+        if (pluginId) ids.add(`plugin:${pluginId}`);
+      }
+    }
+    return Array.from(ids)
+      .sort((a, b) => platformLabel(a as GameSource, t).localeCompare(platformLabel(b as GameSource, t)))
+      .map((s) => s as GameSource);
+  }, [allGames, platforms, excludePlatforms, t]);
+
   if (!isOpen) return null;
 
-  const platformChoices = [...PLATFORM_ORDER, "emulator"] as const;
+  const platformChoices: GameSource[] = [...PLATFORM_ORDER, "emulator", ...pluginPlatformChoices];
 
   const hasItem = (list: readonly string[], value: string) => {
     const key = value.toLowerCase();
@@ -274,6 +293,24 @@ export function SmartCollectionModal({
         );
       }
       return [...prev, genreItem.label];
+    });
+  };
+
+  const toggleTagItem = (tagItem: { key: string; label: string }) => {
+    const labelLower = tagItem.label.toLowerCase();
+    const keyLower = tagItem.key.toLowerCase();
+    setTags((prev) => {
+      const exists = prev.some((x) => {
+        const xl = x.toLowerCase();
+        return xl === labelLower || xl === keyLower;
+      });
+      if (exists) {
+        return prev.filter((x) => {
+          const xl = x.toLowerCase();
+          return xl !== labelLower && xl !== keyLower;
+        });
+      }
+      return [...prev, tagItem.label];
     });
   };
 
@@ -511,12 +548,17 @@ export function SmartCollectionModal({
               </div>
               <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto scroll-area pr-1">
                 {visibleTags.map((tag) => {
-                  const active = tags.some((x) => x.toLowerCase() === tag.label.toLowerCase() || x === tag.key);
+                  const labelLower = tag.label.toLowerCase();
+                  const keyLower = tag.key.toLowerCase();
+                  const active = tags.some((x) => {
+                    const xl = x.toLowerCase();
+                    return xl === labelLower || xl === keyLower;
+                  });
                   return (
                     <button
                       key={tag.key}
                       type="button"
-                      onClick={() => toggleItem(tags, tag.label, setTags)}
+                      onClick={() => toggleTagItem(tag)}
                       className={pillClass(active)}
                     >
                       {tag.label}

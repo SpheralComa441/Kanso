@@ -151,7 +151,13 @@ pub(crate) fn launch_emulated_game(
         .as_deref()
         .filter(|path| !path.trim().is_empty())
         .ok_or_else(|| format!("{} \"{}\".", T::NoLaunchTarget.s(), game.title))?;
-    let disk_path = file.split_once('#').map_or(file, |(archive, _)| archive);
+    let disk_path = if Path::new(file).exists() {
+        file
+    } else if let Some((archive, _)) = file.rsplit_once('#') {
+        archive
+    } else {
+        file
+    };
     if !Path::new(disk_path).exists() {
         return Err(format!("{}: {disk_path}", T::ExeNotFound.s()));
     }

@@ -63,11 +63,11 @@ pub use metadata::{
     SteamAppSummary, SteamStoreLookup, SteamStoreMetadata, METADATA_RETRY_INTERVAL_MS,
 };
 pub use models::{
-    is_allowed_profile_env_key, is_unc_path_str, now_timestamp_ms, sanitize_launch_profiles,
-    sanitize_launch_uri, split_launch_args, DetectedGame, GameManualUpdate, GamePlatform,
-    GameStatus, LaunchProfile, PlaySession, ScanReport, SgdbGameMatch, SourceScanOutput,
-    MAX_LAUNCH_PROFILES,
+    is_absolute_local_path, is_allowed_profile_env_key, is_unc_path_str, now_timestamp_ms,
+    sanitize_launch_profiles, sanitize_launch_uri, split_launch_args, DetectedGame,
+    GameManualUpdate, GamePlatform, GameStatus, LaunchProfile, PlaySession, ScanReport,
+    SgdbGameMatch, SourceScanOutput, MAX_LAUNCH_PROFILES,
 };
 pub use scanner::{find_emulators, scan_all_installed_games, scan_library};
-pub use store::LibraryStore;
+pub use store::{standalone_ids_orphaned_by_config_change, LibraryStore};
 pub use theme::Theme;

@@ -90,6 +90,8 @@ pub(crate) struct AppState {
     pub(crate) updater_cache: Arc<updater::UpdaterCache>,
     /// Serializes manual and background automatic snapshot file writes without holding `db`.
     auto_backup_lock: Arc<Mutex<()>>,
+    /// Serializes `config.json` read-modify-write sequences (always acquired before `db`).
+    pub(crate) config_lock: Arc<Mutex<()>>,
     /// Bumped when `auto_backup` settings change so the background worker wakes immediately.
     auto_backup_wake: Arc<(Mutex<u64>, std::sync::Condvar)>,
 }
@@ -157,10 +159,41 @@ fn save_settings(
     config: AppConfig,
 ) -> Result<AppConfig, String> {
     let config_path = resolve_config_path(&app)?;
-    let before = load_config(&app);
+    let (before, saved, orphaned_ids, folders_or_exes_changed) = {
+        let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let before = load_config(&app);
+        let saved = config.save_to_file(&config_path)?;
+        let folders_or_exes_changed = saved.custom_folders != before.custom_folders
+            || saved.custom_executables != before.custom_executables;
+        let orphaned_ids = if folders_or_exes_changed {
+            let db = lock_db(&state.db);
+            let existing_games = db.load_games()?;
+            let ids = kanso_core::standalone_ids_orphaned_by_config_change(
+                &existing_games,
+                &before.custom_folders,
+                &before.custom_executables,
+                &saved.custom_folders,
+                &saved.custom_executables,
+            );
+            if !ids.is_empty() {
+                db.delete_games(&ids)?;
+            }
+            ids
+        } else {
+            Vec::new()
+        };
+        (before, saved, orphaned_ids, folders_or_exes_changed)
+    };
+    if folders_or_exes_changed {
+        if let Ok(mut dlss) = state.dlss_cache.lock() {
+            dlss.games = None;
+        }
+    }
+    if !orphaned_ids.is_empty() {
+        let _ = app.emit(GAMES_REMOVED_EVENT, &orphaned_ids);
+    }
     let (had_game_pass, listed_catalog) = (before.has_game_pass, before.game_pass_catalog);
     let before_lang = before.lang().unwrap_or(FALLBACK_LANGUAGE);
-    let saved = config.save_to_file(&config_path)?;
     let saved_lang = saved.lang().unwrap_or(FALLBACK_LANGUAGE);
     apply_language(&app, saved_lang);
     if saved_lang != before_lang {
@@ -848,17 +881,13 @@ fn add_custom_executable(
     };
 
     let trimmed = exe_path.trim().to_string();
-    if trimmed.is_empty()
-        || trimmed.chars().count() > 520
+    if trimmed.chars().count() > 520
         || trimmed.chars().any(char::is_control)
-        || is_unc_path_str(&trimmed)
+        || !kanso_core::is_absolute_local_path(&trimmed)
     {
         return Err(T::NotAnExecutable.s().to_string());
     }
     let path = PathBuf::from(&trimmed);
-    if !path.is_absolute() {
-        return Err(T::NotAnExecutable.s().to_string());
-    }
     if !path.exists() {
         return Err(format!("{}: {}", T::CustomExeMissing.s(), path.display()));
     }
@@ -867,10 +896,11 @@ fn add_custom_executable(
     }
 
     let config_path = resolve_config_path(&app)?;
-    let mut next_config = AppConfig::load_from_file(&config_path)?;
     let exe_key = normalize_path_key(&trimmed);
     let game_id = standalone_game_id(&trimmed);
 
+    let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
+    let mut next_config = AppConfig::load_from_file(&config_path)?;
     let existing = {
         let db = lock_db(&state.db);
         if let Some(by_id) = db.get_game(&game_id)? {
@@ -885,8 +915,9 @@ fn add_custom_executable(
     };
 
     if let Some(mut found) = existing {
-        let mut config_changed = false;
         if found.platform == GamePlatform::Standalone {
+            let was_absent_or_hidden = !found.is_installed || found.is_hidden;
+            let mut config_changed = false;
             let in_config = next_config
                 .custom_executables
                 .iter()
@@ -905,22 +936,56 @@ fn add_custom_executable(
                     .retain(|s| !s.eq_ignore_ascii_case("customExecutables"));
                 config_changed = true;
             }
-        }
-        let saved_config = if config_changed {
-            next_config.save_to_file(&config_path)?
-        } else {
-            next_config
-        };
-        if !found.is_installed && found.platform == GamePlatform::Standalone {
-            found.is_installed = true;
-            found.executable_path = Some(trimmed);
-            found.updated_at = now_timestamp_ms();
-            lock_db(&state.db).upsert_game(&found)?;
-            let _ = app.emit(GAME_UPDATED_EVENT, found.clone());
+            let saved_config = if config_changed {
+                let saved = next_config.save_to_file(&config_path)?;
+                if !saved
+                    .custom_executables
+                    .iter()
+                    .any(|e| normalize_path_key(e) == exe_key)
+                {
+                    return Err(T::OperationFailed.s().to_string());
+                }
+                saved
+            } else {
+                next_config
+            };
+            if was_absent_or_hidden {
+                let fresh = build_standalone_game_from_exe(&path, title.as_deref());
+                found.is_installed = true;
+                found.is_hidden = false;
+                found.executable_path = Some(trimmed);
+                found.version = fresh.version;
+                if found.install_dir.trim().is_empty() || !Path::new(&found.install_dir).is_dir() {
+                    found.install_dir = fresh.install_dir;
+                }
+                if title.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+                    found.title = fresh.title;
+                    found.clean_title = fresh.clean_title;
+                    found.custom_override = true;
+                    found.title_provisional = false;
+                }
+                found.updated_at = now_timestamp_ms();
+                lock_db(&state.db).upsert_game(&found)?;
+                drop(_cfg_guard);
+                if let Ok(mut dlss) = state.dlss_cache.lock() {
+                    dlss.games = None;
+                }
+                let _ = app.emit(GAME_UPDATED_EVENT, found.clone());
+                return Ok(AddCustomExecutableResult {
+                    game: found,
+                    config: saved_config,
+                    already_present: false,
+                });
+            }
+            return Ok(AddCustomExecutableResult {
+                game: found,
+                config: saved_config,
+                already_present: true,
+            });
         }
         return Ok(AddCustomExecutableResult {
             game: found,
-            config: saved_config,
+            config: next_config,
             already_present: true,
         });
     }
@@ -947,6 +1012,10 @@ fn add_custom_executable(
     let mut game = build_standalone_game_from_exe(&path, title.as_deref());
     game.updated_at = now_timestamp_ms();
     lock_db(&state.db).upsert_game(&game)?;
+    drop(_cfg_guard);
+    if let Ok(mut dlss) = state.dlss_cache.lock() {
+        dlss.games = None;
+    }
     let _ = app.emit(GAME_UPDATED_EVENT, game.clone());
 
     Ok(AddCustomExecutableResult {
@@ -964,6 +1033,7 @@ fn remove_custom_executable(
 ) -> Result<AppConfig, String> {
     use kanso_core::scanner::standalone::{normalize_path_key, standalone_game_id};
 
+    let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
     let game = lock_db(&state.db)
         .get_game(&game_id)?
         .ok_or_else(|| game_not_found(&game_id))?;
@@ -990,6 +1060,10 @@ fn remove_custom_executable(
     {
         let db = lock_db(&state.db);
         db.delete_games(&[game_id.clone()])?;
+    }
+    drop(_cfg_guard);
+    if let Ok(mut dlss) = state.dlss_cache.lock() {
+        dlss.games = None;
     }
     let _ = app.emit(GAMES_REMOVED_EVENT, vec![game_id]);
     Ok(saved_config)
@@ -1443,14 +1517,16 @@ async fn import_backup(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<BackupImportReport, String> {
-    let before = load_config(&app);
     let config_path = resolve_config_path(&app)?;
     let themes_dir = resolve_themes_dir(&app)?;
     let active_lang = current_language();
     let db = Arc::clone(&state.db);
+    let config_lock = Arc::clone(&state.config_lock);
     let sync_generation = Arc::clone(&state.sync_generation);
     let app_handle = app.clone();
-    let (import_report, all_games) = tauri::async_runtime::spawn_blocking(move || {
+    let (before, import_report, all_games) = tauri::async_runtime::spawn_blocking(move || {
+        let _cfg_guard = config_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let before = AppConfig::load_from_file(&config_path).unwrap_or_default();
         let mut db_guard = lock_db(&db);
         sync_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let report = import_backup_file(
@@ -1461,7 +1537,11 @@ async fn import_backup(
             active_lang,
         )?;
         let all_games = db_guard.load_games().unwrap_or_default();
-        Ok::<(BackupImportReport, Vec<DetectedGame>), String>((report, all_games))
+        Ok::<(AppConfig, BackupImportReport, Vec<DetectedGame>), String>((
+            before,
+            report,
+            all_games,
+        ))
     })
     .await
     .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))??;
@@ -1512,10 +1592,15 @@ fn export_collections(
 }
 
 #[tauri::command]
-fn import_collections(app: AppHandle, path: String) -> Result<AppConfig, String> {
+fn import_collections(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<AppConfig, String> {
     let config_path = resolve_config_path(&app)?;
     let imported = import_collections_file(Path::new(&path))?;
-    let mut config = load_config(&app);
+    let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
+    let mut config = AppConfig::load_from_file(&config_path)?;
     let mut combined = config.collections;
     let mut existing_ids: std::collections::HashSet<String> =
         combined.iter().map(|c| c.id.clone()).collect();
@@ -1687,7 +1772,13 @@ fn open_game_folder(app: AppHandle, state: State<'_, AppState>, game_id: String)
         .executable_path
         .as_deref()
         // A RetroArch game can be a file inside an archive: "archive.zip#game.sfc"
-        .map(|path| path.split('#').next().unwrap_or(path))
+        .map(|path| {
+            if game.platform == GamePlatform::Emulator && !Path::new(path).exists() {
+                path.rsplit_once('#').map_or(path, |(archive, _)| archive)
+            } else {
+                path
+            }
+        })
         .and_then(|path| Path::new(path).parent())
         .filter(|dir| dir.is_dir());
     let dir = beside_executable
@@ -1935,6 +2026,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         emulated_sessions: Arc::clone(&emulated_sessions),
         updater_cache: Arc::default(),
         auto_backup_lock: Arc::clone(&auto_backup_lock),
+        config_lock: Arc::new(Mutex::new(())),
         auto_backup_wake: Arc::clone(&auto_backup_wake),
     });
     remove_legacy_sql_mirror(app);
