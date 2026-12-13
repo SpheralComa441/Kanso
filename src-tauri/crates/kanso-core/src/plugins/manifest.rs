@@ -326,7 +326,8 @@ impl PluginManifest {
             version,
             author: text_field(root, "author", 80),
             description: LocalizedText::parse(root.get("description"), 400),
-            homepage: text_field(root, "homepage", 300).filter(|url| url.starts_with("https://")),
+            homepage: text_field(root, "homepage", 300)
+                .filter(|url| super::output::is_safe_link(url)),
             hosts,
             game_details,
             badge: game_details && provided("badge"),
@@ -374,10 +375,27 @@ fn is_identifier(raw: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// Special-use / private DNS suffixes that must never be reachable by plugins.
+const RESERVED_LOCAL_TLDS: &[&str] = &[
+    "localhost",
+    "local",
+    "localdomain",
+    "internal",
+    "lan",
+    "home",
+    "corp",
+    "invalid",
+    "test",
+];
+
 /// A public DNS name: dot-separated labels of letters, digits and dashes, ending in a
-/// non-numeric label. Rules out IP addresses, `localhost`, ports, paths and wildcards.
+/// non-numeric label. Rules out IP addresses, `localhost`, local/internal suffixes, ports,
+/// paths and wildcards.
 pub fn is_valid_host(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
+    let Some(&tld) = labels.last() else {
+        return false;
+    };
     host.len() <= 253
         && labels.len() >= 2
         && labels.iter().all(|label| {
@@ -386,9 +404,11 @@ pub fn is_valid_host(host: &str) -> bool {
                 && !label.starts_with('-')
                 && !label.ends_with('-')
         })
-        && labels
-            .last()
-            .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_lowercase()))
+        && tld.len() >= 2
+        && tld.bytes().all(|b| b.is_ascii_lowercase())
+        && !RESERVED_LOCAL_TLDS.contains(&tld)
+        && host != "home.arpa"
+        && !host.ends_with(".home.arpa")
 }
 
 #[cfg(test)]
@@ -512,5 +532,32 @@ mod tests {
         assert_eq!(manifest.hosts, ["api.example.org"]);
         assert_eq!(manifest.commands.len(), 1);
         assert_eq!(manifest.settings.len(), 4, "one setting of each type");
+    }
+
+    #[test]
+    fn rejects_local_hosts_and_unsafe_homepage_urls() {
+        for bad_host in [
+            "api.localhost",
+            "printer.local",
+            "router.lan",
+            "nas.home.arpa",
+            "home.arpa",
+            "service.internal",
+            "dev.localdomain",
+            "corp.corp",
+            "foo.home",
+            "bar.invalid",
+            "baz.test",
+        ] {
+            assert!(!is_valid_host(bad_host), "{bad_host} must be rejected");
+        }
+        assert!(is_valid_host("api.example.org"));
+
+        let bad_home = PluginManifest::parse(
+            r#"{"kansoPlugin": 1, "id": "demo", "name": "Demo", "version": "1.0",
+                "homepage": "https://127.0.0.1/admin", "provides": {"home": true}}"#,
+        )
+        .expect("manifest still parses");
+        assert_eq!(bad_home.homepage, None);
     }
 }

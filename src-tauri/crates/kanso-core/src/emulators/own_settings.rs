@@ -295,7 +295,7 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
             let marker = exe_dir.join("installed.txt");
             let memstick = if marker.is_file() {
                 let written = fs::read_to_string(&marker).unwrap_or_default();
-                let written = written.trim().trim_start_matches('\u{feff}');
+                let written = written.trim_start_matches('\u{feff}').trim();
                 if written.is_empty() {
                     places.first_documents("PPSSPP")
                 } else {

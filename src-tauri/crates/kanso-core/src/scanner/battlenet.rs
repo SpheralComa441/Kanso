@@ -113,22 +113,20 @@ pub fn scan_battlenet_from_entries(entries: &[RawUninstallEntry]) -> SourceScanO
         }
 
         let dir_key = normalize_dir_key(install_location);
-        if !seen_install_dirs.insert(dir_key) {
-            continue;
-        }
-
-        let exe_path = find_battlenet_main_executable(&install_path, display_name)
-            .map(|p| p.to_string_lossy().to_string());
-
         let raw_key = if !entry.subkey_name.trim().is_empty() {
             entry.subkey_name.trim()
         } else {
             display_name
         };
         let id = format!("battlenet:{}", slugify_key(raw_key));
-        if !seen_ids.insert(id.clone()) {
+        if seen_install_dirs.contains(&dir_key) || seen_ids.contains(&id) {
             continue;
         }
+        seen_install_dirs.insert(dir_key);
+        seen_ids.insert(id.clone());
+
+        let exe_path = find_battlenet_main_executable(&install_path, display_name)
+            .map(|p| p.to_string_lossy().to_string());
 
         let mut game = DetectedGame::new_detected(
             id,

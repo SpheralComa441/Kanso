@@ -89,7 +89,7 @@ pub(crate) struct AppState {
     /// Cached release check and in-flight state for in-app updates.
     pub(crate) updater_cache: Arc<updater::UpdaterCache>,
     /// Serializes manual and background automatic snapshot file writes without holding `db`.
-    auto_backup_lock: Arc<Mutex<()>>,
+    pub(crate) auto_backup_lock: Arc<Mutex<()>>,
     /// Serializes `config.json` read-modify-write sequences (always acquired before `db`).
     pub(crate) config_lock: Arc<Mutex<()>>,
     /// Bumped when `auto_backup` settings change so the background worker wakes immediately.
@@ -185,14 +185,14 @@ fn save_settings(
         (before, saved, orphaned_ids, folders_or_exes_changed)
     };
     if folders_or_exes_changed {
-        if let Ok(mut dlss) = state.dlss_cache.lock() {
-            dlss.games = None;
-        }
+        dlss::invalidate_games(&state.dlss_cache);
     }
     if !orphaned_ids.is_empty() {
         let _ = app.emit(GAMES_REMOVED_EVENT, &orphaned_ids);
     }
-    let (had_game_pass, listed_catalog) = (before.has_game_pass, before.game_pass_catalog);
+    let before_bnet_gp = before.has_game_pass && !before.is_scanner_disabled("Battle.net");
+    let saved_bnet_gp = saved.has_game_pass && !saved.is_scanner_disabled("Battle.net");
+    let listed_catalog = before.game_pass_catalog;
     let before_lang = before.lang().unwrap_or(FALLBACK_LANGUAGE);
     let saved_lang = saved.lang().unwrap_or(FALLBACK_LANGUAGE);
     apply_language(&app, saved_lang);
@@ -210,11 +210,11 @@ fn save_settings(
             let _ = app.emit(GAMES_UPDATED_EVENT, &translated);
         }
     }
-    if saved.has_game_pass != had_game_pass {
-        accounts::apply_game_pass(&app, &state.db, saved.has_game_pass);
+    if saved_bnet_gp != before_bnet_gp {
+        accounts::apply_game_pass(&app, &state.db, saved_bnet_gp);
     }
     if saved.game_pass_catalog != listed_catalog {
-        gamepass::apply_setting(&app, &state.db, saved.game_pass_catalog);
+        gamepass::apply_setting(&app, &state.db, &state.config_lock, saved.game_pass_catalog);
     }
     if saved.emulators != before.emulators {
         if let Ok(mut known) = state.emulators.lock() {
@@ -278,9 +278,7 @@ async fn scan_games(
         if let Ok(mut known) = emulators.lock() {
             *known = Some(found_emulators);
         }
-        if let Ok(mut dlss) = dlss_cache.lock() {
-            dlss.games = None;
-        }
+        dlss::invalidate_games(&dlss_cache);
 
         let steam_root = if config.is_scanner_disabled("steam") {
             None
@@ -522,6 +520,7 @@ async fn sync_library_metadata(
                 break;
             }
             let game_id = game.id.clone();
+            let base_updated_at = game.updated_at;
             let outcome = client.enrich_game_automatically(&mut game, api_key, &covers_dir);
 
             // Write back against the game's current row: favorites, visibility and manual
@@ -534,7 +533,8 @@ async fn sync_library_metadata(
                 let Ok(mut current) = load_single_game_store(&db, &game_id) else {
                     continue;
                 };
-                let committed = current.commit_enriched_game(game, outcome.auto_hidden);
+                let committed =
+                    current.commit_enriched_game_from(game, base_updated_at, outcome.auto_hidden);
                 if let Some(updated) = &committed {
                     let _ = db.upsert_game(updated);
                 }
@@ -582,6 +582,7 @@ async fn complete_game_details(
         let mut game = lock_db(&db)
             .get_game(&game_id)?
             .ok_or_else(|| game_not_found(&game_id))?;
+        let base_updated_at = game.updated_at;
         let client =
             MetadataClient::new().with_language(config.lang().unwrap_or(FALLBACK_LANGUAGE));
         let api_key = config
@@ -596,7 +597,8 @@ async fn complete_game_details(
                 // Language or metadata sync changed while in flight: never write stale data
                 (current.games.remove(0), false)
             } else {
-                match current.commit_enriched_game(game, outcome.auto_hidden) {
+                match current.commit_enriched_game_from(game, base_updated_at, outcome.auto_hidden)
+                {
                     Some(updated) => {
                         db.upsert_game(&updated)?;
                         (updated, true)
@@ -692,6 +694,7 @@ async fn complete_library(app: AppHandle, state: State<'_, AppState>) -> Result<
         return Ok(());
     }
     let db = Arc::clone(&state.db);
+    let config_lock = Arc::clone(&state.config_lock);
     let sync_generation = Arc::clone(&state.sync_generation);
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -708,7 +711,12 @@ async fn complete_library(app: AppHandle, state: State<'_, AppState>) -> Result<
                 });
                 // The Game Pass catalog, where the user asked for it: public, read once a day
                 if !is_stale() && config.game_pass_catalog {
-                    gamepass::sync_catalog(&app, &db, config.lang().unwrap_or(FALLBACK_LANGUAGE));
+                    gamepass::sync_catalog(
+                        &app,
+                        &db,
+                        &config_lock,
+                        config.lang().unwrap_or(FALLBACK_LANGUAGE),
+                    );
                 }
             }
 
@@ -967,9 +975,7 @@ fn add_custom_executable(
                 found.updated_at = now_timestamp_ms();
                 lock_db(&state.db).upsert_game(&found)?;
                 drop(_cfg_guard);
-                if let Ok(mut dlss) = state.dlss_cache.lock() {
-                    dlss.games = None;
-                }
+                dlss::invalidate_games(&state.dlss_cache);
                 let _ = app.emit(GAME_UPDATED_EVENT, found.clone());
                 return Ok(AddCustomExecutableResult {
                     game: found,
@@ -1013,9 +1019,7 @@ fn add_custom_executable(
     game.updated_at = now_timestamp_ms();
     lock_db(&state.db).upsert_game(&game)?;
     drop(_cfg_guard);
-    if let Ok(mut dlss) = state.dlss_cache.lock() {
-        dlss.games = None;
-    }
+    dlss::invalidate_games(&state.dlss_cache);
     let _ = app.emit(GAME_UPDATED_EVENT, game.clone());
 
     Ok(AddCustomExecutableResult {
@@ -1062,9 +1066,7 @@ fn remove_custom_executable(
         db.delete_games(&[game_id.clone()])?;
     }
     drop(_cfg_guard);
-    if let Ok(mut dlss) = state.dlss_cache.lock() {
-        dlss.games = None;
-    }
+    dlss::invalidate_games(&state.dlss_cache);
     let _ = app.emit(GAMES_REMOVED_EVENT, vec![game_id]);
     Ok(saved_config)
 }
@@ -1524,7 +1526,7 @@ async fn import_backup(
     let config_lock = Arc::clone(&state.config_lock);
     let sync_generation = Arc::clone(&state.sync_generation);
     let app_handle = app.clone();
-    let (before, import_report, all_games) = tauri::async_runtime::spawn_blocking(move || {
+    let (before, import_report) = tauri::async_runtime::spawn_blocking(move || {
         let _cfg_guard = config_lock.lock().unwrap_or_else(|p| p.into_inner());
         let before = AppConfig::load_from_file(&config_path).unwrap_or_default();
         let mut db_guard = lock_db(&db);
@@ -1536,31 +1538,32 @@ async fn import_backup(
             &themes_dir,
             active_lang,
         )?;
-        let all_games = db_guard.load_games().unwrap_or_default();
-        Ok::<(AppConfig, BackupImportReport, Vec<DetectedGame>), String>((
-            before,
-            report,
-            all_games,
-        ))
+        Ok::<(AppConfig, BackupImportReport), String>((before, report))
     })
     .await
     .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))??;
 
     let saved_lang = import_report.config.lang().unwrap_or(FALLBACK_LANGUAGE);
     apply_language(&app_handle, saved_lang);
-    if let Ok(mut dlss) = state.dlss_cache.lock() {
-        dlss.games = None;
-    }
+    dlss::invalidate_games(&state.dlss_cache);
     if import_report.config.emulators != before.emulators {
         if let Ok(mut known) = state.emulators.lock() {
             *known = None;
         }
     }
-    if import_report.config.has_game_pass != before.has_game_pass {
-        accounts::apply_game_pass(&app_handle, &state.db, import_report.config.has_game_pass);
+    let before_bnet_gp = before.has_game_pass && !before.is_scanner_disabled("Battle.net");
+    let imported_bnet_gp =
+        import_report.config.has_game_pass && !import_report.config.is_scanner_disabled("Battle.net");
+    if imported_bnet_gp != before_bnet_gp {
+        accounts::apply_game_pass(&app_handle, &state.db, imported_bnet_gp);
     }
     if import_report.config.game_pass_catalog != before.game_pass_catalog {
-        gamepass::apply_setting(&app_handle, &state.db, import_report.config.game_pass_catalog);
+        gamepass::apply_setting(
+            &app_handle,
+            &state.db,
+            &state.config_lock,
+            import_report.config.game_pass_catalog,
+        );
     }
     if import_report.config.auto_backup != before.auto_backup {
         let (mutex, cvar) = &*state.auto_backup_wake;
@@ -1573,6 +1576,7 @@ async fn import_backup(
     if import_report.config.plugins != before.plugins {
         plugins::sync_libraries_in_background(&app_handle, &state);
     }
+    let all_games = lock_db(&state.db).load_games().unwrap_or_default();
     if !all_games.is_empty() {
         let _ = app_handle.emit(GAMES_UPDATED_EVENT, &all_games);
     }

@@ -90,6 +90,7 @@ export function AchievementsSection({ game }: { game: DetectedGame }) {
   const [isOpen, setIsOpen] = useState(false);
   const [details, setDetails] = useState<GameAchievements | null | "loading">(null);
   const total = game.achievementsTotal ?? 0;
+  const hasAchievements = total > 0;
   const unlocked = Math.min(game.achievementsUnlocked ?? 0, total);
   const gameRef = useRef(game);
   gameRef.current = game;
@@ -97,7 +98,7 @@ export function AchievementsSection({ game }: { game: DetectedGame }) {
   // Another game: its own list, closed to the latest unlocked again
   useEffect(() => {
     setIsOpen(false);
-    if (total <= 0) {
+    if (!hasAchievements) {
       setDetails(null);
       return;
     }
@@ -112,9 +113,9 @@ export function AchievementsSection({ game }: { game: DetectedGame }) {
     };
     // The list belongs to the game, not to each update of its counts
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game.id]);
+  }, [game.id, hasAchievements]);
 
-  if (total <= 0) return null;
+  if (!hasAchievements) return null;
 
   const percent = Math.round((unlocked / total) * 100);
   const loaded = details !== null && details !== "loading" ? details : null;
@@ -224,12 +225,15 @@ export function usePluginPanels(game: DetectedGame, plugins: PluginInfo[]): Plug
   gameRef.current = game;
   const gameId = game.id;
   const pluginIds = plugins.map((plugin) => plugin.id).join("\n");
-  // Which answers still belong on screen: those of this game and of these plugins
+  // Which answers still belong on screen: those of this game/language and the latest request per plugin
   const loadRef = useRef(0);
+  const ticketsRef = useRef<Record<string, number>>({});
 
   const load = (plugin: PluginInfo, force: boolean, generation: number) => {
+    const ticket = (ticketsRef.current[plugin.id] ?? 0) + 1;
+    ticketsRef.current[plugin.id] = ticket;
     const settle = (answer: GameDataAnswer) => {
-      if (loadRef.current === generation) {
+      if (loadRef.current === generation && ticketsRef.current[plugin.id] === ticket) {
         setStates((current) => ({ ...current, [plugin.id]: { phase: "done", answer } }));
       }
     };
@@ -252,6 +256,7 @@ export function usePluginPanels(game: DetectedGame, plugins: PluginInfo[]): Plug
   useEffect(() => {
     const generation = loadRef.current + 1;
     loadRef.current = generation;
+    ticketsRef.current = {};
     setStates({});
     for (const plugin of plugins) load(plugin, false, generation);
     // `game`, `plugins` and `t` change identity on every library update; ids and language matter

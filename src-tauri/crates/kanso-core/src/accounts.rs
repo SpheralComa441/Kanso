@@ -192,10 +192,7 @@ impl AccountStore {
         }
         let serialized = serde_json::to_string_pretty(accounts).map_err(|e| e.to_string())?;
         // A sibling file renamed over the target: a crash mid-write cannot lose a session
-        let tmp_path = self.path.with_extension("json.tmp");
-        fs::write(&tmp_path, serialized)
-            .and_then(|()| fs::rename(&tmp_path, &self.path))
-            .map_err(save_error)
+        crate::models::write_bytes_atomic(&self.path, serialized.as_bytes()).map_err(save_error)
     }
 
     /// The account signed in to `platform`, when there is one whose session can still be used
@@ -262,6 +259,26 @@ impl AccountStore {
             None => return Ok(()),
         }
         self.write_unlocked(&accounts)
+    }
+
+    /// Like [`Self::mark_session_refused`], but only if the stored account is still the exact
+    /// session (`expected_connected_at`) that failed, so a slow background sync cannot invalidate
+    /// a fresh sign-in.
+    pub fn mark_session_refused_if_same_session(
+        &self,
+        platform: &str,
+        expected_connected_at: u64,
+    ) -> Result<bool, String> {
+        let _guard = lock_accounts_file();
+        let mut accounts = self.read_unlocked();
+        match accounts.get_mut(platform) {
+            Some(stored) if stored.connected_at == expected_connected_at => {
+                stored.token.clear();
+            }
+            _ => return Ok(false),
+        }
+        self.write_unlocked(&accounts)?;
+        Ok(true)
     }
 
     /// Signs out: nothing about the account is kept.

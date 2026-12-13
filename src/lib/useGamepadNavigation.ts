@@ -170,7 +170,12 @@ export function useGamepadNavigation({
             active.dispatchEvent(
               new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
             );
-          } else if (active && isVisible(active)) {
+          } else if (
+            active &&
+            active !== document.body &&
+            active !== document.documentElement &&
+            isVisible(active)
+          ) {
             active.click();
           } else {
             const first = findSpatialNext(null, "down");

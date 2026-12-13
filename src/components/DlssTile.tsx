@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, Download, FileUp, Gamepad2, RotateCcw } from "lucide-react";
 import { useI18n } from "../i18n";
 import { dlssRestore, dlssUpdate, gameDlss, pickDlssLibrary } from "../lib/backend";
@@ -24,11 +24,14 @@ export function DlssTile({ game, tile = false }: { game: DetectedGame; tile?: bo
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
+  const activeGameIdRef = useRef(game.id);
+  activeGameIdRef.current = game.id;
 
   useEffect(() => {
     let current = true;
     setLibraries([]);
     setChoosing(false);
+    setBusy(false);
     setMessage(null);
     // Nothing to look at for a game with no folder on this PC: an emulated one, a plugin's
     if (game.isInstalled && game.platform !== "emulator" && game.platform !== "plugin") {
@@ -60,18 +63,23 @@ export function DlssTile({ game, tile = false }: { game: DetectedGame; tile?: bo
     if (!status) void loadDlssStatus().catch(() => {});
   };
   const apply = async (work: () => Promise<{ changed: number; libraries: DlssLibrary[] }>, done: "dlss.updated" | "dlss.restored") => {
+    const targetGame = game;
     setBusy(true);
     setMessage(null);
     try {
       const change = await work();
+      noteDlssChange(targetGame, change.libraries);
+      if (activeGameIdRef.current !== targetGame.id) return;
       setLibraries(change.libraries);
-      noteDlssChange(game, change.libraries);
       setChoosing(false);
       setMessage({ text: t(done, { count: change.changed }), failed: false });
     } catch (err) {
+      if (activeGameIdRef.current !== targetGame.id) return;
       setMessage({ text: typeof err === "string" ? err : t("dlss.failed"), failed: true });
     } finally {
-      setBusy(false);
+      if (activeGameIdRef.current === targetGame.id) {
+        setBusy(false);
+      }
     }
   };
   const update = (source: DlssSource) => apply(() => dlssUpdate(game, source), "dlss.updated");

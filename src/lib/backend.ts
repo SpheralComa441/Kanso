@@ -144,8 +144,7 @@ export const DEFAULT_EXPORT_COLUMNS = [
 ] as const;
 
 function isUncPath(path: string): boolean {
-  const t = path.trim();
-  return t.startsWith("\\\\") || t.startsWith("//");
+  return /^[\\/]{2}/.test(path.trim());
 }
 
 export function isAbsoluteLocalPath(path: string): boolean {
@@ -491,13 +490,14 @@ const CANONICAL_PLATFORMS: Record<string, string> = {
   emulator: "emulator",
 };
 
-function canonicalPlatformId(raw: string): string {
+function canonicalPlatformId(raw: string): string | null {
   const trimmed = raw.trim();
   const lower = trimmed.toLowerCase();
   if (lower.startsWith("plugin:")) {
-    return `plugin:${trimmed.slice(7).trim()}`;
+    const id = trimmed.slice(7).trim();
+    return id ? `plugin:${id}` : null;
   }
-  return CANONICAL_PLATFORMS[lower] ?? trimmed;
+  return CANONICAL_PLATFORMS[lower] ?? null;
 }
 
 export function withCollections(raw: unknown): CustomCollection[] {
@@ -563,8 +563,12 @@ export function withCollections(raw: unknown): CustomCollection[] {
       query: typeof entry.query === "string" ? entry.query.trim().slice(0, 80) : "",
       sort,
       matchMode,
-      platforms: sanitizeStringArray(entry.platforms, 64, 24).map(canonicalPlatformId),
-      excludePlatforms: sanitizeStringArray(entry.excludePlatforms, 64, 24).map(canonicalPlatformId),
+      platforms: sanitizeStringArray(entry.platforms, 64, 24)
+        .map(canonicalPlatformId)
+        .filter((p): p is string => p !== null),
+      excludePlatforms: sanitizeStringArray(entry.excludePlatforms, 64, 24)
+        .map(canonicalPlatformId)
+        .filter((p): p is string => p !== null),
       genres: sanitizeStringArray(entry.genres, 40, 24),
       genresMode,
       tags: sanitizeStringArray(entry.tags, 60, 24),
@@ -2036,6 +2040,7 @@ function pickJsonTextInBrowser(): Promise<string | null> {
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".json,application/json";
+    input.oncancel = () => resolve(null);
     input.onchange = () => {
       const file = input.files?.[0];
       if (!file) {

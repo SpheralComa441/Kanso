@@ -48,7 +48,7 @@ pub fn path_key(path: &str) -> String {
 
 /// `true` for a filesystem root (`/`, `C:`), which can never identify a single game.
 fn is_root_key(key: &str) -> bool {
-    key.is_empty() || (key.len() == 2 && key.ends_with(':'))
+    key.is_empty() || key == "/" || (key.len() == 2 && key.ends_with(':'))
 }
 
 #[derive(Debug, Clone)]

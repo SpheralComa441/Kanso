@@ -306,6 +306,9 @@ interface ShellProps {
 
 function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const { t, lang, plural } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const commandSeqRef = useRef(0);
   const [report, setReport] = useState<ScanReport>({ games: [], warnings: [] });
   const [isScanning, setIsScanning] = useState(true);
   const [isSyncingMetadata, setIsSyncingMetadata] = useState(false);
@@ -322,6 +325,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const openSettings = (section: SettingsSection | null = null) => {
     if (themeEditorBase) return;
     setIsPaletteOpen(false);
+    setDetailGameId(null);
+    setEditingGameId(null);
+    commandSeqRef.current += 1;
+    setCommandRun(null);
     setCollectionModalState(null);
     setIsExportModalOpen(false);
     setIsAddExeModalOpen(false);
@@ -332,6 +339,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const openAddExeModal = () => {
     if (themeEditorBase) return;
     setIsPaletteOpen(false);
+    setDetailGameId(null);
+    setEditingGameId(null);
+    commandSeqRef.current += 1;
+    setCommandRun(null);
     setIsSettingsOpen(false);
     setCollectionModalState(null);
     setIsExportModalOpen(false);
@@ -351,6 +362,11 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const [emulatorsRead, setEmulatorsRead] = useState(false);
   /** The emulator whose page is open in the Emulators section. */
   const [openEmulatorId, setOpenEmulatorId] = useState<string | null>(null);
+  useEffect(() => {
+    if (emulatorsRead && openEmulatorId && !emulators.some((e) => e.id === openEmulatorId)) {
+      setOpenEmulatorId(null);
+    }
+  }, [emulatorsRead, emulators, openEmulatorId]);
   const [filters, setFilters] = useState<LibraryFilters>(EMPTY_FILTERS);
   const [librarySort, setLibrarySort] = useState<LibrarySort>("title");
   const [activeCollectionId, setActiveCollectionId] = useState<string | null>(null);
@@ -465,14 +481,13 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               ? err
               : err instanceof Error
                 ? err.message
-                : t("update.failed")
+                : tRef.current("update.failed")
           );
         }
       } finally {
         setIsCheckingUpdate(false);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [config.skippedUpdateVersion]
   );
 
@@ -670,6 +685,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
 
   const startCommand = useCallback(
     async (command: Pick<PluginCommandRun, "pluginId" | "commandId" | "title">) => {
+      const seq = (commandSeqRef.current += 1);
       setCommandRun((previous) => ({
         ...command,
         // Running the same command again keeps its last answer on screen meanwhile
@@ -682,17 +698,18 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       }));
       try {
         const view = await runPluginCommand(command.pluginId, command.commandId);
+        if (seq !== commandSeqRef.current) return;
         setCommandRun((current) =>
           current && current.isRunning ? { ...current, view, isRunning: false } : current
         );
       } catch (err) {
-        const error = typeof err === "string" ? err : t("plugins.actionError");
+        if (seq !== commandSeqRef.current) return;
+        const error = typeof err === "string" ? err : tRef.current("plugins.actionError");
         setCommandRun((current) =>
           current && current.isRunning ? { ...current, error, isRunning: false } : current
         );
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
 
@@ -707,6 +724,17 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       return { ...prev, games: sortGamesByTitle(nextGames) };
     });
   }, []);
+
+  /** Patches specific fields on an existing raw `report.games` entry without clobbering unmerged genres. */
+  const patchSingleGameInState = useCallback(
+    (gameId: string, patch: Partial<DetectedGame>) => {
+      setReport((prev) => ({
+        ...prev,
+        games: prev.games.map((g) => (g.id === gameId ? { ...g, ...patch } : g)),
+      }));
+    },
+    []
+  );
 
   /** Games completed in the background, several at a time: one update of the library. */
   const upsertGamesInState = useCallback((updated: DetectedGame[]) => {
@@ -780,13 +808,11 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           .finally(() => setEmulatorsRead(true));
         void runMetadataSync(userRequested);
       } catch (err) {
-        setStatusMessage(typeof err === "string" ? err : t("app.scanError"));
+        setStatusMessage(typeof err === "string" ? err : tRef.current("app.scanError"));
       } finally {
         setIsScanning(false);
       }
     },
-    // `t` changes with the language; a language switch must not trigger a rescan
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [runMetadataSync]
   );
 
@@ -813,28 +839,44 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   useEffect(() => {
     if (!settingsLoaded) return;
     let mounted = true;
-    let unlistenFn: (() => void) | null = null;
-    let unlistenBatchFn: (() => void) | null = null;
-    let unlistenRemovalsFn: (() => void) | null = null;
+    const unlisteners: (() => void)[] = [];
 
     (async () => {
-      unlistenFn = await subscribeToGameUpdates((updated) => {
+      const stopSingle = await subscribeToGameUpdates((updated) => {
         if (mounted) upsertSingleGameInState(updated);
       });
-      unlistenBatchFn = await subscribeToGameBatchUpdates((updated) => {
+      if (!mounted) {
+        stopSingle();
+        return;
+      }
+      unlisteners.push(stopSingle);
+
+      const stopBatch = await subscribeToGameBatchUpdates((updated) => {
         if (mounted) upsertGamesInState(updated);
       });
-      unlistenRemovalsFn = await subscribeToGameRemovals((ids) => {
+      if (!mounted) {
+        stopBatch();
+        return;
+      }
+      unlisteners.push(stopBatch);
+
+      const stopRemovals = await subscribeToGameRemovals((ids) => {
         if (mounted) removeGamesFromState(ids);
       });
+      if (!mounted) {
+        stopRemovals();
+        return;
+      }
+      unlisteners.push(stopRemovals);
+
       if (mounted) await performScan(false);
-    })();
+    })().catch(() => {});
 
     return () => {
       mounted = false;
-      if (unlistenFn) unlistenFn();
-      if (unlistenBatchFn) unlistenBatchFn();
-      if (unlistenRemovalsFn) unlistenRemovalsFn();
+      while (unlisteners.length > 0) {
+        unlisteners.pop()?.();
+      }
     };
   }, [settingsLoaded, performScan, upsertSingleGameInState, upsertGamesInState, removeGamesFromState]);
 
@@ -956,36 +998,39 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   };
 
   const handleToggleFavorite = async (game: DetectedGame) => {
-    const nextValue = !game.isFavorite;
+    const prevValue = game.isFavorite;
+    const nextValue = !prevValue;
     // Optimistic: the star reacts instantly, then the backend confirms
-    upsertSingleGameInState({ ...game, isFavorite: nextValue });
+    patchSingleGameInState(game.id, { isFavorite: nextValue });
     try {
       upsertSingleGameInState(await setGameFavorite(game.id, nextValue));
     } catch (err) {
-      upsertSingleGameInState(game);
+      patchSingleGameInState(game.id, { isFavorite: prevValue });
       setStatusMessage(typeof err === "string" ? err : t("app.favError"));
     }
   };
 
   const handleToggleHidden = async (game: DetectedGame) => {
-    const nextValue = !game.isHidden;
-    upsertSingleGameInState({ ...game, isHidden: nextValue });
+    const prevValue = game.isHidden;
+    const nextValue = !prevValue;
+    patchSingleGameInState(game.id, { isHidden: nextValue });
     // The game leaves the view it was opened from
     setDetailGameId(null);
     try {
       upsertSingleGameInState(await setGameHidden(game.id, nextValue));
     } catch (err) {
-      upsertSingleGameInState(game);
+      patchSingleGameInState(game.id, { isHidden: prevValue });
       setStatusMessage(typeof err === "string" ? err : t("app.hideError"));
     }
   };
 
   const handleSetStatus = async (game: DetectedGame, status: GameStatus | null) => {
-    upsertSingleGameInState({ ...game, status });
+    const prevStatus = game.status;
+    patchSingleGameInState(game.id, { status });
     try {
       upsertSingleGameInState(await setGameStatus(game.id, status));
     } catch (err) {
-      upsertSingleGameInState(game);
+      patchSingleGameInState(game.id, { status: prevStatus });
       setStatusMessage(typeof err === "string" ? err : t("app.statusError"));
     }
   };
@@ -1001,12 +1046,12 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
 
   /** Personal notes written on a game's sheet without freezing automatic metadata sync. */
   const handleSetNotes = async (game: DetectedGame, notes: string | null) => {
-    const previous = game;
-    upsertSingleGameInState({ ...game, notes });
+    const prevNotes = game.notes;
+    patchSingleGameInState(game.id, { notes });
     try {
       upsertSingleGameInState(await setGameNotes(game.id, notes));
     } catch (err) {
-      upsertSingleGameInState(previous);
+      patchSingleGameInState(game.id, { notes: prevNotes });
       setStatusMessage(typeof err === "string" ? err : t("app.statusError"));
     }
   };
@@ -1037,6 +1082,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   };
 
   const changeFilters = (next: LibraryFilters) => {
+    if (
+      activeCollection &&
+      !hasAdvancedCollectionRules(activeCollection) &&
+      activeCollection.query &&
+      searchQuery === activeCollection.query
+    ) {
+      setSearchQuery("");
+    }
     setActiveCollectionId(null);
     setIsSavingCollection(false);
     setFilters(next);
@@ -1045,6 +1098,13 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
 
   const changeSearch = (value: string) => {
     setSearchQuery(value);
+    if (
+      activeCollection &&
+      !hasAdvancedCollectionRules(activeCollection) &&
+      value !== activeCollection.query
+    ) {
+      setActiveCollectionId(null);
+    }
     // The search box searches the library, wherever it is typed from; on an emulator's
     // page it searches that emulator's games
     const onEmulatorPage = mainView === "emulators" && openEmulatorId !== null;
@@ -1102,7 +1162,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   };
 
   const closeDetail = useCallback(() => setDetailGameId(null), []);
-  const closeCommand = useCallback(() => setCommandRun(null), []);
+  const closeCommand = useCallback(() => {
+    commandSeqRef.current += 1;
+    setCommandRun(null);
+  }, []);
   const closeEdit = useCallback(() => setEditingGameId(null), []);
   const closeThemeEditor = useCallback(() => {
     setThemeEditorBase(null);
@@ -1302,6 +1365,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const scope = libraryScope(filters.collection, installedOnly);
   const genres = useMemo(() => summarizeGenres(games, scope, undefined, lang), [games, scope, lang]);
   const tags = useMemo(() => summarizeTags(games, genres, scope, lang), [games, genres, scope, lang]);
+  const allLibraryGenres = useMemo(
+    () => summarizeGenres(allGames, "all", undefined, lang),
+    [allGames, lang]
+  );
+  const allLibraryTags = useMemo(
+    () => summarizeTags(allGames, allLibraryGenres, "all", lang),
+    [allGames, allLibraryGenres, lang]
+  );
   // Where the user stands with a game is about the game, whatever runs it: favorites and
   // statuses count the emulated games too, and choosing either lists them with the others
   const counts = useMemo(() => {
@@ -1647,12 +1718,16 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   // A game that is not on disk arrives with name and cover only: the rest is looked up the
   // first time its sheet is opened (once per language per session, whether or not anything is found)
   const completedIds = useRef(new Set<string>());
+  const detailGameRef = useRef(detailGame);
+  detailGameRef.current = detailGame;
+  const detailGameIdForCompletion = detailGame?.id ?? null;
+  const detailGameInstalled = detailGame?.isInstalled ?? true;
   useEffect(() => {
     completedIds.current.clear();
   }, [lang]);
   useEffect(() => {
-    const game = detailGame;
-    if (!game || game.isInstalled || completedIds.current.has(game.id)) {
+    const game = detailGameRef.current;
+    if (!game || !detailGameIdForCompletion || detailGameInstalled || completedIds.current.has(game.id)) {
       return;
     }
     const lacksDetails = !game.shortDescription && game.genres.length === 0;
@@ -1663,18 +1738,25 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       return;
     }
     let active = true;
-    completedIds.current.add(game.id);
+    let settled = false;
+    const targetId = game.id;
+    completedIds.current.add(targetId);
     completeGameDetails(game)
       .then((updated) => {
+        settled = true;
         if (active) upsertSingleGameInState(updated);
       })
       .catch(() => {
+        settled = true;
         // The sheet simply stays as it is; opening it in a later session tries again
       });
     return () => {
       active = false;
+      if (!settled) {
+        completedIds.current.delete(targetId);
+      }
     };
-  }, [detailGame, lang, upsertSingleGameInState]);
+  }, [detailGameIdForCompletion, detailGameInstalled, lang, upsertSingleGameInState]);
 
   /**
    * Where a genre or tag picked on `game`'s sheet is listed: with "installed only" on, a game
@@ -2249,7 +2331,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
                 onLaunch={handleLaunchGame}
                 onToggleFavorite={handleToggleFavorite}
                 onOpenSettings={() => openSettings("library")}
-                onAddLocalGame={() => setIsAddExeModalOpen(true)}
+                onAddLocalGame={openAddExeModal}
                 badges={badges}
                 runningIds={runningIds}
                 cardInfo={config.cardInfo}
@@ -2520,8 +2602,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             games={games}
             emulatedGames={emulatedGames}
             allGames={allGames}
-            knownGenres={genres}
-            knownTags={tags}
+            knownGenres={allLibraryGenres}
+            knownTags={allLibraryTags}
             existingIds={config.collections.map((c) => c.id)}
             installedOnly={installedOnly}
             isTopmost={!isExportModalOpen && !isAddExeModalOpen && !isPaletteOpen && !isUpdateModalOpen}
@@ -2580,6 +2662,9 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             onClose={() => setIsPaletteOpen(false)}
             onOpenGame={(game) => {
               setIsPaletteOpen(false);
+              setEditingGameId(null);
+              setIsSettingsOpen(false);
+              closeCommand();
               setCollectionModalState(null);
               setIsExportModalOpen(false);
               setIsAddExeModalOpen(false);
@@ -2594,6 +2679,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setDetailGameId(null);
               setEditingGameId(null);
               setIsSettingsOpen(false);
+              closeCommand();
               setCollectionModalState(null);
               setIsExportModalOpen(false);
               setIsAddExeModalOpen(false);
@@ -2604,6 +2690,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setDetailGameId(null);
               setEditingGameId(null);
               setIsSettingsOpen(false);
+              closeCommand();
               setCollectionModalState(null);
               setIsExportModalOpen(false);
               setIsAddExeModalOpen(false);
@@ -2615,6 +2702,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             }}
             onSelectTheme={(theme) => {
               setIsPaletteOpen(false);
+              closeThemeEditor();
               commitInlineConfig({ themeId: theme.id });
             }}
             onCustomizeTheme={() => {
@@ -2622,6 +2710,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setDetailGameId(null);
               setEditingGameId(null);
               setIsSettingsOpen(false);
+              closeCommand();
               setCollectionModalState(null);
               setIsExportModalOpen(false);
               setIsAddExeModalOpen(false);
@@ -2632,6 +2721,12 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             }}
             onRunPluginCommand={(command) => {
               setIsPaletteOpen(false);
+              setDetailGameId(null);
+              setEditingGameId(null);
+              setIsSettingsOpen(false);
+              setCollectionModalState(null);
+              setIsExportModalOpen(false);
+              setIsAddExeModalOpen(false);
               void startCommand(command);
             }}
             onScan={() => {
@@ -2641,6 +2736,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             onOpenSettings={() => openSettings()}
             onOpenExport={() => {
               setIsPaletteOpen(false);
+              setDetailGameId(null);
+              setEditingGameId(null);
+              setIsSettingsOpen(false);
+              closeCommand();
               setCollectionModalState(null);
               setIsAddExeModalOpen(false);
               setIsExportModalOpen(true);

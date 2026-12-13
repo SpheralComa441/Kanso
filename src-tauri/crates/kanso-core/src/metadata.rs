@@ -1376,9 +1376,8 @@ pub struct MetadataClient {
     steam_assets_base_url: String,
     /// Language descriptions, genres and tags are requested in.
     lang: Lang,
-    /// Names of Steam's community tags in `lang`, fetched once on first use (`None` inside:
-    /// the list could not be loaded).
-    tag_names: Arc<OnceLock<Option<HashMap<u64, String>>>>,
+    /// Names of Steam's community tags in `lang`, memoized on first successful fetch.
+    tag_names: Arc<OnceLock<HashMap<u64, String>>>,
     agent: ureq::Agent,
 }
 
@@ -1892,25 +1891,28 @@ impl MetadataClient {
 
     /// Names of Steam's community tags in the client's language, by tag id.
     fn steam_tag_names(&self) -> Option<&HashMap<u64, String>> {
-        self.tag_names
-            .get_or_init(|| {
-                let url = format!(
-                    "{}/tagdata/populartags/{}",
-                    self.steam_store_base_url,
-                    self.lang.steam_language()
-                );
-                let list: Vec<Value> = self.agent.get(&url).call().ok()?.into_json().ok()?;
-                let names: HashMap<u64, String> = list
-                    .iter()
-                    .filter_map(|tag| {
-                        let id = tag.get("tagid")?.as_u64()?;
-                        let name = tag.get("name")?.as_str()?.trim();
-                        (!name.is_empty()).then(|| (id, name.to_string()))
-                    })
-                    .collect();
-                (!names.is_empty()).then_some(names)
+        if let Some(cached) = self.tag_names.get() {
+            return Some(cached);
+        }
+        let url = format!(
+            "{}/tagdata/populartags/{}",
+            self.steam_store_base_url,
+            self.lang.steam_language()
+        );
+        let list: Vec<Value> = self.agent.get(&url).call().ok()?.into_json().ok()?;
+        let names: HashMap<u64, String> = list
+            .iter()
+            .filter_map(|tag| {
+                let id = tag.get("tagid")?.as_u64()?;
+                let name = tag.get("name")?.as_str()?.trim();
+                (!name.is_empty()).then(|| (id, name.to_string()))
             })
-            .as_ref()
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        let _ = self.tag_names.set(names);
+        self.tag_names.get()
     }
 
     /// The community tags Steam users gave an app ("Souls-like", "Party Game", "Co-op", ...),

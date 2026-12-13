@@ -114,6 +114,9 @@ pub(crate) fn spawn_tracker(
                     }
                     (false, seen)
                 } else {
+                    if let Ok(mut pending) = emulated.lock() {
+                        pending.clear();
+                    }
                     (true, BTreeSet::new())
                 };
 

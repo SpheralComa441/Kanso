@@ -70,13 +70,18 @@ interface HeaderProps {
 interface PluginMenuProps {
   commands: PluginCommandEntry[];
   onRun: (command: PluginCommandEntry) => void;
+  overlayOpen: boolean;
 }
 
 /** The Plugins button and the list of commands it opens. */
-function PluginMenu({ commands, onRun }: PluginMenuProps) {
+function PluginMenu({ commands, onRun, overlayOpen }: PluginMenuProps) {
   const { t } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (overlayOpen && isOpen) setIsOpen(false);
+  }, [overlayOpen, isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -378,7 +383,11 @@ export function Header({
           )}
 
           {pluginCommands.length > 0 && (
-            <PluginMenu commands={pluginCommands} onRun={onRunPluginCommand} />
+            <PluginMenu
+              commands={pluginCommands}
+              onRun={onRunPluginCommand}
+              overlayOpen={overlayDepth > 0}
+            />
           )}
 
           <button

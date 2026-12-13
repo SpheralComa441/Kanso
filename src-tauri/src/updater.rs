@@ -172,6 +172,8 @@ pub(crate) async fn install_app_update(
     };
 
     let db = Arc::clone(&state.db);
+    let config_lock = Arc::clone(&state.config_lock);
+    let auto_backup_lock = Arc::clone(&state.auto_backup_lock);
     let app_handle = app.clone();
 
     tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
@@ -208,13 +210,28 @@ pub(crate) async fn install_app_update(
         // Give the webview a brief moment to paint the "installing" state before launching.
         std::thread::sleep(Duration::from_millis(180));
 
+        // Flush active play sessions and tear down sign-in helpers before starting the installer.
         signin_window::close_all(&app_handle);
+        crate::accounts::cancel_store_sign_in_browser();
+        crate::playtime::flush_sessions(&app_handle);
         launch_installer(release.info.installer_kind, &installer_path)?;
 
-        // Installer launched: flush active play sessions, drop the tray icon, ensure no SQLite
-        // write is in flight, and exit immediately so the installer can replace kanso.exe.
-        crate::playtime::flush_sessions(&app_handle);
-        let _ = app_handle.remove_tray_by_id(TRAY_ICON_ID);
+        // Installer launched: remove the tray icon on the main thread, wait for any in-flight
+        // config/backup/SQLite write to finish, and exit immediately so the installer can replace
+        // kanso.exe.
+        let (tray_tx, tray_rx) = std::sync::mpsc::channel();
+        let tray_app = app_handle.clone();
+        if app_handle
+            .run_on_main_thread(move || {
+                let _ = tray_app.remove_tray_by_id(TRAY_ICON_ID);
+                let _ = tray_tx.send(());
+            })
+            .is_ok()
+        {
+            let _ = tray_rx.recv_timeout(Duration::from_millis(500));
+        }
+        let _cfg_lock = config_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _backup_lock = auto_backup_lock.lock().unwrap_or_else(|p| p.into_inner());
         let _db_lock = lock_db(&db);
         std::process::exit(0)
     })

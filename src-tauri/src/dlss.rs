@@ -31,8 +31,18 @@ const LATEST_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 pub(crate) struct DlssMemory {
     latest: Option<(u64, FileVersion)>,
     pub(crate) games: Option<Vec<GameDlss>>,
+    pub(crate) games_generation: u64,
 }
 pub(crate) type DlssCache = Arc<Mutex<DlssMemory>>;
+
+/// Clears the cached DLSS game survey and bumps its generation so an in-flight survey cannot
+/// overwrite newer state.
+pub(crate) fn invalidate_games(cache: &DlssCache) {
+    if let Ok(mut guard) = cache.lock() {
+        guard.games = None;
+        guard.games_generation = guard.games_generation.wrapping_add(1);
+    }
+}
 
 /// A game that carries DLSS, with what it carries.
 #[derive(Debug, Clone, Serialize)]
@@ -196,7 +206,9 @@ fn survey(games: &[DetectedGame]) -> Vec<GameDlss> {
 
 /// After a game's libraries changed, what is remembered about it is brought up to date.
 fn remember_game(cache: &DlssCache, game: &DetectedGame, libraries: &[DlssLibrary]) {
-    if let Some(games) = cache.lock().unwrap_or_else(|p| p.into_inner()).games.as_mut() {
+    let mut guard = cache.lock().unwrap_or_else(|p| p.into_inner());
+    guard.games_generation = guard.games_generation.wrapping_add(1);
+    if let Some(games) = guard.games.as_mut() {
         games.retain(|entry| entry.game_id != game.id);
         if !libraries.is_empty() {
             games.push(GameDlss { game_id: game.id.clone(), title: game.title.clone(), libraries: libraries.to_vec() });
@@ -233,7 +245,10 @@ pub(crate) async fn dlss_status(app: AppHandle, state: State<'_, AppState>, refr
     let online = load_config(&app).dlss_updates;
     let downloads = downloads_dir(&app)?;
     let cache = Arc::clone(&state.dlss_cache);
-    let remembered = cache.lock().unwrap_or_else(|p| p.into_inner()).games.clone().filter(|_| !refresh);
+    let (remembered, start_gen) = {
+        let guard = cache.lock().unwrap_or_else(|p| p.into_inner());
+        (guard.games.clone().filter(|_| !refresh), guard.games_generation)
+    };
     let library = if remembered.is_none() { lock_db(&state.db).load_games()? } else { Vec::new() };
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -252,7 +267,10 @@ pub(crate) async fn dlss_status(app: AppHandle, state: State<'_, AppState>, refr
             }
         };
         if surveyed_fresh {
-            cache.lock().unwrap_or_else(|p| p.into_inner()).games = Some(games.clone());
+            let mut guard = cache.lock().unwrap_or_else(|p| p.into_inner());
+            if guard.games_generation == start_gen {
+                guard.games = Some(games.clone());
+            }
         }
         status(&cache, &downloads, online, refresh, games)
     })
@@ -399,7 +417,11 @@ pub(crate) async fn dlss_restore(state: State<'_, AppState>, game_id: String) ->
     tauri::async_runtime::spawn_blocking(move || {
         let changed = match restore(&files_of(&game), None) {
             Ok(changed) => changed,
-            Err(DlssError::Busy(error)) => return Err(format!("{}: {error}", T::DlssBusy.s())),
+            Err(DlssError::Busy(error)) => {
+                let libraries = summarize(&files_of(&game));
+                remember_game(&cache, &game, &libraries);
+                return Err(format!("{}: {error}", T::DlssBusy.s()));
+            }
             Err(_) => 0,
         };
         let libraries = summarize(&files_of(&game));

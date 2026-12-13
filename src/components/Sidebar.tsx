@@ -15,6 +15,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "../i18n";
 import {
+  canonicalGenreKey,
   EMPTY_FILTERS,
   GAME_STATUSES,
   hasActiveFilters,
@@ -376,10 +377,11 @@ export function Sidebar({
     ...next,
   });
 
+  const activeGenreKey = filters.genre ? canonicalGenreKey(filters.genre) : null;
   // What is selected stays in sight, in a folded list as among the less common tags
   const shownGenres = unfolded.genres
     ? genres
-    : genres.filter((genre) => genre.key === filters.genre);
+    : genres.filter((genre) => genre.key === activeGenreKey);
   const shownTags = !unfolded.tags
     ? tags.filter((tag) => tag.key === filters.tag)
     : showAllTags
@@ -426,7 +428,7 @@ export function Sidebar({
     );
   };
   const genreRow = (genre: GenreSummary) => {
-    const active = inLibrary && filters.genre === genre.key;
+    const active = inLibrary && activeGenreKey === genre.key;
     return (
       <NavRow
         key={genre.key}
@@ -702,7 +704,7 @@ export function Sidebar({
    * the filter off — and goes away with it. (The tags the user hid in Settings stay hidden.)
    */
   const leftOut = (group: NavGroup) => !nav.groups.includes(group);
-  const activeGenre = genres.find((genre) => genre.key === filters.genre);
+  const activeGenre = genres.find((genre) => genre.key === activeGenreKey);
   const activeTag = tags.find((tag) => tag.key === filters.tag);
   const selectedOnly: [NavGroup, string, ReactNode][] = [];
   if (leftOut("status") && filters.status !== null) {

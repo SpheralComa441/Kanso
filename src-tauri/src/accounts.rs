@@ -527,11 +527,11 @@ fn sign_in_with_window(app: &AppHandle, db: &SharedDb, store: &'static Store) ->
     // Who signed in, what keeps the session, and the games of the account
     let (account_id, display_name, kept, games) = match store.platform {
         UBISOFT => {
+            // The window's profile, with the cookies of Ubisoft's page, is not needed after
+            // capture regardless of whether parsing succeeds or fails.
+            signin_window::remove_profile(&data_dir, store.slug);
             let session = UbisoftSession::from_kept(&handed_over)
                 .ok_or_else(|| format!("{}: no session", T::SignInFailed.s()))?;
-            // The session is in `accounts.json` from here on: the window's profile, with
-            // the cookies of Ubisoft's page, is not needed again
-            signin_window::remove_profile(&data_dir, store.slug);
             let games = ubisoft_api().library(&session).map(|library| ubisoft_games(app, db, store, library));
             (session.user_id.clone(), session.name.clone(), session.to_kept(), games)
         }
@@ -541,7 +541,12 @@ fn sign_in_with_window(app: &AppHandle, db: &SharedDb, store: &'static Store) ->
             let api = ea_api();
             let player = match api.player(&handed_over) {
                 Ok(player) => player,
-                Err(error @ (StoreError::Refused(_) | StoreError::Unreachable)) => return Err(store_failure(&error)),
+                Err(error @ (StoreError::Refused(_) | StoreError::Unreachable)) => {
+                    if accounts.load(store.platform).is_none() {
+                        signin_window::remove_profile(&data_dir, store.slug);
+                    }
+                    return Err(store_failure(&error));
+                }
                 // The name is a courtesy: a sign-in does not fail for want of it
                 Err(StoreError::Unexpected(_)) => Default::default(),
             };
@@ -635,18 +640,26 @@ pub(crate) fn sync_store_accounts(app: &AppHandle, db: &SharedDb, on_added: &dyn
     let accounts = AccountStore::new(&data_dir);
     let notes_before = library_notes().clone();
     for store in STORES {
+        let Some(account) = accounts.load(store.platform) else {
+            continue;
+        };
+        let connected_at = account.connected_at;
         let outcome = match store.platform {
-            EPIC => sync_epic_account(&accounts, db, on_added),
-            GOG => sync_gog_account(&accounts, db, on_added),
-            XBOX => sync_xbox_account(&accounts, db, on_added),
-            UBISOFT => sync_ubisoft_account(app, &accounts, db, on_added),
-            _ => sync_window_account(app, &accounts, db, store, on_added),
+            EPIC => sync_epic_account(&accounts, account, db, on_added),
+            GOG => sync_gog_account(&accounts, account, db, on_added),
+            XBOX => sync_xbox_account(&accounts, account, db, on_added),
+            UBISOFT => sync_ubisoft_account(app, &accounts, account, db, on_added),
+            _ => sync_window_account(app, &accounts, account, db, store, on_added),
         };
         match outcome {
             Ok(()) => {}
             Err(StoreError::Refused(_)) => {
-                let _ = accounts.mark_session_refused(store.platform);
-                let _ = app.emit(ACCOUNTS_CHANGED_EVENT, ());
+                if matches!(
+                    accounts.mark_session_refused_if_same_session(store.platform, connected_at),
+                    Ok(true)
+                ) {
+                    let _ = app.emit(ACCOUNTS_CHANGED_EVENT, ());
+                }
             }
             Err(StoreError::Unreachable) => {}
             Err(StoreError::Unexpected(detail)) => eprintln!("Kanso: {}: {detail}", store.name),
@@ -661,12 +674,10 @@ pub(crate) fn sync_store_accounts(app: &AppHandle, db: &SharedDb, on_added: &dyn
 /// library does not know, a few items at a time.
 fn sync_epic_account(
     accounts: &AccountStore,
+    account: StoreAccount,
     db: &SharedDb,
     on_added: &dyn Fn(&[DetectedGame]),
 ) -> Result<(), StoreError> {
-    let Some(account) = accounts.load(EPIC) else {
-        return Ok(());
-    };
     let api = EpicApi::new();
     let session = api.refresh(&account.refresh_token)?;
     // Renewing spent the old token: the new one has to be kept before anything else
@@ -728,12 +739,10 @@ fn sync_epic_account(
 /// GOG: renews the session and reads the account's library, which names every game.
 fn sync_gog_account(
     accounts: &AccountStore,
+    account: StoreAccount,
     db: &SharedDb,
     on_added: &dyn Fn(&[DetectedGame]),
 ) -> Result<(), StoreError> {
-    let Some(account) = accounts.load(GOG) else {
-        return Ok(());
-    };
     let api = GogApi::new();
     let connected_at = account.connected_at;
     let session = api.refresh(&account.refresh_token)?;
@@ -757,12 +766,10 @@ fn sync_gog_account(
 /// account has played.
 fn sync_xbox_account(
     accounts: &AccountStore,
+    account: StoreAccount,
     db: &SharedDb,
     on_added: &dyn Fn(&[DetectedGame]),
 ) -> Result<(), StoreError> {
-    let Some(account) = accounts.load(XBOX) else {
-        return Ok(());
-    };
     let api = xbox_api();
     let connected_at = account.connected_at;
     let session = api.refresh(&account.refresh_token)?;
@@ -788,12 +795,10 @@ fn sync_xbox_account(
 fn sync_ubisoft_account(
     app: &AppHandle,
     accounts: &AccountStore,
+    account: StoreAccount,
     db: &SharedDb,
     on_added: &dyn Fn(&[DetectedGame]),
 ) -> Result<(), StoreError> {
-    let Some(account) = accounts.load(UBISOFT) else {
-        return Ok(());
-    };
     let kept = UbisoftSession::from_kept(&account.refresh_token)
         .ok_or_else(|| StoreError::Refused("the saved session cannot be read".into()))?;
     let api = ubisoft_api();
@@ -827,13 +832,11 @@ fn sync_ubisoft_account(
 fn sync_window_account(
     app: &AppHandle,
     accounts: &AccountStore,
+    account: StoreAccount,
     db: &SharedDb,
     store: &'static Store,
     on_added: &dyn Fn(&[DetectedGame]),
 ) -> Result<(), StoreError> {
-    let Some(account) = accounts.load(store.platform) else {
-        return Ok(());
-    };
     if read_recently(store) {
         return Ok(());
     }

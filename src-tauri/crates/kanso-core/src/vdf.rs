@@ -43,12 +43,14 @@ enum Token {
     CloseBrace,
 }
 
+const MAX_VDF_DEPTH: usize = 64;
+
 /// Parses a Valve KeyValues (`.vdf` / `.acf`) document into a root [`VdfSection`].
 pub fn parse_vdf(input: &str) -> Result<VdfSection, String> {
     let stripped = input.strip_prefix('\u{feff}').unwrap_or(input);
     let tokens = tokenize(stripped)?;
     let mut pos = 0;
-    parse_section_entries(&tokens, &mut pos, false)
+    parse_section_entries(&tokens, &mut pos, false, 0)
 }
 
 fn tokenize(input: &str) -> Result<Vec<Token>, String> {
@@ -150,7 +152,11 @@ fn parse_section_entries(
     tokens: &[Token],
     pos: &mut usize,
     expect_closing_brace: bool,
+    depth: usize,
 ) -> Result<VdfSection, String> {
+    if depth > MAX_VDF_DEPTH {
+        return Err("VDF/ACF section nesting exceeds maximum depth".to_string());
+    }
     let mut entries = Vec::new();
 
     while *pos < tokens.len() {
@@ -182,7 +188,7 @@ fn parse_section_entries(
                     }
                     Token::OpenBrace => {
                         *pos += 1;
-                        let child = parse_section_entries(tokens, pos, true)?;
+                        let child = parse_section_entries(tokens, pos, true, depth + 1)?;
                         entries.push((key, VdfValue::Section(child)));
                     }
                     Token::CloseBrace => {
@@ -230,5 +236,18 @@ mod tests {
         assert_eq!(zero.get_str("path"), Some(r"C:\Program Files (x86)\Steam"));
         let one = libs.get_section("1").expect("entry 1");
         assert_eq!(one.get_str("path"), Some(r"D:\Games\SteamLibrary"));
+    }
+
+    #[test]
+    fn rejects_excessively_nested_sections() {
+        let mut deep = String::new();
+        for _ in 0..80 {
+            deep.push_str("\"a\" { ");
+        }
+        for _ in 0..80 {
+            deep.push_str("} ");
+        }
+        let err = parse_vdf(&deep).expect_err("depth > 64 must fail cleanly");
+        assert!(err.contains("depth"), "{err}");
     }
 }

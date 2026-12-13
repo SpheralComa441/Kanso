@@ -80,7 +80,7 @@ pub(crate) fn identify_emulator(exe_path: String) -> Option<EmulatorIdentity> {
 }
 
 fn spawn(command: &LaunchCommand, profile: Option<&LaunchProfile>) -> Result<(), String> {
-    if !command.program.is_file() {
+    if is_unc_path_str(&command.program.to_string_lossy()) || !command.program.is_file() {
         return Err(format!("{}: {}", T::ExeNotFound.s(), command.program.display()));
     }
     let mut process = Command::new(&command.program);
@@ -191,10 +191,19 @@ pub(crate) fn launch_emulated_game(
                 .iter()
                 .rposition(|arg| arg.contains(file))
                 .unwrap_or(cmd.args.len());
-            let splice_pos = cmd.args[..rom_pos]
+            let mut splice_pos = cmd.args[..rom_pos]
                 .iter()
                 .position(|arg| arg == "--")
                 .unwrap_or(rom_pos);
+            // Never split a flag that takes the ROM path as its argument (e.g. `-e {rom}`,
+            // `-g {rom}`, `-dvd_path {rom}`).
+            if splice_pos == rom_pos
+                && splice_pos > 0
+                && cmd.args[splice_pos - 1].starts_with('-')
+                && !cmd.args[splice_pos - 1].contains('=')
+            {
+                splice_pos -= 1;
+            }
             cmd.args.splice(splice_pos..splice_pos, extra);
         }
     }

@@ -78,6 +78,7 @@ function authToken(path, refresh) {
   const reply = kanso.http.get(SITE + "/" + path + "/init?t=" + Date.now(), { headers: pageHeaders() });
   if (!reply.ok) throw new Error("token request answered " + reply.status);
   const data = reply.json();
+  if (!data || typeof data !== "object") throw new Error("unexpected token response");
   const token = { path: path, at: Date.now(), token: data.token, key: null, value: null };
   Object.keys(data).forEach((name) => {
     const lower = name.toLowerCase();
@@ -132,8 +133,14 @@ function search(title, path, token) {
 
 function findGames(title) {
   let path = searchPath(false);
-  let reply = search(title, path, authToken(path, false));
-  if (!reply.ok) {
+  let reply = null;
+  try {
+    reply = search(title, path, authToken(path, false));
+  } catch (error) {
+    kanso.log("initial search/token failed:", error);
+    reply = null;
+  }
+  if (reply && !reply.ok) {
     // The token may have expired on this endpoint: try refreshing it once before re-scraping bundles
     kanso.log("search answered " + reply.status + ", refreshing token");
     try {
@@ -150,7 +157,8 @@ function findGames(title) {
     reply = search(title, path, authToken(path, true));
   }
   if (!reply.ok) throw new Error("search answered " + reply.status);
-  return reply.json().data || [];
+  const body = reply.json();
+  return (body && Array.isArray(body.data)) ? body.data : [];
 }
 
 // Letters and digits only, so "Baldur's Gate 3" and "Baldurs Gate 3" compare equal.

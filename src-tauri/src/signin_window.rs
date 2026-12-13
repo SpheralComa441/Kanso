@@ -206,7 +206,30 @@ fn read(window: &WebviewWindow, run: &Arc<Run>, url: &Url, script: &'static str,
 /// user; otherwise it stays unseen and only renews a session the profile already holds.
 ///
 /// Waits for the outcome: call it from a background thread, never from the main one.
-static PROFILE_GENERATIONS: Mutex<Option< std::collections::HashMap<String, u64> >> = Mutex::new(None);
+static PROFILE_GENERATIONS: Mutex<Option<std::collections::HashMap<String, u64>>> = Mutex::new(None);
+static ACTIVE_STORES: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+static PROFILE_IO_LOCK: Mutex<()> = Mutex::new(());
+
+struct ActiveStoreGuard(String);
+
+impl Drop for ActiveStoreGuard {
+    fn drop(&mut self) {
+        let mut active = ACTIVE_STORES.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(set) = active.as_mut() {
+            set.remove(&self.0);
+        }
+    }
+}
+
+fn try_claim_store(store: &str) -> Option<ActiveStoreGuard> {
+    let mut active = ACTIVE_STORES.lock().unwrap_or_else(|p| p.into_inner());
+    let set = active.get_or_insert_with(std::collections::HashSet::new);
+    if set.insert(store.to_string()) {
+        Some(ActiveStoreGuard(store.to_string()))
+    } else {
+        None
+    }
+}
 
 fn bump_profile_generation(store: &str) -> u64 {
     let mut map = PROFILE_GENERATIONS.lock().unwrap_or_else(|p| p.into_inner());
@@ -233,6 +256,14 @@ pub(crate) fn run(
     visible: bool,
 ) -> Outcome {
     let label = label_of(store);
+    let Some(_active_guard) = try_claim_store(store) else {
+        if let Some(open) = app.get_webview_window(&label) {
+            if visible && open.is_visible().unwrap_or(false) {
+                let _ = open.set_focus();
+            }
+        }
+        return Outcome::Busy;
+    };
     if let Some(open) = app.get_webview_window(&label) {
         // The user asked again while their sign-in window is open: bring it forward
         if visible && open.is_visible().unwrap_or(false) {
@@ -244,10 +275,13 @@ pub(crate) fn run(
         Ok(start) if may_open(&start) => start,
         _ => return Outcome::Failed("the store's address is not a secure one".into()),
     };
-    bump_profile_generation(store);
     let profile = profile_dir(data_dir, store);
-    if let Err(e) = std::fs::create_dir_all(&profile) {
-        return Outcome::Failed(format!("the browser profile could not be created: {e}"));
+    {
+        let _io_guard = PROFILE_IO_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        bump_profile_generation(store);
+        if let Err(e) = std::fs::create_dir_all(&profile) {
+            return Outcome::Failed(format!("the browser profile could not be created: {e}"));
+        }
     }
 
     let (sender, outcome) = mpsc::channel();
@@ -341,6 +375,9 @@ pub(crate) fn run(
             run_on_close.finish(Outcome::Cancelled);
         }
     });
+    if app.get_webview_window(&label).is_none() {
+        run.finish(Outcome::Cancelled);
+    }
 
     let timeout = if visible { SIGN_IN_TIMEOUT } else { RENEWAL_TIMEOUT };
     let outcome = outcome
@@ -371,16 +408,22 @@ pub(crate) fn close(app: &AppHandle, store: &str) {
 /// closes, so this insists for a while, in the background; if a new sign-in window starts for
 /// the same store meanwhile, its bumped generation stops this cleanup immediately.
 pub(crate) fn remove_profile(data_dir: &Path, store: &str) {
-    let generation = bump_profile_generation(store);
+    let generation = {
+        let _io_guard = PROFILE_IO_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        bump_profile_generation(store)
+    };
     let store_slug = store.to_string();
     let profile = profile_dir(data_dir, store);
     std::thread::spawn(move || {
         for _ in 0..20 {
-            if current_profile_generation(&store_slug) != generation {
-                return;
-            }
-            if !profile.exists() || std::fs::remove_dir_all(&profile).is_ok() {
-                return;
+            {
+                let _io_guard = PROFILE_IO_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+                if current_profile_generation(&store_slug) != generation {
+                    return;
+                }
+                if !profile.exists() || std::fs::remove_dir_all(&profile).is_ok() {
+                    return;
+                }
             }
             std::thread::sleep(Duration::from_millis(500));
         }

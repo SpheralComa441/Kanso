@@ -151,7 +151,7 @@ export function platformLabel(
       ? t("platform.emulator")
       : source === "plugin"
         ? t("platform.plugin")
-        : PLATFORM_META[source as GamePlatform].label;
+        : (PLATFORM_META[source as GamePlatform]?.label ?? source);
 }
 
 /**

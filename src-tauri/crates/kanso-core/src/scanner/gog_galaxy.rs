@@ -123,13 +123,18 @@ fn read_database(path: &Path) -> rusqlite::Result<Vec<OwnedGame>> {
     for (key, value) in column_pairs(&db, "SELECT releaseKey, minutesInGame FROM GameTimes") {
         *minutes.entry(key).or_default() += value.as_u64().unwrap_or(0);
     }
-    let last_played: HashMap<String, u64> = column_pairs(
+    let mut last_played: HashMap<String, u64> = HashMap::new();
+    for (key, value) in column_pairs(
         &db,
         "SELECT gameReleaseKey, lastPlayedDate FROM LastPlayedDates",
-    )
-    .into_iter()
-    .filter_map(|(key, value)| Some((key, parse_timestamp_ms(value.as_str()?)?)))
-    .collect();
+    ) {
+        if let Some(ts) = value.as_str().and_then(parse_timestamp_ms) {
+            last_played
+                .entry(key)
+                .and_modify(|existing| *existing = (*existing).max(ts))
+                .or_insert(ts);
+        }
+    }
 
     let mut games = Vec::new();
     for key in &owned_keys {

@@ -105,9 +105,11 @@ pub fn scan_rockstar_from_sources(
         }
         let dir_key = normalize_dir_key(install_dir);
         let id = format!("rockstar:{slug}");
-        if !seen_ids.insert(id.clone()) || !seen_dirs.insert(dir_key.clone()) {
+        if seen_ids.contains(&id) || seen_dirs.contains(&dir_key) {
             continue;
         }
+        seen_ids.insert(id.clone());
+        seen_dirs.insert(dir_key.clone());
         let exe = pick_main_executable(install_path, title)
             .map(|p| p.to_string_lossy().to_string());
         let mut game = DetectedGame::new_detected(

@@ -561,7 +561,12 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 /// where the file is, so that what the user did with the game survives rescans.
 fn emulated_game(emulator: &Emulator, file: &str, title: String) -> DetectedGame {
     let key = file.replace('\\', "/").to_lowercase();
-    let folder = Path::new(file.split('#').next().unwrap_or(file))
+    let real_path = if emulator.library == Library::RetroArchPlaylists && !Path::new(file).is_file() {
+        file.rsplit_once('#').map(|(archive, _)| archive).unwrap_or(file)
+    } else {
+        file
+    };
+    let folder = Path::new(real_path)
         .parent()
         .map(|dir| dir.to_string_lossy().into_owned())
         .unwrap_or_default();

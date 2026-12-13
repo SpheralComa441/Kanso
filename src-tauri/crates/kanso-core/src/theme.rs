@@ -1851,25 +1851,14 @@ fn write_theme_atomic(dest: &Path, json: &str) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("{} {}: {e}", T::CannotCreateFolder.s(), parent.display()))?;
     }
-    let tmp = dest.with_extension("json.tmp");
-    let write_res = fs::write(&tmp, json).and_then(|()| match fs::rename(&tmp, dest) {
-        Ok(()) => Ok(()),
-        Err(rename_err) => {
-            if dest.exists() {
-                let _ = fs::remove_file(dest);
-                fs::rename(&tmp, dest).map_err(|_| rename_err)
-            } else {
-                Err(rename_err)
-            }
-        }
-    });
-    if write_res.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    write_res.map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))
+    crate::models::write_bytes_atomic(dest, json.as_bytes())
+        .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))
 }
 
 fn read_theme_file(path: &Path) -> Result<Theme, String> {
+    if crate::models::is_unc_path_str(&path.to_string_lossy()) {
+        return Err(format!("{} {}", T::CannotRead.s(), path.display()));
+    }
     let size = fs::metadata(path)
         .map_err(|e| format!("{} {}: {e}", T::CannotRead.s(), path.display()))?
         .len();
@@ -1942,7 +1931,7 @@ pub fn export_theme_file(theme: &Theme, dest: &Path) -> Result<(), String> {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-    if raw.starts_with(r"\\") || raw.starts_with("//") || !is_json {
+    if crate::models::is_unc_path_str(&raw) || !is_json {
         return Err(format!("{} {}", T::CannotSave.s(), dest.display()));
     }
     let theme = theme.validated()?;

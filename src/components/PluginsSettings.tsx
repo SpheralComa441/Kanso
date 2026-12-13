@@ -183,15 +183,19 @@ export function PluginsSettings({
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
-    void getPluginBatchStatus().then((status) => {
-      if (active) setBatchStatus(status);
-    });
+    void getPluginBatchStatus()
+      .then((status) => {
+        if (active) setBatchStatus(status);
+      })
+      .catch(() => {});
     void watchPluginBatchProgress((status) => {
       if (active) setBatchStatus(status);
-    }).then((stop) => {
-      if (active) unlisten = stop;
-      else stop();
-    });
+    })
+      .then((stop) => {
+        if (active) unlisten = stop;
+        else stop();
+      })
+      .catch(() => {});
     return () => {
       active = false;
       unlisten?.();

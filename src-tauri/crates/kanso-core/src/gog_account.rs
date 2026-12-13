@@ -153,11 +153,9 @@ impl GogApi {
                     .to_ascii_lowercase();
                 if kind.contains("html") {
                     use std::io::Read;
-                    let mut snippet = String::new();
-                    let _ = response
-                        .into_reader()
-                        .take(8_192)
-                        .read_to_string(&mut snippet);
+                    let mut raw = Vec::new();
+                    let _ = response.into_reader().take(8_192).read_to_end(&mut raw);
+                    let snippet = String::from_utf8_lossy(&raw);
                     let lower = snippet.to_ascii_lowercase();
                     if lower.contains("log in")
                         || lower.contains("login")

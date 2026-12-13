@@ -314,7 +314,7 @@ export function CommandPalette({
           onScan();
         },
       },
-      ...(onOpenAddExe
+      ...(onOpenAddExe && !settingsDisabled
         ? [
             {
               id: "action:add-exe",
@@ -341,15 +341,19 @@ export function CommandPalette({
             },
           ]
         : []),
-      {
-        id: "action:customize-theme",
-        title: t("palette.actionCustomizeTheme"),
-        icon: <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />,
-        onSelect: () => {
-          onClose();
-          onCustomizeTheme();
-        },
-      },
+      ...(settingsDisabled
+        ? []
+        : [
+            {
+              id: "action:customize-theme",
+              title: t("palette.actionCustomizeTheme"),
+              icon: <SlidersHorizontal className="h-3.5 w-3.5 text-accent" />,
+              onSelect: () => {
+                onClose();
+                onCustomizeTheme();
+              },
+            },
+          ]),
       {
         id: "action:installed-only",
         title: t("palette.actionToggleInstalled"),
@@ -397,8 +401,8 @@ export function CommandPalette({
       });
     }
 
-    // 6. Themes (always searchable; when query is empty, show only if few items or when typed)
-    const allThemes = [...BUILTIN_THEMES, ...userThemes];
+    // 6. Themes (always searchable when not editing a theme)
+    const allThemes = settingsDisabled ? [] : [...BUILTIN_THEMES, ...userThemes];
     for (const theme of allThemes) {
       if (!q && theme.id !== activeThemeId) continue;
       if (q && !matches(theme.name) && !matches(t("palette.themes"))) continue;

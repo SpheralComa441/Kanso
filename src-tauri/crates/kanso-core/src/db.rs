@@ -463,6 +463,29 @@ impl LibraryDb {
         }
     }
 
+    /// Upserts `upsert` and removes `delete` inside a single SQLite transaction.
+    pub fn apply_game_changes(
+        &mut self,
+        upsert: &[DetectedGame],
+        delete: &[String],
+    ) -> Result<(), String> {
+        if upsert.is_empty() && delete.is_empty() {
+            return Ok(());
+        }
+        let db_err = |e: rusqlite::Error| format!("{}: {e}", T::LibraryDbError.s());
+        let tx = self.conn.transaction().map_err(db_err)?;
+        for game in upsert {
+            execute_upsert(&tx, game).map_err(db_err)?;
+        }
+        for id in delete {
+            tx.execute("DELETE FROM games WHERE id = ?1", [id])
+                .map_err(db_err)?;
+            tx.execute("DELETE FROM plugin_cache WHERE game_id = ?1", [id])
+                .map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)
+    }
+
     /// Makes the table contain exactly `games`, atomically: either every change is stored or,
     /// on any failure, the previous library is left untouched.
     pub fn replace_all_games(&mut self, games: &[DetectedGame]) -> Result<(), String> {

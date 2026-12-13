@@ -30,7 +30,9 @@ function steamSummary(appId) {
   );
   const item = ((reply.response || {}).store_items || [])[0];
   const summary = item && item.success === 1 && item.reviews && item.reviews.summary_filtered;
-  return summary && summary.review_count > 0 ? summary : null;
+  return summary && summary.review_count > 0 && typeof summary.percent_positive === "number"
+    ? summary
+    : null;
 }
 
 function metacritic(appId) {
@@ -57,9 +59,10 @@ kanso.plugin({
     const blocks = [];
     const links = [];
     if (summary) {
+      const scoreLabel = summary.review_score_label ? String(summary.review_score_label) : "";
       blocks.push({
         type: "meter",
-        label: kanso.t(TEXT.steam) + " · " + summary.review_score_label,
+        label: scoreLabel ? kanso.t(TEXT.steam) + " · " + scoreLabel : kanso.t(TEXT.steam),
         value: summary.percent_positive,
         max: 100,
         valueLabel: summary.percent_positive + "% " + kanso.t(TEXT.positive) + " · " + grouped(summary.review_count) + " " + kanso.t(TEXT.reviews),
@@ -75,8 +78,15 @@ kanso.plugin({
     }
     blocks.push({ type: "links", items: links });
 
+    const scoreLabel = summary && summary.review_score_label ? String(summary.review_score_label) : "";
     return {
-      badge: summary ? { text: summary.percent_positive + "%", label: kanso.t(TEXT.badgeLabel), tooltip: kanso.t(TEXT.badgeTip) + ": " + summary.review_score_label } : undefined,
+      badge: summary
+        ? {
+            text: summary.percent_positive + "%",
+            label: kanso.t(TEXT.badgeLabel),
+            tooltip: scoreLabel ? kanso.t(TEXT.badgeTip) + ": " + scoreLabel : kanso.t(TEXT.badgeTip),
+          }
+        : undefined,
       sections: [{ title: kanso.t(TEXT.section), blocks }],
     };
   },

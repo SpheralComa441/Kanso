@@ -206,6 +206,7 @@ export function EditGameModal({
   const [exePath, setExePath] = useState(() =>
     game && prefersExecutable(game) ? (game.executablePath ?? "") : ""
   );
+  const [exeDirty, setExeDirty] = useState(false);
   const [launchArgs, setLaunchArgs] = useState("");
   const [profileDrafts, setProfileDrafts] = useState<ProfileDraft[]>(() =>
     toDrafts(game?.launchProfiles)
@@ -236,6 +237,7 @@ export function EditGameModal({
     if (game) {
       setTitle(game.title);
       setExePath(prefersExecutable(game) ? (game.executablePath ?? "") : "");
+      setExeDirty(false);
       setLaunchArgs(game.launchArgs ?? "");
       setProfileDrafts(toDrafts(game.launchProfiles));
       setDefaultProfileId(game.activeLaunchProfile ?? "");
@@ -342,6 +344,7 @@ export function EditGameModal({
       const picked = await pickExecutableFile();
       if (picked) {
         setExePath(picked);
+        setExeDirty(true);
       }
     } catch (err) {
       setFeedbackMsg({
@@ -358,7 +361,7 @@ export function EditGameModal({
     setFeedbackMsg(null);
     try {
       const cleanTopExe = exePath.trim();
-      if (cleanTopExe.startsWith("\\\\") || cleanTopExe.startsWith("//")) {
+      if (/^[\\/]{2}/.test(cleanTopExe)) {
         setFeedbackMsg({ type: "error", text: t("edit.profileUncError") });
         setIsSaving(false);
         return;
@@ -370,12 +373,12 @@ export function EditGameModal({
         if (!cleanName) continue;
         const cleanExe = draft.executablePath.trim();
         const cleanDir = draft.workingDir.trim();
-        if (cleanExe.startsWith("\\\\") || cleanExe.startsWith("//")) {
+        if (/^[\\/]{2}/.test(cleanExe)) {
           setFeedbackMsg({ type: "error", text: t("edit.profileUncError") });
           setIsSaving(false);
           return;
         }
-        if (cleanDir.startsWith("\\\\") || cleanDir.startsWith("//")) {
+        if (/^[\\/]{2}/.test(cleanDir)) {
           setFeedbackMsg({ type: "error", text: t("edit.profileUncError") });
           setIsSaving(false);
           return;
@@ -417,10 +420,15 @@ export function EditGameModal({
         .map((g) => g.trim())
         .filter(Boolean);
 
+      // When the user never touched the executable field on a game without a custom override,
+      // send `null` so the backend preserves its scanner-detected executable without flipping
+      // `customLaunch` on.
+      const submittedExe = !exeDirty && !game.customLaunch ? null : cleanTopExe || null;
+
       const updated = await updateGameDetails({
         id: game.id,
         title: title.trim() || game.title,
-        executablePath: cleanTopExe || null,
+        executablePath: submittedExe,
         shortDescription: description.trim() || null,
         genres: parsedGenres,
         notes,
@@ -725,7 +733,10 @@ export function EditGameModal({
                   id="edit-game-exe-input"
                   type="text"
                   value={exePath}
-                  onChange={(e) => setExePath(e.target.value)}
+                  onChange={(e) => {
+                    setExePath(e.target.value);
+                    setExeDirty(true);
+                  }}
                   placeholder={
                     game.launchUri &&
                     !prefersExecutable({
@@ -925,15 +936,23 @@ export function EditGameModal({
                             <button
                               type="button"
                               onClick={() =>
-                                void pickExecutableFile().then((picked) => {
-                                  if (picked) {
-                                    setProfileDrafts((prev) =>
-                                      prev.map((item, i) =>
-                                        i === idx ? { ...item, executablePath: picked } : item
-                                      )
-                                    );
-                                  }
-                                })
+                                void pickExecutableFile()
+                                  .then((picked) => {
+                                    if (picked) {
+                                      setProfileDrafts((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, executablePath: picked } : item
+                                        )
+                                      );
+                                    }
+                                  })
+                                  .catch((err) =>
+                                    setFeedbackMsg({
+                                      type: "error",
+                                      text:
+                                        typeof err === "string" ? err : t("edit.exePickError"),
+                                    })
+                                  )
                               }
                               title={t("common.browse")}
                               aria-label={t("common.browse")}
@@ -963,8 +982,8 @@ export function EditGameModal({
                             <button
                               type="button"
                               onClick={() =>
-                                void pickDirectoryPath(profile.workingDir || game.installDir).then(
-                                  (picked) => {
+                                void pickDirectoryPath(profile.workingDir || game.installDir)
+                                  .then((picked) => {
                                     if (picked) {
                                       setProfileDrafts((prev) =>
                                         prev.map((item, i) =>
@@ -972,8 +991,14 @@ export function EditGameModal({
                                         )
                                       );
                                     }
-                                  }
-                                )
+                                  })
+                                  .catch((err) =>
+                                    setFeedbackMsg({
+                                      type: "error",
+                                      text:
+                                        typeof err === "string" ? err : t("edit.exePickError"),
+                                    })
+                                  )
                               }
                               title={t("common.browse")}
                               aria-label={t("common.browse")}

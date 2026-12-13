@@ -151,26 +151,9 @@ fn write_backup_file_atomic(dest: &Path, serialized: &str) -> Result<(), String>
             })?;
         }
     }
-    let tmp = dest.with_extension("json.tmp");
-    if let Err(err) = fs::write(&tmp, format!("{serialized}\n")) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("{} {}: {err}", T::CannotSave.s(), dest.display()));
-    }
-    if let Err(first_err) = fs::rename(&tmp, dest) {
-        if dest.exists() {
-            let _ = fs::remove_file(dest);
-            if fs::rename(&tmp, dest).is_ok() {
-                return Ok(());
-            }
-        }
-        let _ = fs::remove_file(&tmp);
-        return Err(format!(
-            "{} {}: {first_err}",
-            T::CannotSave.s(),
-            dest.display()
-        ));
-    }
-    Ok(())
+    let content = format!("{serialized}\n");
+    crate::models::write_bytes_atomic(dest, content.as_bytes())
+        .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))
 }
 
 /// Writes a previously collected [`BackupSnapshotData`] cleanly without holding a DB lock.
@@ -443,28 +426,33 @@ pub fn import_backup_file(
     merged_config.emulators = merged_emulators;
 
     for (plugin_id, local_state) in &local_config.plugins {
-        let entry = merged_config.plugins.entry(plugin_id.clone()).or_default();
-        for (key, value) in &local_state.settings {
-            if !value.trim().is_empty() && !entry.settings.contains_key(key) {
-                entry.settings.insert(key.clone(), value.clone());
+        if let Some(entry) = merged_config.plugins.get_mut(plugin_id) {
+            for (key, value) in &local_state.settings {
+                if !value.trim().is_empty() && !entry.settings.contains_key(key) {
+                    entry.settings.insert(key.clone(), value.clone());
+                }
             }
+        } else {
+            merged_config
+                .plugins
+                .insert(plugin_id.clone(), local_state.clone());
         }
     }
 
-    let mut combined_collections = local_config.collections;
+    let mut combined_collections = sanitize_collections(local_config.collections);
+    let existing_col_count = combined_collections.len();
     let mut existing_col_ids: HashSet<String> =
         combined_collections.iter().map(|c| c.id.clone()).collect();
-    for mut incoming_col in merged_config.collections {
-        if !incoming_col.id.is_empty() && existing_col_ids.contains(&incoming_col.id) {
-            incoming_col.id.clear();
+    for incoming_col in sanitize_collections(merged_config.collections) {
+        if existing_col_ids.insert(incoming_col.id.clone()) {
+            combined_collections.push(incoming_col);
         }
-        if !incoming_col.id.is_empty() {
-            existing_col_ids.insert(incoming_col.id.clone());
-        }
-        combined_collections.push(incoming_col);
     }
     merged_config.collections = sanitize_collections(combined_collections);
-    let collections_imported = merged_config.collections.len();
+    let collections_imported = merged_config
+        .collections
+        .len()
+        .saturating_sub(existing_col_count);
 
     let saved_config = merged_config.save_to_file(config_path)?;
     let target_lang = saved_config.lang().unwrap_or(active_lang);
@@ -570,6 +558,11 @@ pub fn import_backup_file(
             );
             games_imported += 1;
         } else {
+            if !incoming.install_dir.trim().is_empty()
+                && !crate::models::is_absolute_local_path(&incoming.install_dir)
+            {
+                incoming.install_dir.clear();
+            }
             if incoming.platform != GamePlatform::Plugin {
                 let dir_exists = !incoming.install_dir.trim().is_empty()
                     && !is_unc_path_str(&incoming.install_dir)
@@ -941,6 +934,14 @@ mod tests {
         AppConfig {
             steamgriddb_api_key: "bob_local_sgdb".into(),
             custom_folders: vec![r"E:\LocalGames".into()],
+            plugins: BTreeMap::from([(
+                "local-only-plugin".into(),
+                PluginState {
+                    enabled: true,
+                    show_badge: true,
+                    settings: BTreeMap::from([("token".into(), "keep_me".into())]),
+                },
+            )]),
             ..Default::default()
         }
         .save_to_file(&dst_cfg_path)
@@ -974,6 +975,13 @@ mod tests {
         assert_eq!(report.collections_imported, 1);
         assert_eq!(report.config.steamgriddb_api_key, "bob_local_sgdb");
         assert!(report.config.custom_folders.contains(&r"E:\LocalGames".to_string()));
+        let local_plugin = report
+            .config
+            .plugins
+            .get("local-only-plugin")
+            .expect("local-only plugin must stay configured");
+        assert!(local_plugin.enabled, "local-only enabled plugin must not be disabled");
+        assert_eq!(local_plugin.settings.get("token").map(String::as_str), Some("keep_me"));
 
         let restored = dst_db.get_game("steam:620").unwrap().unwrap();
         assert!(restored.is_favorite);
@@ -987,7 +995,7 @@ mod tests {
         // Known custom genre "Rompicapo" normalized to target Lang::En ("Puzzle")
         assert_eq!(restored.custom_genres, ["Co-op serale", "Puzzle"]);
 
-        // Re-importing the exact same backup must not duplicate play sessions
+        // Re-importing the exact same backup must not duplicate play sessions or smart collections
         let second = import_backup_file(
             &backup_file,
             &dst_cfg_path,
@@ -997,6 +1005,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(second.sessions_imported, 0);
+        assert_eq!(second.collections_imported, 0);
+        assert_eq!(second.config.collections.len(), 1);
         assert_eq!(dst_db.load_play_sessions(0).unwrap().len(), 1);
     }
 

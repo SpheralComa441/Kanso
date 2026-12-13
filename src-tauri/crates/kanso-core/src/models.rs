@@ -522,10 +522,45 @@ pub fn sanitize_launch_uri(platform: &GamePlatform, raw: Option<&str>) -> Option
     allowed.then(|| trimmed.to_string())
 }
 
-/// Returns `true` when `path` is a Windows/POSIX UNC network path (`\\server\share` or `//host`).
+/// Returns `true` when `path` is a Windows/POSIX UNC or device path (`\\server\share`,
+/// `//host`, or mixed-slash `\/host` / `/\host` which Windows treats as UNC).
 pub fn is_unc_path_str(path: &str) -> bool {
     let trimmed = path.trim();
-    trimmed.starts_with(r"\\") || trimmed.starts_with("//")
+    let bytes = trimmed.as_bytes();
+    bytes.len() >= 2
+        && matches!(bytes[0], b'\\' | b'/')
+        && matches!(bytes[1], b'\\' | b'/')
+}
+
+/// Atomically writes `bytes` to `dest` via a unique sibling temp file, replacing an existing
+/// destination (including on Windows where `rename` fails over an existing target) and cleaning
+/// up the temp file on any error.
+pub(crate) fn write_bytes_atomic(dest: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+    let seq = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let base_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let tmp = dest.with_file_name(format!("{base_name}.{}.{seq}.tmp", std::process::id()));
+
+    if let Err(err) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(rename_err) = std::fs::rename(&tmp, dest) {
+        if dest.exists() {
+            let _ = std::fs::remove_file(dest);
+            if std::fs::rename(&tmp, dest).is_ok() {
+                return Ok(());
+            }
+        }
+        let _ = std::fs::remove_file(&tmp);
+        return Err(rename_err);
+    }
+    Ok(())
 }
 
 /// Returns whether `path` is an anchored local filesystem path (Windows `C:\...` / `C:/...`
@@ -970,6 +1005,10 @@ mod tests {
         assert!(!is_absolute_local_path("C:relative.exe"));
         assert!(!is_absolute_local_path(r"\\nas\share\game.exe"));
         assert!(!is_absolute_local_path("//nas/share/game.exe"));
+        assert!(!is_absolute_local_path(r"/\nas\share\game.exe"));
+        assert!(!is_absolute_local_path(r"\/nas/share/game.exe"));
+        assert!(is_unc_path_str(r"/\nas\share"));
+        assert!(is_unc_path_str(r"\/nas/share"));
 
         assert_eq!(
             sanitize_launch_uri(&GamePlatform::Plugin, Some("https://play.example.org/app")).as_deref(),

@@ -151,7 +151,7 @@ fn normalized_rom_key(path: Option<&str>) -> Option<String> {
 }
 
 fn is_unc_path(path: &str) -> bool {
-    path.starts_with(r"\\") || path.starts_with("//")
+    crate::models::is_unc_path_str(path)
 }
 
 const MAX_LOCAL_COVER_BYTES: u64 = 20 * 1024 * 1024;
@@ -194,6 +194,11 @@ impl LibraryStore {
         &mut self,
         mut report: ScanReport,
     ) -> (ScanReport, Vec<(String, String)>) {
+        let mut seen_incoming_ids: HashSet<String> = HashSet::new();
+        report
+            .games
+            .retain(|g| seen_incoming_ids.insert(g.id.clone()));
+
         let existing_by_id: HashMap<String, DetectedGame> = self
             .games
             .iter()
@@ -434,11 +439,24 @@ impl LibraryStore {
     /// DLC, ...): that is the only way a sync may change a game's visibility.
     pub fn commit_enriched_game(
         &mut self,
+        enriched: DetectedGame,
+        auto_hide: bool,
+    ) -> Option<DetectedGame> {
+        let base_updated_at = enriched.updated_at;
+        self.commit_enriched_game_from(enriched, base_updated_at, auto_hide)
+    }
+
+    /// Same as [`Self::commit_enriched_game`], comparing `existing.updated_at` against the
+    /// `base_updated_at` snapshot taken *before* `enrich_game_automatically` ran (since
+    /// enrichment advances `enriched.updated_at` when metadata changes).
+    pub fn commit_enriched_game_from(
+        &mut self,
         mut enriched: DetectedGame,
+        base_updated_at: u64,
         auto_hide: bool,
     ) -> Option<DetectedGame> {
         let existing = self.games.iter().find(|g| g.id == enriched.id)?;
-        if (existing.custom_override || existing.updated_at > enriched.updated_at)
+        if (existing.custom_override || existing.updated_at > base_updated_at)
             && !enriched.custom_override
         {
             return None;
@@ -681,15 +699,16 @@ impl LibraryStore {
                 | GamePlatform::Riot
                 | GamePlatform::HoYoPlay
         );
-        let keep_detected_exe = cleaned_exe.is_none()
-            && game.executable_path.is_some()
-            && (direct_exe_store
-                || game.launch_uri.is_none()
-                || game.launch_args.is_some()
-                || !game.launch_profiles.is_empty());
+        // Preserve a scanner-detected executable when the user leaves the field empty (e.g.
+        // editing title/genres on a store game), while allowing an explicit clear when a custom
+        // override (`custom_launch`) was previously set.
+        let keep_detected_exe =
+            cleaned_exe.is_none() && !game.custom_launch && game.executable_path.is_some();
         if !keep_detected_exe {
             if let Some(ref new_exe) = cleaned_exe {
-                if previous_exe.as_ref() != Some(new_exe) || (!direct_exe_store && game.launch_uri.is_some()) {
+                if previous_exe.as_ref() != Some(new_exe)
+                    || (!direct_exe_store && game.launch_uri.is_some())
+                {
                     game.custom_launch = true;
                 }
             } else {
@@ -748,6 +767,10 @@ impl LibraryStore {
         source_image_path: &Path,
         covers_dir: &Path,
     ) -> Result<DetectedGame, String> {
+        if !self.games.iter().any(|g| g.id == game_id) {
+            return Err(format!("{}: {game_id}", T::GameNotFound.s()));
+        }
+
         let raw_source = source_image_path.to_string_lossy();
         if is_unc_path(&raw_source) || !source_image_path.is_file() {
             return Err(format!(

@@ -56,9 +56,11 @@ pub fn scan_amazon_from_sources(
                         }
                         let id = format!("amazon:{id_slug}");
                         let dir_key = normalize_dir_key(&row.install_directory);
-                        if !seen_ids.insert(id.clone()) || !seen_dirs.insert(dir_key) {
+                        if seen_ids.contains(&id) || seen_dirs.contains(&dir_key) {
                             continue;
                         }
+                        seen_ids.insert(id.clone());
+                        seen_dirs.insert(dir_key);
                         let exe = exe_from_fuel_json(install_path)
                             .or_else(|| pick_main_executable(install_path, &row.title))
                             .map(|p| p.to_string_lossy().to_string());

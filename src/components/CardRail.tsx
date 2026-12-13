@@ -72,6 +72,7 @@ export function CardRail({ cards, onPin }: CardRailProps) {
   const [engaged, setEngaged] = useState(false);
   const [paused, setPaused] = useState(false);
 
+  const hasCards = cards.length > 0;
   // How many cards fit side by side, and how wide each one is
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -81,7 +82,7 @@ export function CardRail({ cards, onPin }: CardRailProps) {
     const observer = new ResizeObserver(measure);
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, []);
+  }, [hasCards]);
 
   const rem = typeof document === "undefined" ? 16 : parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const gap = 0.75 * rem;

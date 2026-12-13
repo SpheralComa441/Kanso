@@ -42,26 +42,26 @@ const TEXT = {
 const CONFIDENCE_RANK = {
   inadequate: 0,
   weak: 1,
-  low: 1,
-  good: 2,
-  strong: 3,
+  low: 2,
+  good: 3,
+  strong: 4,
 };
 
 const MIN_CONFIDENCE_RANK = {
   any: 0,
-  low: 1,
-  good: 2,
-  strong: 3,
+  low: 2,
+  good: 3,
+  strong: 4,
 };
 
-function shortTier(raw) {
+function shortTier(raw, compact) {
   const key = String(raw || "").toLowerCase();
   if (key === "platinum") return "Plat";
   if (key === "gold") return "Gold";
-  if (key === "silver") return "Silver";
-  if (key === "bronze") return "Bronze";
-  if (key === "borked") return "Borked";
-  if (key === "native") return "Native";
+  if (key === "silver") return compact ? "Silv" : "Silver";
+  if (key === "bronze") return compact ? "Brnz" : "Bronze";
+  if (key === "borked") return compact ? "Bork" : "Borked";
+  if (key === "native") return compact ? "Nat" : "Native";
   return null;
 }
 
@@ -146,7 +146,9 @@ kanso.plugin({
       });
     }
 
-    const tierShort = summary ? shortTier(summary.tier || summary.bestReportedTier) : null;
+    const rawTier = summary ? (summary.tier || summary.bestReportedTier) : null;
+    const tierShort = rawTier ? shortTier(rawTier, false) : null;
+    const tierCompact = rawTier ? shortTier(rawTier, true) : null;
     const deckBadge =
       deckCategory === 3
         ? "Deck ✓"
@@ -158,7 +160,7 @@ kanso.plugin({
     let badgeText = null;
     if (badgeMode === "tier") badgeText = tierShort;
     else if (badgeMode === "deck") badgeText = deckBadge;
-    else if (tierShort && deckBadge) badgeText = tierShort + " · " + deckBadge;
+    else if (tierCompact && deckBadge) badgeText = tierCompact + " · " + deckBadge;
     else badgeText = tierShort || deckBadge;
 
     const tooltipParts = [];

@@ -103,17 +103,21 @@ pub fn retroarch_games(exe_dir: &Path) -> (Vec<PlaylistGame>, usize) {
             let Some(content) = item.get("path").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()) else {
                 continue;
             };
-            // "archive.zip#game.sfc": the file to look for is the archive
-            let (raw_file, inner) = match content.split_once('#') {
-                Some((archive, entry)) => (archive, Some(entry)),
-                None => (content, None),
+            // "archive.zip#game.sfc": check if the literal path exists first (a folder or file
+            // name itself can contain '#'), otherwise split at the last '#' for archive entries.
+            let full_candidate = retroarch_path(content, exe_dir);
+            let (file, resolved_content) = if full_candidate.is_file() {
+                let s = full_candidate.to_string_lossy().into_owned();
+                (full_candidate, s)
+            } else if let Some((archive, entry)) = content.rsplit_once('#') {
+                let archive_path = retroarch_path(archive, exe_dir);
+                let s = format!("{}#{entry}", archive_path.to_string_lossy());
+                (archive_path, s)
+            } else {
+                let s = full_candidate.to_string_lossy().into_owned();
+                (full_candidate, s)
             };
-            let file = retroarch_path(raw_file, exe_dir);
-            let resolved_content = match inner {
-                Some(entry) => format!("{}#{entry}", file.to_string_lossy()),
-                None => file.to_string_lossy().into_owned(),
-            };
-            if !file.is_file() || !seen.insert(resolved_content.to_lowercase()) {
+            if !file.is_file() || !seen.insert(resolved_content.replace('\\', "/").to_lowercase()) {
                 continue;
             }
             let Some(core) = known(item.get("core_path").and_then(Value::as_str)).or_else(|| default_core.clone()) else {
@@ -142,16 +146,22 @@ pub fn retroarch_games(exe_dir: &Path) -> (Vec<PlaylistGame>, usize) {
 
 /// The core RetroArch's playlists name for `content`, looked up again when the game starts.
 pub fn retroarch_core_for(exe_dir: &Path, content: &str) -> Option<PathBuf> {
-    let resolved = match content.split_once('#') {
-        Some((archive, entry)) => format!("{}#{entry}", retroarch_path(archive, exe_dir).to_string_lossy()),
-        None => retroarch_path(content, exe_dir).to_string_lossy().into_owned(),
+    let full_candidate = retroarch_path(content, exe_dir);
+    let resolved = if full_candidate.is_file() {
+        full_candidate.to_string_lossy().into_owned()
+    } else if let Some((archive, entry)) = content.rsplit_once('#') {
+        format!("{}#{entry}", retroarch_path(archive, exe_dir).to_string_lossy())
+    } else {
+        full_candidate.to_string_lossy().into_owned()
     };
+    let content_key = content.replace('\\', "/").to_lowercase();
+    let resolved_key = resolved.replace('\\', "/").to_lowercase();
     retroarch_games(exe_dir)
         .0
         .into_iter()
         .find(|game| {
-            game.content.eq_ignore_ascii_case(content)
-                || game.content.eq_ignore_ascii_case(&resolved)
+            let k = game.content.replace('\\', "/").to_lowercase();
+            k == content_key || k == resolved_key
         })
         .map(|game| game.core)
 }
@@ -207,7 +217,7 @@ pub fn rpcs3_games(exe_dir: &Path) -> Vec<RomFile> {
     };
 
     let mut games = Vec::new();
-    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::new();
     for line in text.lines() {
         // "BLUS30443: D:/PS3/Demons Souls [BLUS30443]/": a flat map of serial to folder
         let Some((serial, folder)) = line.split_once(": ") else {
@@ -226,7 +236,7 @@ pub fn rpcs3_games(exe_dir: &Path) -> Vec<RomFile> {
         .find(|(eboot, _)| eboot.is_file()) else {
             continue;
         };
-        if !seen.insert(eboot.clone()) {
+        if !seen.insert(eboot.to_string_lossy().replace('\\', "/").to_lowercase()) {
             continue;
         }
         let title = fs::read(&sfo).ok().and_then(|bytes| sfo_title(&bytes)).unwrap_or_else(|| {
@@ -288,7 +298,7 @@ pub fn ps4_games(folders: &[PathBuf]) -> Vec<RomFile> {
             }
             match eboot {
                 Some(eboot) => {
-                    if seen.insert(eboot.to_string_lossy().to_lowercase()) {
+                    if seen.insert(eboot.to_string_lossy().replace('\\', "/").to_lowercase()) {
                         games.push(RomFile { title: game_title(&eboot), path: eboot });
                     }
                 }

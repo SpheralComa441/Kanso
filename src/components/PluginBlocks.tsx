@@ -104,7 +104,10 @@ function Block({ block }: { block: PluginBlock }) {
       );
 
     case "meter": {
-      const percent = Math.max(0, Math.min(100, (block.value / block.max) * 100));
+      const percent =
+        Number.isFinite(block.max) && block.max > 0 && Number.isFinite(block.value)
+          ? Math.max(0, Math.min(100, (block.value / block.max) * 100))
+          : 0;
       return (
         <div className="space-y-1.5">
           <div className="flex items-baseline justify-between gap-3 text-2xs">

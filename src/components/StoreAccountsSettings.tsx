@@ -63,7 +63,7 @@ export function StoreAccountsSettings({ isOpen, onSignedIn }: StoreAccountsSetti
     if (!isOpen) {
       if (browserSignInActiveRef.current) {
         browserSignInActiveRef.current = false;
-        void cancelStoreSignInBrowser();
+        void cancelStoreSignInBrowser().catch(() => {});
       }
       return;
     }
@@ -84,16 +84,18 @@ export function StoreAccountsSettings({ isOpen, onSignedIn }: StoreAccountsSetti
         });
     };
     refresh();
-    void watchStoreAccounts(refresh).then((unlisten) => {
-      if (active) stopWatching = unlisten;
-      else unlisten();
-    });
+    void watchStoreAccounts(refresh)
+      .then((unlisten) => {
+        if (active) stopWatching = unlisten;
+        else unlisten();
+      })
+      .catch(() => {});
     return () => {
       active = false;
       stopWatching?.();
       if (browserSignInActiveRef.current) {
         browserSignInActiveRef.current = false;
-        void cancelStoreSignInBrowser();
+        void cancelStoreSignInBrowser().catch(() => {});
       }
     };
   }, [isOpen]);
@@ -294,7 +296,7 @@ export function StoreAccountsSettings({ isOpen, onSignedIn }: StoreAccountsSetti
                     <button
                       id={`account-cancel-browser-${account.platform}`}
                       type="button"
-                      onClick={() => void cancelStoreSignInBrowser()}
+                      onClick={() => void cancelStoreSignInBrowser().catch(() => {})}
                       className="rounded-lg border border-oled-border px-2.5 py-1.5 text-xs text-zinc-300 transition-colors hover:border-zinc-600 hover:text-zinc-100"
                     >
                       {t("accounts.cancel")}

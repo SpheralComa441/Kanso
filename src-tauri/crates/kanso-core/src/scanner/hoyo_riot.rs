@@ -84,7 +84,7 @@ pub fn find_riot_client_exe_from_file(path: &Path) -> Option<PathBuf> {
         .flatten()
     {
         let trimmed = candidate.trim();
-        if trimmed.is_empty() || trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        if trimmed.is_empty() || crate::models::is_unc_path_str(trimmed) {
             continue;
         }
         let pb = PathBuf::from(trimmed);
@@ -313,9 +313,11 @@ pub fn scan_riot_from_sources(
                     }
                     let dir_key = normalize_dir_key(&install_dir);
                     let id = format!("riot:{}", slugify(&product_lower));
-                    if !seen_ids.insert(id.clone()) || !seen_dirs.insert(dir_key.clone()) {
+                    if seen_ids.contains(&id) || seen_dirs.contains(&dir_key) {
                         continue;
                     }
+                    seen_ids.insert(id.clone());
+                    seen_dirs.insert(dir_key.clone());
                     let (title, version) = uninstall_names
                         .get(&dir_key)
                         .cloned()
@@ -499,9 +501,11 @@ pub fn scan_hoyoplay_from_sources(
             continue;
         }
         let id = format!("hoyoplay:{slug}");
-        if !seen_ids.insert(id.clone()) || !seen_dirs.insert(dir_key) {
+        if seen_ids.contains(&id) || seen_dirs.contains(&dir_key) {
             continue;
         }
+        seen_ids.insert(id.clone());
+        seen_dirs.insert(dir_key);
         let known_exe = known.and_then(|(_, file)| {
             let candidate = install_path.join(file);
             candidate.is_file().then_some(candidate)

@@ -391,7 +391,9 @@ pub fn reconcile(
     now_ms: u64,
 ) -> LibraryChange {
     let mut db = db.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let library = db.load_games().unwrap_or_default();
+    let Ok(library) = db.load_games() else {
+        return LibraryChange::default();
+    };
     let existing: HashMap<&str, &DetectedGame> = library
         .iter()
         .filter(|game| is_game_of(game, plugin_id))
@@ -501,7 +503,7 @@ pub fn reconcile(
     }
     change.removed.sort();
 
-    if db.upsert_games(&change.stored).is_err() || db.delete_games(&change.removed).is_err() {
+    if db.apply_game_changes(&change.stored, &change.removed).is_err() {
         return LibraryChange::default();
     }
     change

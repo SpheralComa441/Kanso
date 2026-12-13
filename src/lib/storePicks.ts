@@ -1,9 +1,10 @@
 import type { Deal, DetectedGame } from "../types/game";
+import { canonicalGenreKey } from "./library";
 
 /** How many genres make up "what the user plays": the ones with the most hours. */
 const TOP_GENRES = 5;
 
-const keyOf = (genre: string) => genre.trim().toLowerCase();
+const keyOf = (genre: string) => canonicalGenreKey(genre);
 
 /** How much the user plays each genre: the hours of the games that have it. */
 function genreHours(games: DetectedGame[]): Map<string, { label: string; weight: number }> {

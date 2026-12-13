@@ -391,7 +391,7 @@ pub fn parse_steam_featured(root: &Value) -> Vec<Deal> {
                     .get("discount_expiration")
                     .and_then(Value::as_u64)
                     .filter(|secs| *secs > 0)
-                    .map(|secs| secs * 1000),
+                    .and_then(|secs| secs.checked_mul(1000)),
                 steam_appid: Some(id.to_string()),
                 genres: Vec::new(),
             });
@@ -622,7 +622,8 @@ pub fn parse_iso8601_ms(raw: &str) -> Option<u64> {
         time_parts.next()??,
         time_parts.next().flatten().unwrap_or(0),
     );
-    if !(1..=12).contains(&month)
+    if !(1970..=9999).contains(&year)
+        || !(1..=12).contains(&month)
         || !(1..=31).contains(&day)
         || !(0..=23).contains(&hour)
         || !(0..=59).contains(&minute)
@@ -658,7 +659,7 @@ pub fn parse_iso8601_ms(raw: &str) -> Option<u64> {
     let days = era * 146_097 + doe - 719_468;
 
     let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset_secs;
-    u64::try_from(seconds).ok().map(|s| s * 1000)
+    u64::try_from(seconds).ok().and_then(|s| s.checked_mul(1000))
 }
 
 /// `true` for a store page Kanso is willing to open in the browser: `https` on one of the
@@ -904,5 +905,30 @@ mod tests {
         assert!(parse_cheapshark_deals(&json!({"error": "rate limited"}), &shops).is_empty());
         assert!(!is_allowed_store_url("https://www.cheapshark.com/redirect?dealID=a b"));
         assert!(!is_allowed_store_url("https://www.cheapshark.com.evil.example/redirect?dealID=a"));
+    }
+
+    #[test]
+    fn guards_against_timestamp_overflows() {
+        assert_eq!(parse_iso8601_ms("99999999999999-01-01T00:00:00Z"), None);
+        assert_eq!(parse_iso8601_ms("1969-12-31T23:59:59Z"), None);
+        assert!(parse_iso8601_ms("2026-12-13T20:00:00Z").is_some());
+        let huge = json!({
+            "specials": {
+                "items": [{
+                    "id": 10,
+                    "type": 0,
+                    "name": "Overflow Test",
+                    "discounted": true,
+                    "discount_percent": 50,
+                    "original_price": 1000,
+                    "final_price": 500,
+                    "currency": "EUR",
+                    "discount_expiration": u64::MAX
+                }]
+            }
+        });
+        let parsed = parse_steam_featured(&huge);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].ends_at, None);
     }
 }

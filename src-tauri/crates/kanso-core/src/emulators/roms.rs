@@ -163,7 +163,7 @@ pub fn find_rom_files(folders: &[PathBuf], extensions: &[String]) -> Vec<RomFile
                 continue;
             }
             // The same folder listed twice, or one inside the other
-            if seen.insert(path.to_string_lossy().to_lowercase()) {
+            if seen.insert(path.to_string_lossy().replace('\\', "/").to_lowercase()) {
                 files.push(path);
             }
             if files.len() >= MAX_GAMES_PER_EMULATOR * 4 {

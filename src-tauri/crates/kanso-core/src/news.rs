@@ -319,20 +319,61 @@ fn content(block: &str, name: &str) -> Option<String> {
 
 /// The value of `attribute` in a tag's attributes, entities resolved.
 fn attribute(attributes: &str, attribute: &str) -> Option<String> {
-    let mut from = 0;
-    while let Some(at) = attributes[from..].find(attribute) {
-        let start = from + at;
-        from = start + attribute.len();
-        // The name itself, not the end of a longer one
-        if start > 0 && !attributes[..start].ends_with(|c: char| c.is_whitespace()) {
+    let bytes = attributes.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+            && bytes[i] != b'>'
+        {
+            i += 1;
+        }
+        let name = &attributes[name_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            if i == name_start && i < bytes.len() {
+                i += 1;
+            }
             continue;
         }
-        let rest = attributes[from..].trim_start();
-        let Some(rest) = rest.strip_prefix('=') else { continue };
-        let rest = rest.trim_start();
-        let quote = rest.chars().next().filter(|c| *c == '"' || *c == '\'')?;
-        let value = &rest[1..];
-        return value.find(quote).map(|end| decode_entities(&value[..end]));
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let (val_start, val_end) = if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let quote = bytes[i];
+            i += 1;
+            let start = i;
+            while i < bytes.len() && bytes[i] != quote {
+                i += 1;
+            }
+            if i >= bytes.len() {
+                break;
+            }
+            let end = i;
+            i += 1;
+            (start, end)
+        } else {
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                i += 1;
+            }
+            (start, i)
+        };
+        if name == attribute {
+            return Some(decode_entities(&attributes[val_start..val_end]));
+        }
     }
     None
 }
@@ -428,8 +469,14 @@ pub fn plain_text(html: &str, max: usize) -> String {
             continue;
         }
         text.push(' ');
-        // What a script or a style holds is not text
-        let holds_code = ["script", "style"].iter().find(|kind| name.get(..kind.len()).is_some_and(|start| start.eq_ignore_ascii_case(kind.as_bytes())));
+        // What a script or a style holds is not text (require a tag boundary after the name)
+        let holds_code = ["script", "style"].iter().find(|kind| {
+            name.get(..kind.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(kind.as_bytes()))
+                && name
+                    .get(kind.len())
+                    .is_some_and(|next| next.is_ascii_whitespace() || matches!(next, b'>' | b'/'))
+        });
         let after = match holds_code {
             Some(kind) => {
                 let from = html.len() - tag.len();

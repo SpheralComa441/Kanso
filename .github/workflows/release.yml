@@ -82,10 +82,10 @@ jobs:
         run: npm run build
 
       - name: Run workspace unit tests on Windows
-        run: cargo test --workspace --manifest-path src-tauri/Cargo.toml
+        run: cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Lint workspace on Windows
-        run: cargo clippy --workspace --all-targets --manifest-path src-tauri/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
+        run: cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
 
       - name: Build Tauri Windows installers (.exe & .msi)
         shell: bash

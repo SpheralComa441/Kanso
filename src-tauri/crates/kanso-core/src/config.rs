@@ -292,7 +292,12 @@ impl EmulatorSetting {
             .folders
             .iter()
             .map(|folder| folder.trim().to_string())
-            .filter(|folder| !folder.is_empty() && seen.insert(normalize_folder_key(folder)))
+            .filter(|folder| {
+                !folder.is_empty()
+                    && !folder.chars().any(char::is_control)
+                    && crate::models::is_absolute_local_path(folder)
+                    && seen.insert(normalize_folder_key(folder))
+            })
             .take(MAX_EMULATOR_FOLDERS)
             .collect();
         let mut seen = HashSet::new();
@@ -308,6 +313,11 @@ impl EmulatorSetting {
             .take(MAX_EMULATOR_EXTENSIONS)
             .collect();
         let exe_path = plain(&self.exe_path, 1000);
+        let exe_path = if !exe_path.is_empty() && crate::models::is_absolute_local_path(&exe_path) {
+            exe_path
+        } else {
+            String::new()
+        };
         // An emulator added as one Kanso did not know, which it has learnt since: it becomes
         // the known one, with that emulator's own name, files and way of finding games
         let learnt = Some(&id)
@@ -725,7 +735,7 @@ pub fn export_collections_file(collections: &[CustomCollection], dest: &Path) ->
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("json"));
-    if raw.starts_with(r"\\") || raw.starts_with("//") || !is_json {
+    if crate::models::is_unc_path_str(&raw) || !is_json {
         return Err(format!("{} {}", T::CannotSave.s(), dest.display()));
     }
     let clean = sanitize_collections(collections.to_vec());
@@ -742,9 +752,8 @@ pub fn export_collections_file(collections: &[CustomCollection], dest: &Path) ->
                 .map_err(|e| format!("{} {}: {e}", T::CannotCreateFolder.s(), parent.display()))?;
         }
     }
-    let tmp = dest.with_extension("json.tmp");
-    fs::write(&tmp, format!("{serialized}\n"))
-        .and_then(|()| fs::rename(&tmp, dest))
+    let content = format!("{serialized}\n");
+    crate::models::write_bytes_atomic(dest, content.as_bytes())
         .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))?;
     Ok(count)
 }
@@ -753,7 +762,7 @@ pub fn export_collections_file(collections: &[CustomCollection], dest: &Path) ->
 /// or a plain `[...]` JSON array).
 pub fn import_collections_file(source: &Path) -> Result<Vec<CustomCollection>, String> {
     let raw_path = source.to_string_lossy();
-    if raw_path.starts_with(r"\\") || raw_path.starts_with("//") {
+    if crate::models::is_unc_path_str(&raw_path) {
         return Err(format!("{} {}", T::CannotRead.s(), source.display()));
     }
     let meta = fs::metadata(source)
@@ -1215,15 +1224,8 @@ impl AppConfig {
             .map_err(|e| format!("{} config.json: {e}", T::CannotSave.s()))?;
         // Write to a sibling file and rename over the target: a crash mid-write can no longer
         // leave a truncated config.json (and with it a lost API key) behind
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
-        let seq = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), seq));
-        if let Err(e) = fs::write(&tmp_path, serialized).and_then(|()| fs::rename(&tmp_path, path))
-        {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!("{} {}: {e}", T::CannotSave.s(), path.display()));
-        }
+        crate::models::write_bytes_atomic(path, serialized.as_bytes())
+            .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), path.display()))?;
         Ok(clean)
     }
 }

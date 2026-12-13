@@ -268,7 +268,7 @@ function YearHeatmap({
               const tip =
                 cell.seconds > 0
                   ? `${cell.dateKey} · ${duration(Math.max(1, mins))}`
-                  : `${cell.dateKey} · 0m`;
+                  : `${cell.dateKey} · ${duration(0)}`;
               const pct = HEATMAP_OPACITY[cell.level];
               return (
                 <div

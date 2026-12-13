@@ -503,9 +503,7 @@ pub fn write_library_export(
         ExportFormat::Csv => format!("\u{FEFF}{content}"),
         _ => content,
     };
-    let tmp = dest.with_extension(format!("{expected_ext}.tmp"));
-    fs::write(&tmp, bytes.as_bytes())
-        .and_then(|()| fs::rename(&tmp, dest))
+    crate::models::write_bytes_atomic(dest, bytes.as_bytes())
         .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))?;
 
     Ok(count)

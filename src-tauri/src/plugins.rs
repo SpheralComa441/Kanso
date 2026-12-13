@@ -8,7 +8,7 @@ use crate::{
 };
 use kanso_core::models::DetectedGame;
 use kanso_core::plugins::library::{self, is_allowed_address, LibraryChange};
-use kanso_core::plugins::output::{is_safe_link, PluginView};
+use kanso_core::plugins::output::{is_safe_link, Badge, PluginGameData, PluginView};
 use kanso_core::plugins::registry::{self, load_plugins, Plugin};
 use kanso_core::plugins::{
     describe, installed_state, is_enabled, shows_badge, BadgeEntry, GameDataAnswer, HomeDataAnswer,
@@ -202,22 +202,40 @@ pub(crate) fn inspect_plugin(
     })
 }
 
+fn cached_badge(db: &SharedDb, plugin_id: &str, game_id: &str) -> Option<Badge> {
+    let entry = lock_db(db).get_plugin_cache(plugin_id, game_id).ok().flatten()?;
+    if !entry.ok {
+        return None;
+    }
+    serde_json::from_str::<PluginGameData>(&entry.data)
+        .ok()
+        .and_then(|d| d.badge)
+}
+
 /// Installs the plugin at `path` and switches it on. Returns the settings as saved.
 #[tauri::command]
-pub(crate) fn install_plugin(
+pub(crate) async fn install_plugin(
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
 ) -> Result<AppConfig, String> {
-    let host = &state.plugins;
-    let plugin = registry::install_plugin(&host.dir, Path::new(&path))?;
-    let id = plugin.manifest.id;
-    let lock = host.lock_for(&id);
-    let saved = {
+    let host = Arc::clone(&state.plugins);
+    let db = Arc::clone(&state.db);
+    let config_lock = Arc::clone(&state.config_lock);
+    let app_handle = app.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || -> Result<AppConfig, String> {
+        let preview = registry::read_plugin_folder(Path::new(&path))
+            .map_err(|error| format!("{}: {error}", T::PluginInvalid.s()))?;
+        let target_id = preview.manifest.id;
+        let _sync_guard = host.library_sync.lock().unwrap_or_else(|p| p.into_inner());
+        let lock = host.lock_for(&target_id);
         let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
+
+        let plugin = registry::install_plugin(&host.dir, Path::new(&path))?;
+        let id = plugin.manifest.id;
         let saved = {
-            let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
-            let config_path = resolve_config_path(&app)?;
+            let _cfg_guard = config_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let config_path = resolve_config_path(&app_handle)?;
             let mut config = AppConfig::load_from_file(&config_path)?;
             let new_state = installed_state(config.plugins.get(&id));
             config.plugins.insert(id.clone(), new_state);
@@ -225,10 +243,12 @@ pub(crate) fn install_plugin(
         };
 
         // Answers of the version it replaces are not this version's
-        let _ = lock_db(&state.db).clear_plugin_data(&id, false);
+        let _ = lock_db(&db).clear_plugin_data(&id, false);
         host.wake_background_fill();
-        saved
-    };
+        Ok(saved)
+    })
+    .await
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))??;
     // If it brings a library, its games join now rather than at the next scan
     sync_libraries_in_background(&app, &state);
     Ok(saved)
@@ -237,42 +257,47 @@ pub(crate) fn install_plugin(
 /// Removes a plugin the user installed; if an official bundled plugin has the same id, it
 /// returns in its place without dropping user settings or library entries.
 #[tauri::command]
-pub(crate) fn remove_plugin(
+pub(crate) async fn remove_plugin(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AppConfig, String> {
-    let host = &state.plugins;
-    let sync = host.library_sync.lock().unwrap_or_else(|p| p.into_inner());
-    let lock = host.lock_for(&id);
-    let (saved, revealed_bundled) = {
-        let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
-        registry::remove_plugin(&host.dir, &id)?;
-        host.wake_background_fill();
-        let _ = lock_db(&state.db).clear_plugin_data(&id, true);
-        let revealed_bundled = registry::bundled_plugins()
-            .iter()
-            .any(|plugin| plugin.manifest.id == id);
+    let host = Arc::clone(&state.plugins);
+    let db = Arc::clone(&state.db);
+    let config_lock = Arc::clone(&state.config_lock);
+    let app_handle = app.clone();
+    let (saved, revealed_bundled) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(AppConfig, bool), String> {
+            let _sync = host.library_sync.lock().unwrap_or_else(|p| p.into_inner());
+            let lock = host.lock_for(&id);
+            let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
+            registry::remove_plugin(&host.dir, &id)?;
+            host.wake_background_fill();
+            let _ = lock_db(&db).clear_plugin_data(&id, true);
+            let revealed_bundled = registry::bundled_plugins()
+                .iter()
+                .any(|plugin| plugin.manifest.id == id);
 
-        if revealed_bundled {
-            let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
-            let config_path = resolve_config_path(&app)?;
-            (AppConfig::load_from_file(&config_path)?, true)
-        } else {
-            // The games its library brought go with it (those the user gave something stay, as not
-            // installed)
-            announce(&app, &library::reconcile(&state.db, &id, &[], now_timestamp_ms()));
-            let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
-            let config_path = resolve_config_path(&app)?;
-            let mut config = AppConfig::load_from_file(&config_path)?;
-            config.plugins.remove(&id);
-            // Its part of Home goes with it: installed again later, it shows until hidden again
-            config.home.forget_plugin(&id);
-            let saved = config.save_to_file(&config_path)?;
-            (saved, false)
-        }
-    };
-    drop(sync);
+            if revealed_bundled {
+                let _cfg_guard = config_lock.lock().unwrap_or_else(|p| p.into_inner());
+                let config_path = resolve_config_path(&app_handle)?;
+                Ok((AppConfig::load_from_file(&config_path)?, true))
+            } else {
+                // The games its library brought go with it (those the user gave something stay, as
+                // not installed)
+                announce(&app_handle, &library::reconcile(&db, &id, &[], now_timestamp_ms()));
+                let _cfg_guard = config_lock.lock().unwrap_or_else(|p| p.into_inner());
+                let config_path = resolve_config_path(&app_handle)?;
+                let mut config = AppConfig::load_from_file(&config_path)?;
+                config.plugins.remove(&id);
+                // Its part of Home goes with it: installed again later, it shows until hidden again
+                config.home.forget_plugin(&id);
+                let saved = config.save_to_file(&config_path)?;
+                Ok((saved, false))
+            }
+        })
+        .await
+        .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))??;
     if revealed_bundled {
         sync_libraries_in_background(&app, &state);
     }
@@ -315,6 +340,11 @@ pub(crate) async fn plugin_game_data(
 
         let lock = host.lock_for(&plugin_id);
         let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let prev_badge = if plugin.manifest.badge {
+            cached_badge(&db, &plugin_id, &game_id)
+        } else {
+            None
+        };
         let answer = host.engine.game_data(
             &db,
             &plugin,
@@ -324,7 +354,11 @@ pub(crate) async fn plugin_game_data(
             force,
             now_timestamp_ms(),
         );
-        if answer.data.as_ref().is_some_and(|data| data.badge.is_some()) {
+        let next_badge = answer.data.as_ref().and_then(|data| data.badge.as_ref());
+        if plugin.manifest.badge
+            && answer.error.is_none()
+            && (next_badge.is_some() || prev_badge.as_ref() != next_badge)
+        {
             let _ = app.emit(BADGES_UPDATED_EVENT, ());
         }
         Ok(answer)
@@ -391,17 +425,12 @@ pub(crate) fn sync_libraries(
     app: &AppHandle,
     db: &SharedDb,
     host: &PluginHost,
-    config: &AppConfig,
+    _config: &AppConfig,
     force: bool,
 ) -> Vec<String> {
     let _sync_guard = host.library_sync.lock().unwrap_or_else(|p| p.into_inner());
-    let fresh_config;
-    let config = if force {
-        config
-    } else {
-        fresh_config = load_config(app);
-        &fresh_config
-    };
+    let fresh_config = load_config(app);
+    let config = &fresh_config;
     let lang = current_language();
     let (plugins, _) = load_plugins(&host.dir);
     let mut warnings = Vec::new();
@@ -651,7 +680,7 @@ fn fill_once(app: &AppHandle, db: &SharedDb, host: &PluginHost, generation: u64)
 
         let now = now_timestamp_ms();
         let lock = host.lock_for(&plugin.manifest.id);
-        let answer = {
+        let (prev_badge, answer) = {
             let _running = lock.lock().unwrap_or_else(|p| p.into_inner());
             if host.generation() != generation {
                 if manual_force {
@@ -659,14 +688,21 @@ fn fill_once(app: &AppHandle, db: &SharedDb, host: &PluginHost, generation: u64)
                 }
                 return;
             }
-            host.engine.game_data(db, plugin, &config, lang, game, false, now)
+            let prev = if plugin.manifest.badge {
+                cached_badge(db, &plugin.manifest.id, &game.id)
+            } else {
+                None
+            };
+            let ans = host.engine.game_data(db, plugin, &config, lang, game, false, now);
+            (prev, ans)
         };
         done += 1;
         if answer.error.is_some() {
             failed_plugins.insert(plugin.manifest.id.clone(), failures + 1);
         } else {
             failed_plugins.insert(plugin.manifest.id.clone(), 0);
-            if answer.data.is_some_and(|data| data.badge.is_some()) {
+            let next_badge = answer.data.as_ref().and_then(|data| data.badge.as_ref());
+            if plugin.manifest.badge && (next_badge.is_some() || prev_badge.as_ref() != next_badge) {
                 let _ = app.emit(BADGES_UPDATED_EVENT, ());
             }
         }
