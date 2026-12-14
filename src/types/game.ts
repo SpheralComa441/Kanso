@@ -937,10 +937,20 @@ export interface ThemeIcons {
   fill: number;
 }
 
+export type AmbientLight = "none" | "aurora" | "halo" | "prism";
+
 export interface ThemeEffects {
   /** Two or three colors; empty for a plain background. */
   backgroundGradient: string[];
   backgroundAngle: number;
+  /** Soft ambient light cast onto the window background. */
+  ambientLight: AmbientLight;
+  /** Intensity (0–1) of the ambient light blooms. */
+  lightIntensity: number;
+  /** Intensity (0–1) of luminous borders, active filaments, and hover halos on surfaces. */
+  surfaceGlow: number;
+  /** Diagonal specular light sweep across game covers on hover. */
+  cardSheen: boolean;
 }
 
 /** A font file shipped inside a theme, base64-encoded. */

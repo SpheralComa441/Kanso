@@ -2,6 +2,11 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## 0.4.8
+
+- **Built-in *Kanso OLED* theme.** Added a true-black (`#000000`) theme tailored for OLED displays (`docs/themes/oled.kanso-theme.json`, available out of the box in *Settings → Appearance*), featuring obsidian surfaces, electric cyan & ultraviolet accents, pill wave navigation tabs at full halo glow, obsidian glass detail tiles, and a luminous swatch preview.
+- **Customizable light effects for all themes.** Extended `effects` in `.kanso-theme.json` and the live *Theme Editor* (*Cards & layout → Light effects*) with validated `ambientLight` (`none`, `prism`, `aurora`, `halo`), `lightIntensity`, `surfaceGlow` (dual-tone card hover halos, glowing active sidebar filament, luminous top-bar hairline, button/input focus glow, and glass specular highlights), and `cardSheen` (diagonal cover light sweep on hover), all pure GPU-composited CSS that automatically respects *Reduce motion*.
+
 ## 0.4.7
 
 - **Cleaner, more concise interface copy.** Simplified verbose descriptions, subtitles, and hints across *Add local game (.exe)*, *Settings* (Library, Emulators, Store Accounts, Appearance, Home, Store, DLSS, News, Plugins, Updates, Backups), *Export*, *Edit game*, *Statistics*, and bundled plugin manifests (`howlongtobeat`, `nexus-mods`, `itch-library`) in all four languages (`it`, `en`, `es`, `ru`).

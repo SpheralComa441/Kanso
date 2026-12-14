@@ -10,6 +10,7 @@ import {
   toColorInputValue,
 } from "../lib/themes";
 import type {
+  AmbientLight,
   LibrarySort,
   PagesAlign,
   PagesPosition,
@@ -21,6 +22,7 @@ import type {
   ThemeCards,
   ThemeColors,
   ThemeDetail,
+  ThemeEffects,
   ThemeLayout,
   ThemeNav,
 } from "../types/game";
@@ -306,6 +308,8 @@ export function ThemeEditor({
     update({ ...draft, layout: { ...draft.layout, ...patch } });
   const setDetail = (patch: Partial<ThemeDetail>) =>
     update({ ...draft, detail: { ...draft.detail, ...patch } });
+  const setEffects = (patch: Partial<ThemeEffects>) =>
+    update({ ...draft, effects: { ...draft.effects, ...patch } });
 
   const canOverwrite = !isBuiltinTheme(baseTheme);
   const themeFonts = [...new Set(draft.fontFiles.map((file) => file.family))];
@@ -972,6 +976,82 @@ export function ThemeEditor({
                   className="w-full accent-accent"
                 />
               </div>
+            </div>
+
+            <div className="space-y-2.5 rounded-lg border border-oled-border bg-oled-bg/50 p-3">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">
+                {t("theme.ed.lightSection")}
+              </p>
+
+              <div className="space-y-1">
+                <label htmlFor="theme-ambient-light" className={labelClass}>
+                  {t("theme.ed.ambientLight")}
+                </label>
+                <select
+                  id="theme-ambient-light"
+                  value={draft.effects.ambientLight}
+                  onChange={(e) =>
+                    setEffects({ ambientLight: e.target.value as AmbientLight })
+                  }
+                  className={fieldClass}
+                >
+                  <option value="none">{t("theme.ed.lightNone")}</option>
+                  <option value="prism">{t("theme.ed.lightPrism")}</option>
+                  <option value="aurora">{t("theme.ed.lightAurora")}</option>
+                  <option value="halo">{t("theme.ed.lightHalo")}</option>
+                </select>
+              </div>
+
+              {draft.effects.ambientLight !== "none" && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-2xs text-zinc-300">
+                    <label htmlFor="theme-light-intensity">{t("theme.ed.lightIntensity")}</label>
+                    <span className="font-mono text-zinc-500">
+                      {Math.round(draft.effects.lightIntensity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="theme-light-intensity"
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={draft.effects.lightIntensity}
+                    onChange={(e) => setEffects({ lightIntensity: Number(e.target.value) })}
+                    className="w-full accent-accent"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-2xs text-zinc-300">
+                  <label htmlFor="theme-surface-glow">{t("theme.ed.surfaceGlow")}</label>
+                  <span className="font-mono text-zinc-500">
+                    {Math.round(draft.effects.surfaceGlow * 100)}%
+                  </span>
+                </div>
+                <input
+                  id="theme-surface-glow"
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={draft.effects.surfaceGlow}
+                  onChange={(e) => setEffects({ surfaceGlow: Number(e.target.value) })}
+                  className="w-full accent-accent"
+                />
+              </div>
+
+              <label className="flex items-center justify-between pt-0.5 text-xs text-zinc-300">
+                <span>{t("theme.ed.cardSheen")}</span>
+                <input
+                  id="theme-card-sheen"
+                  type="checkbox"
+                  checked={draft.effects.cardSheen}
+                  onChange={(e) => setEffects({ cardSheen: e.target.checked })}
+                  className="h-3.5 w-3.5 rounded border-zinc-600 bg-oled-surface accent-accent"
+                />
+              </label>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">

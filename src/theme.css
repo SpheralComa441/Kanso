@@ -13,6 +13,9 @@
   --border-strong: #5b5f78;
   /* Window background: the plain color, or a theme's gradient */
   --app-background: var(--bg-primary);
+  /* Ambient light and surface glow intensities (0–1) */
+  --ambient-light-intensity: 0.6;
+  --surface-glow: 0;
 
   /* Text */
   --text-primary: #f3f4f8;

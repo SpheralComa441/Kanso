@@ -47,7 +47,13 @@
     user-select: none;
   }
 
+  #root {
+    position: relative;
+    z-index: 1;
+  }
+
   body {
+    position: relative;
     background: var(--app-background);
     background-color: var(--bg-primary);
     background-attachment: fixed;
@@ -120,18 +126,30 @@
   transform: none !important;
 }
 
-/* The strips of the category tiles and the active top-nav wave frame stand still */
+/* The strips of the category tiles, top-nav wave frame, and ambient light stand still */
 :root[data-reduce-motion] .category-strip,
 :root[data-reduce-motion] .top-nav-tab::before,
-:root[data-reduce-motion] .top-nav-tab::after {
+:root[data-reduce-motion] .top-nav-tab::after,
+:root[data-reduce-motion] body::before,
+:root[data-reduce-motion] body::after {
   animation: none !important;
+}
+
+:root[data-reduce-motion] .game-card-cover::after {
+  display: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .category-strip,
   .top-nav-tab::before,
-  .top-nav-tab::after {
+  .top-nav-tab::after,
+  body::before,
+  body::after {
     animation: none !important;
+  }
+
+  .game-card-cover::after {
+    display: none !important;
   }
 }
 
@@ -2122,5 +2140,239 @@
 
   .update-progress-indeterminate {
     animation: update-indeterminate 1.25s ease-in-out infinite;
+  }
+
+  /* -------------------------------------------------- OLED & ambient light */
+
+  :root[data-ambient-light="aurora"] body::before,
+  :root[data-ambient-light="aurora"] body::after,
+  :root[data-ambient-light="halo"] body::before,
+  :root[data-ambient-light="halo"] body::after,
+  :root[data-ambient-light="prism"] body::before,
+  :root[data-ambient-light="prism"] body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    --light-scheme: 1;
+    opacity: calc(var(--ambient-light-intensity) * var(--light-scheme));
+    will-change: transform, opacity;
+  }
+
+  :root[data-scheme="light"] body::before,
+  :root[data-scheme="light"] body::after {
+    --light-scheme: 0.42;
+  }
+
+  /* Prism: razor-thin top light filament + dual-spectrum OLED blooms over pitch black */
+  :root[data-ambient-light="prism"] body::before {
+    transform-origin: top center;
+    background:
+      linear-gradient(
+        90deg,
+        transparent 4%,
+        color-mix(in srgb, var(--accent-color) 75%, transparent) 28%,
+        color-mix(in srgb, var(--accent-color) 65%, white) 50%,
+        color-mix(in srgb, var(--accent-secondary) 75%, transparent) 72%,
+        transparent 96%
+      ) 0 0 / 100% 1px no-repeat,
+      radial-gradient(
+        ellipse 48% 34% at 24% -10%,
+        color-mix(in srgb, var(--accent-color) 28%, transparent) 0%,
+        color-mix(in srgb, var(--accent-color) 8%, transparent) 44%,
+        transparent 74%
+      ),
+      radial-gradient(
+        ellipse 46% 32% at 76% -10%,
+        color-mix(in srgb, var(--accent-secondary) 26%, transparent) 0%,
+        color-mix(in srgb, var(--accent-secondary) 8%, transparent) 44%,
+        transparent 74%
+      );
+    animation: oled-prism-breathe 16s ease-in-out infinite alternate;
+  }
+
+  :root[data-ambient-light="prism"] body::after {
+    background:
+      radial-gradient(
+        ellipse 38% 30% at 94% 106%,
+        color-mix(in srgb, var(--accent-secondary) 22%, transparent) 0%,
+        color-mix(in srgb, var(--accent-secondary) 6%, transparent) 46%,
+        transparent 74%
+      ),
+      radial-gradient(
+        ellipse 32% 24% at 6% 104%,
+        color-mix(in srgb, var(--accent-color) 16%, transparent) 0%,
+        transparent 70%
+      );
+    animation: oled-light-drift-b 22s ease-in-out infinite alternate;
+  }
+
+  /* Aurora: wide drifting luminous ribbons */
+  :root[data-ambient-light="aurora"] body::before {
+    inset: -10%;
+    background:
+      radial-gradient(
+        ellipse 56% 34% at 32% 8%,
+        color-mix(in srgb, var(--accent-color) 24%, transparent) 0%,
+        color-mix(in srgb, var(--accent-secondary) 12%, transparent) 42%,
+        transparent 74%
+      ),
+      radial-gradient(
+        ellipse 42% 28% at 72% 14%,
+        color-mix(in srgb, var(--accent-secondary) 22%, transparent) 0%,
+        transparent 72%
+      );
+    animation: oled-light-drift-a 18s ease-in-out infinite alternate;
+  }
+
+  :root[data-ambient-light="aurora"] body::after {
+    inset: -10%;
+    background: radial-gradient(
+      ellipse 44% 32% at 86% 94%,
+      color-mix(in srgb, var(--accent-color) 16%, transparent) 0%,
+      color-mix(in srgb, var(--accent-secondary) 12%, transparent) 40%,
+      transparent 72%
+    );
+    animation: oled-light-drift-b 24s ease-in-out infinite alternate;
+  }
+
+  /* Halo: focused cinema backlight behind the top navigation bar */
+  :root[data-ambient-light="halo"] body::before {
+    background: radial-gradient(
+      ellipse 64% 34% at 50% -10%,
+      color-mix(in srgb, var(--accent-color) 28%, transparent) 0%,
+      color-mix(in srgb, var(--accent-secondary) 10%, transparent) 48%,
+      transparent 76%
+    );
+    animation: oled-prism-breathe 14s ease-in-out infinite alternate;
+  }
+
+  :root[data-ambient-light="halo"] body::after {
+    background: radial-gradient(
+      ellipse 44% 20% at 50% 108%,
+      color-mix(in srgb, var(--accent-secondary) 16%, transparent) 0%,
+      transparent 72%
+    );
+  }
+
+  @keyframes oled-prism-breathe {
+    0% {
+      opacity: calc(var(--ambient-light-intensity) * var(--light-scheme) * 0.82);
+      transform: scale(1);
+    }
+    100% {
+      opacity: calc(var(--ambient-light-intensity) * var(--light-scheme));
+      transform: scale(1.035);
+    }
+  }
+
+  @keyframes oled-light-drift-a {
+    0% {
+      transform: translate3d(-3%, -1%, 0) scale(1);
+    }
+    100% {
+      transform: translate3d(4%, 2%, 0) scale(1.05);
+    }
+  }
+
+  @keyframes oled-light-drift-b {
+    0% {
+      transform: translate3d(2%, 2%, 0) scale(1);
+      opacity: calc(var(--ambient-light-intensity) * var(--light-scheme) * 0.78);
+    }
+    100% {
+      transform: translate3d(-3%, -2%, 0) scale(1.06);
+      opacity: calc(var(--ambient-light-intensity) * var(--light-scheme));
+    }
+  }
+
+  /* Interactive luminous surface accents (`effects.surfaceGlow > 0`) */
+  :root[data-surface-glow] .app-top-nav::after {
+    content: "";
+    position: absolute;
+    left: 6%;
+    right: 6%;
+    bottom: 0;
+    height: 1px;
+    pointer-events: none;
+    opacity: calc(var(--surface-glow) * 0.7);
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in srgb, var(--accent-color) 65%, transparent) 30%,
+      color-mix(in srgb, var(--accent-secondary) 65%, transparent) 70%,
+      transparent
+    );
+  }
+
+  :root[data-surface-glow] .app-top-nav[data-position="bottom"]::after {
+    bottom: auto;
+    top: 0;
+  }
+
+  :root[data-surface-glow] .nav-item[aria-current="page"]::before,
+  :root[data-surface-glow] .nav-item[aria-selected="true"]::before,
+  :root[data-surface-glow] .nav-item[aria-pressed="true"]::before {
+    background: linear-gradient(180deg, var(--accent-color), var(--accent-secondary));
+    box-shadow:
+      0 0 10px var(--glow-ring),
+      0 0 18px var(--glow-secondary);
+  }
+
+  :root[data-surface-glow] .bg-accent:hover,
+  :root[data-surface-glow] .bg-accent:focus-visible {
+    box-shadow:
+      0 0 20px var(--glow-soft),
+      0 0 32px -4px var(--glow-secondary);
+  }
+
+  :root[data-surface-glow] :is(input[type="text"], input[type="search"], input[type="password"], input[type="number"], textarea, select):focus {
+    box-shadow:
+      0 0 0 1px var(--glow-ring),
+      0 0 16px -2px var(--glow-soft);
+  }
+
+  :root[data-surface-glow][data-detail-tiles="glass"] .tile,
+  :root[data-surface-glow][data-detail-tiles="glass"] .pinned-card[data-rank="pinned"],
+  :root[data-surface-glow][data-detail-tiles="glass"] .card-rail {
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--accent-color) 24%, transparent),
+      0 10px 30px rgb(0 0 0 / 0.55);
+  }
+
+  :root[data-surface-glow] [role="dialog"] {
+    box-shadow:
+      inset 0 1px 0 var(--glow-soft),
+      0 24px 64px rgb(0 0 0 / 0.85),
+      0 0 36px -14px var(--glow-secondary);
+  }
+
+  /* Specular diagonal light sheen across game covers on hover (`effects.cardSheen`) */
+  :root[data-card-sheen] .game-card-cover::after {
+    content: "";
+    position: absolute;
+    inset: -20%;
+    z-index: 2;
+    pointer-events: none;
+    background: linear-gradient(
+      115deg,
+      transparent 34%,
+      color-mix(in srgb, var(--accent-color) 16%, transparent) 44%,
+      rgb(255 255 255 / 0.22) 50%,
+      color-mix(in srgb, var(--accent-secondary) 18%, transparent) 56%,
+      transparent 66%
+    );
+    transform: translateX(-140%) skewX(-12deg);
+    opacity: 0;
+    transition:
+      transform 0.72s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.25s ease;
+  }
+
+  :root[data-card-sheen] .game-card:hover .game-card-cover::after,
+  :root[data-card-sheen] .game-card:focus-within .game-card-cover::after {
+    transform: translateX(140%) skewX(-12deg);
+    opacity: 1;
   }
 }

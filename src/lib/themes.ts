@@ -1,5 +1,6 @@
 import arcadeTheme from "../../docs/themes/arcade.kanso-theme.json";
 import auroraTheme from "../../docs/themes/aurora.kanso-theme.json";
+import oledTheme from "../../docs/themes/oled.kanso-theme.json";
 import type {
   AccessibilityConfig,
   AnimationsChoice,
@@ -73,7 +74,14 @@ const DEFAULT_SHAPES: ThemeShapes = {
   panelShape: "rounded",
 };
 const DEFAULT_ICONS: ThemeIcons = { strokeWidth: 2, corners: "round", scale: 1, fill: 0 };
-const DEFAULT_EFFECTS: ThemeEffects = { backgroundGradient: [], backgroundAngle: 180 };
+const DEFAULT_EFFECTS: ThemeEffects = {
+  backgroundGradient: [],
+  backgroundAngle: 180,
+  ambientLight: "none",
+  lightIntensity: 0.6,
+  surfaceGlow: 0,
+  cardSheen: false,
+};
 const DEFAULT_DETAIL: ThemeDetail = {
   layout: "bento",
   backdrop: "art",
@@ -154,7 +162,7 @@ export type ThemeInput = Pick<Theme, "name"> & {
   cards?: Partial<Record<keyof ThemeCards, unknown>>;
   shapes?: Partial<Record<keyof ThemeShapes, unknown>>;
   icons?: Partial<Record<keyof ThemeIcons, unknown>>;
-  effects?: Partial<ThemeEffects>;
+  effects?: Partial<Record<keyof ThemeEffects, unknown>>;
   detail?: Partial<Record<keyof ThemeDetail, unknown>>;
   motion?: Partial<Record<keyof ThemeMotion, unknown>>;
   home?: Partial<Record<keyof ThemeHome, unknown>>;
@@ -245,7 +253,27 @@ export function withThemeDefaults(input: ThemeInput): Theme {
     cards: { ...DEFAULT_CARDS, ...input.cards } as ThemeCards,
     shapes: { ...DEFAULT_SHAPES, ...input.shapes } as ThemeShapes,
     icons: { ...DEFAULT_ICONS, ...input.icons } as ThemeIcons,
-    effects: { ...DEFAULT_EFFECTS, ...input.effects },
+    effects: {
+      ...DEFAULT_EFFECTS,
+      ...input.effects,
+      ambientLight:
+        input.effects?.ambientLight === "aurora" ||
+        input.effects?.ambientLight === "halo" ||
+        input.effects?.ambientLight === "prism"
+          ? input.effects.ambientLight
+          : "none",
+      lightIntensity:
+        typeof input.effects?.lightIntensity === "number" &&
+        Number.isFinite(input.effects.lightIntensity)
+          ? Math.min(1, Math.max(0, input.effects.lightIntensity))
+          : DEFAULT_EFFECTS.lightIntensity,
+      surfaceGlow:
+        typeof input.effects?.surfaceGlow === "number" &&
+        Number.isFinite(input.effects.surfaceGlow)
+          ? Math.min(1, Math.max(0, input.effects.surfaceGlow))
+          : DEFAULT_EFFECTS.surfaceGlow,
+      cardSheen: input.effects?.cardSheen === true,
+    } as ThemeEffects,
     detail: { ...DEFAULT_DETAIL, ...input.detail } as ThemeDetail,
     motion: { ...DEFAULT_MOTION, ...input.motion } as ThemeMotion,
     home,
@@ -349,6 +377,7 @@ export const BUILTIN_THEMES: Theme[] = [
       accentSecondary: "#c43c00",
     },
   }),
+  withThemeDefaults({ ...oledTheme, id: `${BUILTIN_PREFIX}oled` }),
   withThemeDefaults({ ...arcadeTheme, id: `${BUILTIN_PREFIX}arcade` }),
   withThemeDefaults({ ...auroraTheme, id: `${BUILTIN_PREFIX}aurora` }),
 ];
@@ -644,6 +673,25 @@ export function applyTheme(
       ? `linear-gradient(${effects.backgroundAngle}deg, ${effects.backgroundGradient.join(", ")})`
       : "var(--bg-primary)"
   );
+  const surfaceGlow = Math.min(1, Math.max(0, effects.surfaceGlow ?? 0));
+  const lightIntensity = Math.min(1, Math.max(0, effects.lightIntensity ?? 0.6));
+  set("--ambient-light-intensity", String(lightIntensity));
+  set("--surface-glow", String(surfaceGlow));
+  set(
+    "--glow-ring",
+    `color-mix(in srgb, var(--accent-color) ${Math.round(surfaceGlow * 56)}%, transparent)`
+  );
+  set(
+    "--glow-soft",
+    `color-mix(in srgb, var(--accent-color) ${Math.round(surfaceGlow * 34)}%, transparent)`
+  );
+  set(
+    "--glow-secondary",
+    `color-mix(in srgb, var(--accent-secondary) ${Math.round(surfaceGlow * 30)}%, transparent)`
+  );
+  root.dataset.ambientLight = effects.ambientLight ?? "none";
+  root.toggleAttribute("data-surface-glow", surfaceGlow > 0);
+  root.toggleAttribute("data-card-sheen", Boolean(effects.cardSheen));
   root.dataset.scheme = theme.colorScheme;
   root.style.colorScheme = theme.colorScheme;
 
@@ -727,11 +775,20 @@ export function applyTheme(
 
   // Cards
   const restShadow = CARD_SHADOWS[cards.shadow];
+  const primaryGlowPct = Math.round(28 + surfaceGlow * 30);
+  const secondaryGlowPct = Math.round(16 + surfaceGlow * 26);
+  const cardGlowHoverShadow =
+    surfaceGlow > 0
+      ? `0 0 0 1px color-mix(in srgb, var(--accent-color) 82%, var(--accent-secondary)), -6px -4px 26px -4px color-mix(in srgb, var(--accent-color) ${primaryGlowPct}%, transparent), 6px 8px 30px -4px color-mix(in srgb, var(--accent-secondary) ${secondaryGlowPct}%, transparent)`
+      : GLOW_HOVER_SHADOW;
   set("--cover-aspect", cards.aspect.replace(":", " / "));
   set("--card-border-width", `${cards.borderWidth}px`);
   set("--card-shadow", restShadow);
-  set("--card-hover-shadow", cards.hover === "glow" ? GLOW_HOVER_SHADOW : restShadow);
-  set("--card-hover-lift", cards.hover === "lift" ? "-2px" : "0px");
+  set("--card-hover-shadow", cards.hover === "glow" ? cardGlowHoverShadow : restShadow);
+  set(
+    "--card-hover-lift",
+    cards.hover === "lift" || (cards.hover === "glow" && surfaceGlow > 0) ? "-2px" : "0px"
+  );
   set(
     "--card-hover-zoom",
     cards.hover === "zoom" ? "1.08" : cards.hover === "none" ? "1" : "1.03"

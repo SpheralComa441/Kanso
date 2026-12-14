@@ -1165,8 +1165,18 @@ export function SettingsModal({
                             data-theme-mark
                             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border"
                             style={{
-                              background: theme.colors.background,
-                              borderColor: theme.colors.border,
+                              background:
+                                theme.effects.ambientLight !== "none"
+                                  ? `radial-gradient(circle at 25% 18%, color-mix(in srgb, ${theme.colors.accent} 34%, transparent), transparent 62%), radial-gradient(circle at 82% 85%, color-mix(in srgb, ${theme.colors.accentSecondary} 32%, transparent), transparent 60%), ${theme.colors.background}`
+                                  : theme.colors.background,
+                              borderColor:
+                                theme.effects.surfaceGlow > 0
+                                  ? `color-mix(in srgb, ${theme.colors.accent} 48%, ${theme.colors.border})`
+                                  : theme.colors.border,
+                              boxShadow:
+                                theme.effects.surfaceGlow > 0
+                                  ? `0 0 12px color-mix(in srgb, ${theme.colors.accent} 28%, transparent)`
+                                  : undefined,
                               color: theme.colors.accent,
                             }}
                           >

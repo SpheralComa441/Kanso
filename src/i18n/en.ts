@@ -1041,4 +1041,13 @@ export const en: Dictionary = {
   "export.col.favorite": "Favorite",
   "export.col.version": "Version",
   "export.col.notes": "Notes",
+  "theme.ed.lightSection": "Light effects",
+  "theme.ed.ambientLight": "Ambient light",
+  "theme.ed.lightNone": "None",
+  "theme.ed.lightAurora": "Aurora",
+  "theme.ed.lightHalo": "Halo",
+  "theme.ed.lightPrism": "OLED Prism",
+  "theme.ed.lightIntensity": "Light intensity",
+  "theme.ed.surfaceGlow": "Surface glow",
+  "theme.ed.cardSheen": "Light sheen on covers",
 };

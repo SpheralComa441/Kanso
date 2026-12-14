@@ -849,13 +849,35 @@ pub struct ThemeIcons {
     pub fill: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Soft ambient light cast onto the window background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AmbientLight {
+    #[default]
+    None,
+    /// Soft dual-tone light blooms gently drifting along opposite edges.
+    Aurora,
+    /// Focused radial light crown behind the top navigation bar.
+    Halo,
+    /// OLED-focused luminous top filament and chromatic edge blooms over pure black.
+    Prism,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThemeEffects {
     /// Two or three colors for a gradient window background; empty for the plain color.
     pub background_gradient: Vec<String>,
     /// Direction of the gradient in degrees (180 = top to bottom).
     pub background_angle: u32,
+    /// Soft ambient light cast onto the background (`none`, `aurora`, `halo`, `prism`).
+    pub ambient_light: AmbientLight,
+    /// Intensity (0–1) of the ambient light blooms.
+    pub light_intensity: f64,
+    /// Intensity (0–1) of luminous borders, active filaments, and hover halos on surfaces.
+    pub surface_glow: f64,
+    /// Diagonal specular light sweep across game covers on hover.
+    pub card_sheen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1091,6 +1113,10 @@ impl Default for ThemeEffects {
         Self {
             background_gradient: Vec::new(),
             background_angle: 180,
+            ambient_light: AmbientLight::None,
+            light_intensity: 0.6,
+            surface_glow: 0.0,
+            card_sheen: false,
         }
     }
 }
@@ -1667,6 +1693,7 @@ impl Theme {
         };
 
         let e = Fields::section(&root, "effects")?;
+        let d = ThemeEffects::default();
         let background_gradient = match e.get("backgroundGradient") {
             None => Vec::new(),
             Some(Value::Array(stops)) if stops.is_empty() => Vec::new(),
@@ -1679,7 +1706,11 @@ impl Theme {
         };
         let effects = ThemeEffects {
             background_gradient,
-            background_angle: e.int("backgroundAngle", 180, 0, 360)?,
+            background_angle: e.int("backgroundAngle", d.background_angle, 0, 360)?,
+            ambient_light: e.choice("ambientLight", d.ambient_light)?,
+            light_intensity: e.decimal("lightIntensity", d.light_intensity, 0.0, 1.0)?,
+            surface_glow: e.decimal("surfaceGlow", d.surface_glow, 0.0, 1.0)?,
+            card_sheen: e.flag("cardSheen", d.card_sheen)?,
         };
 
         Ok(Self {
@@ -2762,6 +2793,29 @@ mod tests {
             .expect("docs/themes/aurora.kanso-theme.json must stay importable");
         assert_eq!(aurora.cards.caption, CardCaption::Hover);
         assert_eq!(aurora.effects.background_gradient.len(), 3);
+
+        let oled = Theme::from_json(include_str!("../../../../docs/themes/oled.kanso-theme.json"))
+            .expect("docs/themes/oled.kanso-theme.json must stay importable");
+        assert_eq!(oled.colors.background, "#000000");
+        assert_eq!(oled.effects.ambient_light, AmbientLight::Prism);
+        assert!(oled.effects.light_intensity > 0.0);
+        assert!(oled.effects.surface_glow > 0.0);
+        assert!(oled.effects.card_sheen);
+        assert_eq!(oled.cards.hover, CardHover::Glow);
+        assert!(oled.to_json().contains("\"kansoTheme\": 3"));
+        assert_eq!(Theme::from_json(&oled.to_json()).unwrap(), oled);
+
+        // Reject invalid ambientLight values and out-of-range intensities
+        assert!(Theme::from_json(r##"{"name":"Bad","colors":{},"effects":{"ambientLight":"laser"}}"##).is_err());
+        assert!(Theme::from_json(r##"{"name":"Bad","colors":{},"effects":{"lightIntensity":"high"}}"##).is_err());
+        assert!(Theme::from_json(r##"{"name":"Bad","colors":{},"effects":{"cardSheen":"yes"}}"##).is_err());
+        let clamped_light = Theme::from_json(
+            r##"{"name":"Clamped","colors":{},"effects":{"ambientLight":"halo","lightIntensity":2.5,"surfaceGlow":-0.4,"cardSheen":true}}"##
+        ).unwrap();
+        assert_eq!(clamped_light.effects.ambient_light, AmbientLight::Halo);
+        assert_eq!(clamped_light.effects.light_intensity, 1.0);
+        assert_eq!(clamped_light.effects.surface_glow, 0.0);
+        assert!(clamped_light.effects.card_sheen);
 
         // The two that ship inside the app are written as the app itself would export them:
         // every name they use is known, and reading them back changes nothing. They were

@@ -1051,6 +1051,15 @@ export const it = {
   "export.col.favorite": "Preferito",
   "export.col.version": "Versione",
   "export.col.notes": "Note",
+  "theme.ed.lightSection": "Effetti di luce",
+  "theme.ed.ambientLight": "Luce ambientale",
+  "theme.ed.lightNone": "Nessuna",
+  "theme.ed.lightAurora": "Aurora",
+  "theme.ed.lightHalo": "Alone",
+  "theme.ed.lightPrism": "Prisma OLED",
+  "theme.ed.lightIntensity": "Intensità luce",
+  "theme.ed.surfaceGlow": "Bagliore superfici",
+  "theme.ed.cardSheen": "Riflesso luce sulle copertine",
 } as const;
 
 export type MessageKey = keyof typeof it;

@@ -1041,4 +1041,13 @@ export const ru: Dictionary = {
   "export.col.favorite": "Избранное",
   "export.col.version": "Версия",
   "export.col.notes": "Заметки",
+  "theme.ed.lightSection": "Световые эффекты",
+  "theme.ed.ambientLight": "Фоновый свет",
+  "theme.ed.lightNone": "Нет",
+  "theme.ed.lightAurora": "Аврора",
+  "theme.ed.lightHalo": "Ореол",
+  "theme.ed.lightPrism": "Призма OLED",
+  "theme.ed.lightIntensity": "Яркость света",
+  "theme.ed.surfaceGlow": "Свечение элементов",
+  "theme.ed.cardSheen": "Блик на обложках",
 };

@@ -43,11 +43,12 @@ Esempi / Examples: [`nord`](themes/nord.kanso-theme.json) (solo colori, formato 
 [`arcade`](themes/arcade.kanso-theme.json) (angoli tagliati, titoli pixel, icone squadrate, bordi
 netti e bagliore al passaggio, riquadri pieni nella scheda del gioco, animazioni vivaci),
 [`aurora`](themes/aurora.kanso-theme.json) (sfondo sfumato, forme tonde, riquadri di vetro nella
-scheda del gioco sopra la copertina molto sfocata). Entrambi usano i layout attuali: copertine
-che raccontano il gioco al passaggio del mouse e scheda a riquadri con le altre schede che scorrono.
-Arcade e Aurora sono anche inclusi nell'app: il tema incluso e il file sono la stessa cosa.
-Pannello laterale, Store e News hanno in entrambi la disposizione predefinita di Kanso, quella
-che avevano prima che un tema potesse cambiarla: chi li usa li ritrova com'erano.
+scheda del gioco sopra la copertina molto sfocata) e
+[`oled`](themes/oled.kanso-theme.json) (nero puro `#000000` per schermi OLED, luce ambiente
+`prism`, bagliori ciano/viola sulle superfici e riflesso sulle copertine al passaggio del mouse).
+Tutti e tre sono anche inclusi nell'app: il tema incluso e il file sono la stessa cosa.
+In Arcade e Aurora pannello laterale, Store e News hanno la disposizione predefinita di Kanso,
+mentre `oled` personalizza anche le schede di navigazione con stile pillola e bagliore pieno.
 
 Due altri esempi, [`arcade-rows`](themes/arcade-rows.kanso-theme.json) e
 [`aurora-grid`](themes/aurora-grid.kanso-theme.json), hanno lo stesso aspetto di Arcade e Aurora
@@ -165,7 +166,14 @@ they had before. The one difference between versions is about `home.sections`, e
   },
   "shapes": { "controlRadius": 8, "panelRadius": 12, "chipRadius": 6, "panelShape": "rounded" },
   "icons": { "strokeWidth": 2, "corners": "round", "scale": 1, "fill": 0 },
-  "effects": { "backgroundGradient": [], "backgroundAngle": 180 },
+  "effects": {
+    "backgroundGradient": [],
+    "backgroundAngle": 180,
+    "ambientLight": "none",
+    "lightIntensity": 0.6,
+    "surfaceGlow": 0,
+    "cardSheen": false
+  },
   "detail": {
     "layout": "bento",
     "backdrop": "art",
@@ -362,12 +370,16 @@ Le misure sono in pixel. *Sizes are in pixels.*
 | `scale` | 0.8 – 1.4 | Dimensione rispetto al normale |
 | `fill` | 0 – 0.6 | Opacità di un riempimento nel colore dell'icona (0 = solo contorno) |
 
-### `effects` — Sfondo
+### `effects` — Sfondo ed effetti di luce
 
 | Chiave / Key | Valori / Values | Significato / Meaning |
 | --- | --- | --- |
 | `backgroundGradient` | 2 o 3 colori | Sfondo sfumato della finestra; `[]` per il colore pieno `colors.background` |
 | `backgroundAngle` | 0 – 360 | Direzione della sfumatura in gradi (180 = dall'alto in basso) |
+| `ambientLight` | `none`, `aurora`, `halo`, `prism` | Luce ambientale morbida sullo sfondo (`prism` è pensato per il nero puro `#000000` OLED) |
+| `lightIntensity` | 0 – 1 | Intensità degli aloni di luce ambientale |
+| `surfaceGlow` | 0 – 1 | Intensità dei bagliori luminosi su bordi, schede attive, pulsanti e card al passaggio del mouse |
+| `cardSheen` | `true`, `false` | Riflesso diagonale di luce sulle copertine al passaggio del mouse |
 
 ### `detail` — La scheda di un gioco
 

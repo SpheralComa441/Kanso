@@ -1,0 +1,134 @@
+{
+  "kansoTheme": 3,
+  "name": "Kanso OLED",
+  "author": "Kanso",
+  "description": "True black for OLED displays, with luminous cyan and violet light effects.",
+  "colorScheme": "dark",
+  "colors": {
+    "background": "#000000",
+    "surface": "#06070c",
+    "elevated": "#0e101a",
+    "border": "#1a1e2e",
+    "borderStrong": "#353f63",
+    "text": "#f5f7ff",
+    "textSecondary": "#d1d8f0",
+    "textMuted": "#909bb8",
+    "textFaint": "#64708f",
+    "accent": "#00e5ff",
+    "accentHover": "#5ef0ff",
+    "onAccent": "#001014",
+    "accentSecondary": "#a855ff"
+  },
+  "fontFamily": "Manrope",
+  "typography": {
+    "headingFont": "Tektur",
+    "headingWeight": 600,
+    "headingUppercase": false,
+    "headingSpacing": 0.02,
+    "scale": 1,
+    "labelFont": "JetBrains Mono",
+    "labelUppercase": true
+  },
+  "layout": {
+    "cardMinWidth": 190,
+    "cardRadius": 16,
+    "sidebarWidth": 212,
+    "gridGap": 18,
+    "headerHeight": 52,
+    "contentPadding": 24,
+    "sidebarSide": "left",
+    "dividers": false,
+    "scrollbars": "auto",
+    "windowControls": "bars",
+    "navHeadings": "accent",
+    "navPages": "secondary"
+  },
+  "cards": {
+    "shape": "rounded",
+    "aspect": "2:3",
+    "borderWidth": 1,
+    "shadow": "none",
+    "hover": "glow",
+    "caption": "hover"
+  },
+  "shapes": {
+    "controlRadius": 10,
+    "panelRadius": 18,
+    "chipRadius": 8,
+    "panelShape": "rounded"
+  },
+  "icons": {
+    "strokeWidth": 1.85,
+    "corners": "round",
+    "scale": 1,
+    "fill": 0.1
+  },
+  "effects": {
+    "backgroundGradient": [],
+    "backgroundAngle": 180,
+    "ambientLight": "prism",
+    "lightIntensity": 0.72,
+    "surfaceGlow": 0.8,
+    "cardSheen": true
+  },
+  "detail": {
+    "layout": "bento",
+    "backdrop": "art",
+    "backdropBlur": 28,
+    "backdropDim": 0.72,
+    "tiles": "glass",
+    "tileGap": 14,
+    "cards": "rail",
+    "keyTitles": "accent",
+    "cardTitles": "secondary"
+  },
+  "motion": {
+    "level": "smooth",
+    "sheet": "rise",
+    "view": "fade",
+    "stagger": true
+  },
+  "home": {
+    "sections": ["resume", "upNext", "mostPlayed", "recommendations", "deals", "plugins"],
+    "effects": "seasonal"
+  },
+  "nav": {
+    "pages": ["home", "store", "news", "stats", "emulators"],
+    "groups": ["library", "status", "platform", "genres", "tags"],
+    "pagesPosition": "top",
+    "pagesAlign": "center",
+    "tabStyle": "pill",
+    "tabRadius": null,
+    "tabBorderWidth": 1.5,
+    "tabPaddingX": 14,
+    "tabPaddingY": 6,
+    "tabGap": 6,
+    "tabIcons": true,
+    "tabLabels": true,
+    "tabCounts": true,
+    "tabBarBackground": "none",
+    "tabColor": null,
+    "tabHoverColor": null,
+    "tabActiveColor": null,
+    "tabFrameColor": "#00e5ff",
+    "tabFrameAccent": "#a855ff",
+    "tabActiveBackground": null,
+    "tabRestOpacity": 0.42,
+    "tabAnimation": "wave",
+    "tabAnimationSpeed": 5,
+    "tabGlow": 1,
+    "tabTransition": "fade",
+    "tabTransitionMs": 360
+  },
+  "store": {
+    "tabs": ["all", "picks", "steam", "epic", "gog", "others", "liked"],
+    "layout": "grid",
+    "figures": true
+  },
+  "news": {
+    "layout": "magazine",
+    "pictures": true,
+    "summaries": true
+  },
+  "fontFiles": []
+}
