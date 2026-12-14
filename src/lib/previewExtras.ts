@@ -29,7 +29,7 @@ const PLUGINS: PluginSeed[] = [
     version: "1.0.0",
     author: "Kanso",
     description:
-      "Quanto dura un gioco: storia principale, storia + extra, completista. Dati di howlongtobeat.com.",
+      "Durata stimata (storia, extra, completista) da howlongtobeat.com.",
     homepage: "https://howlongtobeat.com",
     hosts: ["howlongtobeat.com"],
     gameDetails: true,
@@ -137,7 +137,7 @@ const PLUGINS: PluginSeed[] = [
     version: "1.1.0",
     author: "Kanso",
     description:
-      "Quante mod ha un gioco su Nexus Mods, con il link alla sua pagina delle mod nel browser. Non serve un account. Usa l'elenco pubblico dei giochi di Nexus Mods; se non è disponibile, cerca per titolo il gioco di cui è aperta la scheda.",
+      "Numero di mod su Nexus Mods e link diretto alla pagina del gioco. Non serve account.",
     homepage: "https://www.nexusmods.com",
     hosts: ["data.nexusmods.com", "api.nexusmods.com"],
     gameDetails: true,
@@ -202,7 +202,7 @@ const PLUGINS: PluginSeed[] = [
     version: "1.0.0",
     author: "Kanso",
     description:
-      "Aggiunge alla libreria i giochi che hai comprato o riscattato su itch.io, sotto una piattaforma tutta loro, letti con la chiave API del tuo account. Avvia apre il gioco nell'app di itch, oppure la sua pagina nel browser.",
+      "Importa la tua libreria itch.io tramite chiave API e apre i giochi nell'app itch o nel browser.",
     homepage: "https://itch.io",
     hosts: ["api.itch.io", "img.itch.zone"],
     gameDetails: false,
@@ -216,7 +216,7 @@ const PLUGINS: PluginSeed[] = [
         key: "apiKey",
         kind: "secret",
         label: "Chiave API di itch.io",
-        help: "Si crea su itch.io, in Settings → API keys. Resta nelle impostazioni di Kanso su questo PC e viene inviata solo ad api.itch.io.",
+        help: "Creala su itch.io in Settings → API keys (salvata in locale, inviata solo ad api.itch.io).",
         default: "",
         options: [],
       },

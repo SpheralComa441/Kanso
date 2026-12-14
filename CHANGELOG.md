@@ -2,6 +2,11 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## 0.4.7
+
+- **Cleaner, more concise interface copy.** Simplified verbose descriptions, subtitles, and hints across *Add local game (.exe)*, *Settings* (Library, Emulators, Store Accounts, Appearance, Home, Store, DLSS, News, Plugins, Updates, Backups), *Export*, *Edit game*, *Statistics*, and bundled plugin manifests (`howlongtobeat`, `nexus-mods`, `itch-library`) in all four languages (`it`, `en`, `es`, `ru`).
+- **Consistent UNC validation.** Updated *Add local game (.exe)* to use the shared `isUncPath` helper so mixed-slash UNC paths display the dedicated UNC error message.
+
 ## 0.4.6
 
 - **Library, metadata & backup integrity.** Fixed *Edit game* so saving title/genre edits never wipes scanner-detected executables or falsely enables `customLaunch`, while still letting users explicitly clear a custom override. Fixed stale background metadata enrichment timestamp guards (`commit_enriched_game_from`), deduplicated incoming scan IDs before merge, validated game existence before modifying cover files on disk, prevented plugin library reconciliation from wiping data on transient DB read errors by committing upserts and deletes in a single SQLite transaction, preserved locally enabled plugins and deduplicated smart collections on backup re-import, and switched all JSON/export/account/theme/backup writes to unique sibling atomic temp files.

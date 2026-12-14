@@ -5,6 +5,7 @@ import {
   addCustomExecutable,
   isAbsoluteLocalPath,
   isRunningInTauri,
+  isUncPath,
   pickExecutableFile,
   suggestTitleFromExePath,
 } from "../lib/backend";
@@ -85,7 +86,7 @@ export function AddLocalGameModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = exePath.trim();
-    if (trimmed.startsWith("\\\\") || trimmed.startsWith("//")) {
+    if (isUncPath(trimmed)) {
       setErrorMsg(t("addExe.uncError"));
       return;
     }

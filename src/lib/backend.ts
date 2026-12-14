@@ -143,7 +143,7 @@ export const DEFAULT_EXPORT_COLUMNS = [
   "lastPlayed",
 ] as const;
 
-function isUncPath(path: string): boolean {
+export function isUncPath(path: string): boolean {
   return /^[\\/]{2}/.test(path.trim());
 }
 

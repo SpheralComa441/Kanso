@@ -10,10 +10,10 @@
   "version": "1.0.0",
   "author": "Kanso",
   "description": {
-    "en": "Adds the games you bought or claimed on itch.io to the library, under a platform of their own, read with your account's API key. Play opens the game in the itch app, or its page in the browser.",
-    "it": "Aggiunge alla libreria i giochi che hai comprato o riscattato su itch.io, sotto una piattaforma tutta loro, letti con la chiave API del tuo account. Avvia apre il gioco nell'app di itch, oppure la sua pagina nel browser.",
-    "es": "Añade a la biblioteca los juegos que compraste o reclamaste en itch.io, en una plataforma propia, leídos con la clave API de tu cuenta. Jugar abre el juego en la app de itch, o su página en el navegador.",
-    "ru": "Добавляет в библиотеку игры, купленные или полученные на itch.io, отдельной платформой; они читаются с помощью ключа API вашего аккаунта. «Играть» открывает игру в приложении itch или её страницу в браузере."
+    "en": "Imports your itch.io library via API key and opens games in the itch app or browser.",
+    "it": "Importa la tua libreria itch.io tramite chiave API e apre i giochi nell'app itch o nel browser.",
+    "es": "Importa tu biblioteca de itch.io con tu clave API y abre los juegos en la app de itch o el navegador.",
+    "ru": "Импортирует библиотеку itch.io по ключу API и открывает игры в приложении itch или браузере."
   },
   "homepage": "https://itch.io",
   "hosts": ["api.itch.io", "img.itch.zone"],
@@ -35,10 +35,10 @@
         "ru": "Ключ API itch.io"
       },
       "help": {
-        "en": "Create one on itch.io, under Settings → API keys. It is kept in Kanso's settings on this PC and sent to api.itch.io only.",
-        "it": "Si crea su itch.io, in Settings → API keys. Resta nelle impostazioni di Kanso su questo PC e viene inviata solo ad api.itch.io.",
-        "es": "Se crea en itch.io, en Settings → API keys. Se guarda en los ajustes de Kanso en este PC y solo se envía a api.itch.io.",
-        "ru": "Создаётся на itch.io, в разделе Settings → API keys. Хранится в настройках Kanso на этом ПК и отправляется только на api.itch.io."
+        "en": "Create one on itch.io under Settings → API keys (stored locally, sent only to api.itch.io).",
+        "it": "Creala su itch.io in Settings → API keys (salvata in locale, inviata solo ad api.itch.io).",
+        "es": "Créala en itch.io en Settings → API keys (guardada en local, enviada solo a api.itch.io).",
+        "ru": "Создаётся на itch.io в Settings → API keys (хранится локально, отправляется только на api.itch.io)."
       }
     },
     {
