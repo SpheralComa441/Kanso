@@ -35,7 +35,7 @@
 
 | | |
 |---|---|
-| ![La libreria come griglia di copertine con Collezioni dinamiche, ordinamento ed esportazione; la copertina sotto il puntatore mostra generi, ore, ultima sessione e valutazione ProtonDB / Steam Deck](docs/screenshots/library.webp) | ![La scheda di un gioco: selettore del profilo di avvio, copia scheda in Markdown, appunti personali in Markdown, attività e compatibilità ProtonDB & Steam Deck](docs/screenshots/game.webp) |
+| ![La libreria come griglia di copertine con Collezioni dinamiche, aggiunta rapida .exe, ordinamento ed esportazione; la copertina sotto il puntatore mostra generi, ore, ultima sessione e valutazione ProtonDB / Steam Deck](docs/screenshots/library.webp) | ![La scheda di un gioco: selettore del profilo di avvio, copia scheda in Markdown, appunti personali in Markdown, attività e compatibilità ProtonDB & Steam Deck](docs/screenshots/game.webp) |
 | ![Statistiche: heatmap annuale di 365 giorni, serie consecutive, confronto anno su anno, filtri, giochi più giocati e ore per piattaforma](docs/screenshots/statistics.webp) | ![La stessa libreria con quattro dei temi inclusi](docs/screenshots/themes.webp) |
 
 ![Passaggio tra Home, Store, News, Statistiche ed Emulatori dalla barra di navigazione in alto, con tinta al passaggio del mouse, riquadro ad onda soft e transizioni fade](docs/screenshots/navigation-demo.gif)
@@ -115,15 +115,16 @@ Una volta installato, Kanso controlla automaticamente le nuove versioni su GitHu
 SHA-256 e installare gli aggiornamenti direttamente in app, con una finestra in linea con il
 tema attivo.
 
-![La finestra di aggiornamento in app coordinata con il tema attivo, con le novità di Kanso 0.4.3 e verifica SHA-256](docs/screenshots/updater.webp)
+![La finestra di aggiornamento in app coordinata con il tema attivo, con le novità di Kanso 0.4.8 e verifica SHA-256](docs/screenshots/updater.webp)
 
 ## Temi e plugin
 
-- **Temi**: otto sono inclusi, e *Impostazioni → Aspetto* ha un editor visuale con anteprima
-  dal vivo per colori, font, schede di navigazione, forme delle card e opzioni di layout per
-  Libreria, Statistiche e heatmap annuale, con esportazione diretta in `.json`. Per
-  l'organizzazione avanzata — ordine delle sezioni, icone, font incorporati e pieno controllo
-  tramite file — si scrive o si importa un file `.kanso-theme.json`:
+- **Temi**: nove sono inclusi (tra cui il nero assoluto **Kanso OLED**), e *Impostazioni → Aspetto*
+  ha un editor visuale con anteprima dal vivo per colori, font, schede di navigazione, effetti di
+  luce (luce ambientale, bagliore sulle superfici e riflesso sulle copertine), forme delle card e
+  opzioni di layout per Libreria, Statistiche e heatmap annuale, con esportazione diretta in
+  `.json`. Per l'organizzazione avanzata — ordine delle sezioni, icone, font incorporati e pieno
+  controllo tramite file — si scrive o si importa un file `.kanso-theme.json`:
   [docs/THEMES.md](docs/THEMES.md), con esempi in [docs/themes/](docs/themes/).
 - **Plugin**: dieci ufficiali sono inclusi (quanto dura un gioco, recensioni e notizie di
   Steam, PCGamingWiki, compatibilità ProtonDB e Steam Deck, Nexus Mods, storico dei prezzi,

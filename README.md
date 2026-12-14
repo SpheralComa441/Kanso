@@ -41,7 +41,7 @@
 
 | | |
 |---|---|
-| ![The library as a grid of covers with Smart Collections, catalog export and sort controls; the hovered cover shows genres, play time, last session and ProtonDB / Steam Deck rating](docs/screenshots/library.webp) | ![A game's sheet: launch profile selector, Markdown card copy, personal Markdown notes, 30-day activity and ProtonDB & Steam Deck compatibility](docs/screenshots/game.webp) |
+| ![The library as a grid of covers with Smart Collections, Add .exe, catalog export and sort controls; the hovered cover shows genres, play time, last session and ProtonDB / Steam Deck rating](docs/screenshots/library.webp) | ![A game's sheet: launch profile selector, Markdown card copy, personal Markdown notes, 30-day activity and ProtonDB & Steam Deck compatibility](docs/screenshots/game.webp) |
 | ![Statistics: 365-day annual activity heatmap, streaks, year-over-year comparison, platform and genre filters, most played games and hours by platform](docs/screenshots/statistics.webp) | ![The same library under four of the built-in themes](docs/screenshots/themes.webp) |
 
 ![Switching between Home, Store, News, Statistics and Emulators from the top navigation bar, with hover tint, soft wave frame and fade transitions](docs/screenshots/navigation-demo.gif)
@@ -117,13 +117,14 @@ Once installed, Kanso checks GitHub Releases automatically on startup (configura
 *Settings → General*) and offers to download, SHA-256 verify and install new versions directly
 in the app, in a dialog styled to match your active theme.
 
-![The in-app update dialog styled to match the active theme, showing Kanso 0.4.3 release notes and SHA-256 verification](docs/screenshots/updater.webp)
+![The in-app update dialog styled to match the active theme, showing Kanso 0.4.8 release notes and SHA-256 verification](docs/screenshots/updater.webp)
 
 ## Themes and plugins
 
-- **Themes**: eight are built in, and *Settings → Appearance* has a four-tab live visual editor
-  for colours, fonts, page navigation tabs, Statistics defaults and heatmap colours, Library
-  toggles (sort & export), card shapes and layout, with direct `.json` export.
+- **Themes**: nine are built in (including true-black **Kanso OLED**), and *Settings → Appearance*
+  has a four-tab live visual editor for colours, fonts, page navigation tabs, light effects
+  (ambient light, surface glow and cover sheen), Statistics defaults and heatmap colours, Library
+  toggles (sort, export & Add `.exe`), card shapes and layout, with direct `.json` export.
   For advanced arrangement — custom section ordering, icon packs, embedded fonts and full JSON
   control — write or import a `.kanso-theme.json` file: [docs/THEMES.md](docs/THEMES.md), with
   examples in [docs/themes/](docs/themes/).
