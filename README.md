@@ -117,7 +117,7 @@ Once installed, Kanso checks GitHub Releases automatically on startup (configura
 *Settings → General*) and offers to download, SHA-256 verify and install new versions directly
 in the app, in a dialog styled to match your active theme.
 
-![The in-app update dialog styled to match the active theme, showing Kanso 0.4.8 release notes and SHA-256 verification](docs/screenshots/updater.webp)
+![The in-app update dialog styled to match the active theme, showing Kanso 0.4.9 release notes and SHA-256 verification](docs/screenshots/updater.webp)
 
 ## Themes and plugins
 

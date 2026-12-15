@@ -2,6 +2,11 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## 0.4.9
+
+- **Redesigned monochrome *Kanso OLED* theme.** Rebuilt `docs/themes/oled.kanso-theme.json` as a calm pitch-black (`#000000`) theme paired with soft white and muted grey tones (`#d6d9e0` / `#a8adb8` / `#c8cdd6`), zero ambient lights, glow, or hover sheen, understated matte pill tabs, and solid dark detail tiles — gentle on the eyes and on OLED pixels. (Optional ambient light, surface glow, and cover sheen remain available in the *Theme Editor* for custom themes.)
+- **Seamless game detail view across all themes.** Removed the outer rectangular dialog box-shadow and hairline border that appeared around open game sheets when surface glow was enabled, stripped clipping outer shadows on glass tiles, and removed the outer shadow on the classic single-sheet layout so every game detail view blends cleanly into the blurred cover backdrop.
+
 ## 0.4.8
 
 - **Built-in *Kanso OLED* theme.** Added a true-black (`#000000`) theme tailored for OLED displays (`docs/themes/oled.kanso-theme.json`, available out of the box in *Settings → Appearance*), featuring obsidian surfaces, electric cyan & ultraviolet accents, pill wave navigation tabs at full halo glow, obsidian glass detail tiles, and a luminous swatch preview.
