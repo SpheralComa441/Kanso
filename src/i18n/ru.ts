@@ -104,6 +104,8 @@ export const ru: Dictionary = {
   "fav.removeNamed": "Убрать {title} из избранного",
 
   "detail.close": "Закрыть сведения",
+  "detail.showFull": "Все сведения",
+  "detail.showCompact": "Компактный вид",
   "detail.coverAlt": "Обложка: {title}",
   "detail.noCover": "Нет обложки",
   "detail.genres": "Жанры",
@@ -415,6 +417,8 @@ export const ru: Dictionary = {
   "settings.showTagsHelp": "Список меток под жанрами. Метки остаются в карточках игр.",
   "settings.expandGenresOnClick": "Раскрывать список жанров по клику",
   "settings.expandGenresOnClickHelp": "Раскрывает боковой список при клике на «Жанры» (иначе используйте стрелку).",
+  "settings.compactDetailWindowed": "Компактная карточка в оконном режиме",
+  "settings.compactDetailWindowedHelp": "Показывает только основное, пока Kanso не развёрнут на весь экран.",
   "detail.more": "Другие карточки",
   "detail.pinHint": "Щёлкните карточку, чтобы она всегда была на виду",
   "detail.pin": "Держать «{title}» всегда на виду",

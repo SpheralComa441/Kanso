@@ -105,6 +105,8 @@ export const es: Dictionary = {
   "fav.removeNamed": "Quitar {title} de favoritos",
 
   "detail.close": "Cerrar detalles",
+  "detail.showFull": "Todos los detalles",
+  "detail.showCompact": "Vista compacta",
   "detail.coverAlt": "Carátula de {title}",
   "detail.noCover": "Sin carátula",
   "detail.genres": "Géneros",
@@ -420,6 +422,8 @@ export const es: Dictionary = {
   "settings.showTagsHelp": "La lista de etiquetas bajo los géneros. Las etiquetas siguen en las fichas de los juegos.",
   "settings.expandGenresOnClick": "Desplegar lista de géneros al hacer clic",
   "settings.expandGenresOnClickHelp": "Despliega la lista lateral al pulsar «Géneros» (si no, usa la flecha).",
+  "settings.compactDetailWindowed": "Ficha compacta en modo ventana",
+  "settings.compactDetailWindowedHelp": "Muestra solo lo esencial cuando Kanso no está a pantalla completa.",
   "detail.more": "Otras fichas",
   "detail.pinHint": "Haz clic en una ficha para tenerla siempre a la vista",
   "detail.pin": "Mantener «{title}» siempre a la vista",

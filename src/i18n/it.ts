@@ -108,6 +108,8 @@ export const it = {
   "fav.removeNamed": "Rimuovi {title} dai preferiti",
 
   "detail.close": "Chiudi dettagli",
+  "detail.showFull": "Tutti i dettagli",
+  "detail.showCompact": "Vista compatta",
   "detail.coverAlt": "Copertina di {title}",
   "detail.noCover": "Nessuna copertina",
   "detail.genres": "Generi",
@@ -425,6 +427,8 @@ export const it = {
   "settings.showTagsHelp": "L'elenco dei tag sotto i generi. I tag restano nelle schede dei giochi.",
   "settings.expandGenresOnClick": "Espandi elenco generi al clic",
   "settings.expandGenresOnClickHelp": "Apre l'elenco laterale cliccando su «Generi» (altrimenti usa la freccetta).",
+  "settings.compactDetailWindowed": "Scheda gioco compatta in finestra",
+  "settings.compactDetailWindowedHelp": "Mostra solo l'essenziale quando Kanso non è a schermo intero.",
   "detail.more": "Altre schede",
   "detail.pinHint": "Clicca una scheda per tenerla sempre in vista",
   "detail.pin": "Tieni «{title}» sempre in vista",

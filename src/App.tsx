@@ -73,6 +73,7 @@ import {
   syncLibraryMetadata,
   watchPluginBadges,
   watchRunningGames,
+  watchWindowExpanded,
   withExportDefaults,
 } from "./lib/backend";
 import {
@@ -215,6 +216,7 @@ const INITIAL_CONFIG: AppConfig = {
   collections: [],
   gamepadNavigation: true,
   expandGenresOnClick: true,
+  compactDetailWindowed: true,
   disabledScanners: [],
   autoBackup: {
     enabled: true,
@@ -565,6 +567,23 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     previewAnimations,
     config.animations,
   ]);
+
+  /** Whether Kanso currently fills the screen (maximized or fullscreen). */
+  const [isWindowExpanded, setIsWindowExpanded] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let stopWatching: (() => void) | null = null;
+    void watchWindowExpanded((expanded) => {
+      if (active) setIsWindowExpanded(expanded);
+    }).then((stop) => {
+      if (active) stopWatching = stop;
+      else stop();
+    });
+    return () => {
+      active = false;
+      stopWatching?.();
+    };
+  }, []);
 
   // What the libraries the plugins bring are called: every name of a platform drawn below
   // reads it, so it is set here, while rendering, before anything below draws
@@ -2381,6 +2400,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             game={detailGame}
             layout={activeTheme.detail.layout}
             cards={activeTheme.detail.cards}
+            compact={config.compactDetailWindowed !== false && !isWindowExpanded}
             emulatorName={
               detailGame?.platform === "emulator"
                 ? (emulators.find((emulator) => emulator.id === detailGame.platformAppId)?.name ?? null)

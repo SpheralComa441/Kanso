@@ -7,6 +7,8 @@ import {
   Eye,
   EyeOff,
   FolderOpen,
+  Maximize2,
+  Minimize2,
   Pencil,
   Play,
   Plus,
@@ -42,6 +44,8 @@ interface GameDetailProps {
   layout: ThemeDetail["layout"];
   /** How the active theme lays out the cards after the figures: scrolling, or all in sight. */
   cards: ThemeDetail["cards"];
+  /** Open in compact essentials-only mode (e.g. when Kanso is not fullscreen/maximized). */
+  compact?: boolean;
   isLaunching: boolean;
   /** `false` while another dialog is stacked on top, so Escape closes only that one. */
   isTopmost: boolean;
@@ -1106,25 +1110,310 @@ function useWideSheet(): boolean {
   return wide;
 }
 
-type LayoutProps = Omit<GameDetailProps, "game" | "layout" | "isTopmost"> & {
+type CompactToggle = {
+  expanded: boolean;
+  onToggle: () => void;
+};
+
+type LayoutProps = Omit<GameDetailProps, "game" | "layout" | "isTopmost" | "compact"> & {
   game: DetectedGame;
   coverUrl: string | null;
   onCoverBroken: () => void;
   playButtonRef: React.RefObject<HTMLButtonElement>;
+  compactToggle?: CompactToggle;
 };
 
-function CloseButton({ onClose }: { onClose: () => void }) {
+function SheetControls({
+  onClose,
+  compactToggle,
+}: {
+  onClose: () => void;
+  compactToggle?: CompactToggle;
+}) {
   const { t } = useI18n();
   return (
-    <button
-      id="close-game-detail-button"
-      type="button"
-      onClick={onClose}
-      aria-label={t("detail.close")}
-      className="absolute right-3 top-3 z-10 rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-oled-elevated hover:text-zinc-100"
+    <div className="absolute right-3 top-3 z-10 flex items-center gap-1">
+      {compactToggle && (
+        <button
+          id="detail-toggle-compact-button"
+          type="button"
+          onClick={compactToggle.onToggle}
+          title={t(compactToggle.expanded ? "detail.showCompact" : "detail.showFull")}
+          aria-label={t(compactToggle.expanded ? "detail.showCompact" : "detail.showFull")}
+          className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-oled-elevated hover:text-zinc-100"
+        >
+          {compactToggle.expanded ? (
+            <Minimize2 className="h-3.5 w-3.5" />
+          ) : (
+            <Maximize2 className="h-3.5 w-3.5" />
+          )}
+        </button>
+      )}
+      <button
+        id="close-game-detail-button"
+        type="button"
+        onClick={onClose}
+        aria-label={t("detail.close")}
+        className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-oled-elevated hover:text-zinc-100"
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+/** Streamlined actions for compact mode: Play/Install, optional launch profile, favorite, edit, folder. */
+function CompactActions({
+  game,
+  isLaunching,
+  onLaunch,
+  onSelectLaunchProfile,
+  onToggleFavorite,
+  onEdit,
+  onOpenFolder,
+  playButtonRef,
+  stacked = false,
+}: Pick<
+  LayoutProps,
+  | "game"
+  | "isLaunching"
+  | "onLaunch"
+  | "onSelectLaunchProfile"
+  | "onToggleFavorite"
+  | "onEdit"
+  | "onOpenFolder"
+  | "playButtonRef"
+> & { stacked?: boolean }) {
+  const { t } = useI18n();
+  const profiles = game.launchProfiles ?? [];
+  const activeProfile = game.activeLaunchProfile
+    ? profiles.find((p) => p.id.toLowerCase() === game.activeLaunchProfile!.toLowerCase())
+    : undefined;
+  const activeProfileId = activeProfile?.id ?? "";
+  const canLaunch = game.isInstalled
+    ? Boolean(
+        activeProfile?.executablePath ||
+          game.executablePath ||
+          (game.platform !== "emulator" && game.launchUri)
+      )
+    : canInstall(game);
+  const secondary =
+    "inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors";
+  const canOpenFolder = game.isInstalled && Boolean(game.executablePath || game.installDir);
+
+  return (
+    <div className={stacked ? "flex flex-col gap-2" : "flex flex-wrap items-center gap-2"}>
+      <button
+        ref={playButtonRef}
+        id="detail-launch-button"
+        type="button"
+        onClick={() => onLaunch(game, activeProfileId || null)}
+        disabled={isLaunching || !canLaunch}
+        className={`inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-zinc-950 transition-colors hover:bg-accent-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60 ${
+          stacked ? "w-full py-2" : "min-w-[8.5rem] py-1.5"
+        }`}
+      >
+        {game.isInstalled ? <Play className="h-4 w-4 fill-current" /> : <Download className="h-4 w-4" />}
+        <span>
+          {!game.isInstalled ? t("common.install") : isLaunching ? t("common.launching") : t("common.play")}
+        </span>
+      </button>
+
+      {game.isInstalled && profiles.length > 0 && (
+        <select
+          id="detail-launch-profile-select"
+          aria-label={t("edit.launchProfiles")}
+          value={activeProfileId}
+          onChange={(e) => onSelectLaunchProfile?.(game, e.target.value || null)}
+          className={`rounded-lg border border-oled-border bg-oled-bg/80 px-2.5 py-1.5 text-xs text-zinc-200 transition-colors hover:border-zinc-600 focus:border-accent/60 focus:outline-none ${
+            stacked ? "w-full" : "max-w-[12rem]"
+          }`}
+        >
+          <option value="">{t("detail.profileStandard")}</option>
+          {profiles.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      )}
+
+      <div className={stacked ? "flex items-center gap-1.5" : "contents"}>
+        <button
+          id="detail-favorite-button"
+          type="button"
+          onClick={() => onToggleFavorite(game)}
+          aria-pressed={game.isFavorite}
+          title={game.isFavorite ? t("detail.inFavorites") : t("detail.favorite")}
+          aria-label={game.isFavorite ? t("detail.inFavorites") : t("detail.favorite")}
+          className={`${secondary} ${stacked ? "flex-1" : ""} ${
+            game.isFavorite
+              ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/15"
+              : "border-oled-border bg-oled-bg/60 text-zinc-300 hover:border-zinc-600"
+          }`}
+        >
+          <Star className={`h-3.5 w-3.5 shrink-0 ${game.isFavorite ? "fill-accent" : ""}`} />
+          {!stacked && (
+            <span className="truncate">{game.isFavorite ? t("detail.inFavorites") : t("detail.favorite")}</span>
+          )}
+        </button>
+
+        <button
+          id="detail-edit-button"
+          type="button"
+          onClick={() => onEdit(game)}
+          title={t("common.edit")}
+          aria-label={t("common.edit")}
+          className={`${secondary} ${stacked ? "flex-1" : ""} border-oled-border bg-oled-bg/60 text-zinc-300 hover:border-zinc-600`}
+        >
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+
+        {canOpenFolder && (
+          <button
+            id="detail-folder-button"
+            type="button"
+            onClick={() => onOpenFolder(game)}
+            title={t("detail.openFolderHelp")}
+            aria-label={t("detail.openFolder")}
+            className={`${secondary} ${stacked ? "flex-1" : ""} border-oled-border bg-oled-bg/60 text-zinc-300 hover:border-zinc-600`}
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Compact essentials-only sheet shown when Kanso is windowed (not fullscreen/maximized).
+ * Uses floating theme tiles directly over the blurred artwork with zero outer frame or halo.
+ */
+function CompactLayout(props: LayoutProps) {
+  const { game, coverUrl, onCoverBroken, isRunning, onClose, onSelectGenre, onSetStatus, compactToggle } = props;
+  const { t, relativePast, number } = useI18n();
+  const wide = useWideSheet();
+
+  const minutes = game.playtimeMinutes;
+  const playtimeText =
+    minutes === null
+      ? "—"
+      : minutes >= 60
+        ? `${number(minutes / 60, minutes < 600 ? 1 : 0)} ${t("detail.hoursUnit")}`
+        : `${number(minutes)} ${t("detail.minutesUnit")}`;
+  const lastPlayedText =
+    game.lastPlayedAt !== null ? relativePast(game.lastPlayedAt) : t("detail.never");
+  const achievementsTotal = game.achievementsTotal ?? 0;
+  const achievementsUnlocked = Math.min(game.achievementsUnlocked ?? 0, achievementsTotal);
+  const achievementsPct =
+    achievementsTotal > 0 ? Math.round((achievementsUnlocked / achievementsTotal) * 100) : 0;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="game-detail-title"
+      data-detail-layout="compact"
+      className="detail-sheet motion-sheet detail-grid relative flex max-h-full w-full items-start"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <X className="h-4 w-4" />
-    </button>
+      {wide && (
+        <div className="detail-compact-side detail-grid scroll-area flex max-h-full shrink-0 flex-col overflow-y-auto">
+          <div className="tile shrink-0 overflow-hidden">
+            <CoverArt game={game} coverUrl={coverUrl} onBroken={onCoverBroken} />
+          </div>
+          <div className="tile shrink-0 p-2.5">
+            <CompactActions {...props} stacked />
+          </div>
+        </div>
+      )}
+
+      <div className="detail-grid scroll-area flex max-h-full min-w-0 flex-1 flex-col overflow-y-auto">
+        <div className="tile shrink-0 space-y-2.5 p-4 pr-20">
+          <SheetControls onClose={onClose} compactToggle={compactToggle} />
+          <Badges game={game} isRunning={isRunning} emulatorName={props.emulatorName} />
+          <h2
+            id="game-detail-title"
+            className="select-text text-2xl font-semibold leading-tight tracking-tight text-zinc-50"
+          >
+            {game.title}
+          </h2>
+          {game.genres.length > 0 && (
+            <ul id="detail-genres" className="flex flex-wrap items-center gap-1.5" aria-label={t("detail.genres")}>
+              {game.genres.slice(0, 6).map((genre) => (
+                <li key={genre}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectGenre(genreKey(genre))}
+                    title={t("detail.showGenre", { genre })}
+                    className="rounded-full border border-oled-border bg-oled-bg/60 px-2.5 py-0.5 text-2xs text-zinc-300 transition-colors hover:border-accent/50 hover:text-accent"
+                  >
+                    {genre}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {game.shortDescription && (
+            <p className="line-clamp-2 select-text text-xs leading-relaxed text-zinc-400">
+              {game.shortDescription}
+            </p>
+          )}
+        </div>
+
+        {!wide && (
+          <div className="tile shrink-0 p-3">
+            <CompactActions {...props} />
+          </div>
+        )}
+
+        <div className="detail-grid grid shrink-0 grid-cols-3">
+          <div className="tile flex min-w-0 flex-col justify-between gap-1.5 p-3.5" data-rank="key">
+            <span className="micro-label">{t("detail.playtime")}</span>
+            <p id="detail-playtime" className="truncate text-lg font-semibold leading-tight text-zinc-50">
+              {playtimeText}
+            </p>
+          </div>
+          <div className="tile flex min-w-0 flex-col justify-between gap-1.5 p-3.5" data-rank="key">
+            <span className="micro-label">{t("detail.lastPlayed")}</span>
+            <p id="detail-last-played" className="truncate text-lg font-semibold leading-tight text-zinc-50">
+              {lastPlayedText}
+            </p>
+          </div>
+          {achievementsTotal > 0 ? (
+            <div className="tile flex min-w-0 flex-col justify-between gap-1.5 p-3.5" data-rank="key">
+              <span className="micro-label">{t("achievements.title")}</span>
+              <div className="min-w-0 space-y-1.5">
+                <p id="detail-achievements-compact" className="truncate text-lg font-semibold leading-tight text-zinc-50">
+                  {number(achievementsUnlocked)}/{number(achievementsTotal)}
+                </p>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-oled-elevated">
+                  <div
+                    className="h-full rounded-full bg-accent"
+                    style={{ width: `${achievementsPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="tile flex min-w-0 flex-col justify-between gap-1.5 p-3.5" data-rank="key">
+              <span className="micro-label">{t("detail.launches")}</span>
+              <p id="detail-launches" className="truncate text-lg font-semibold leading-tight text-zinc-50">
+                {number(game.playCount)}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="tile shrink-0 space-y-2 p-3.5">
+          <span className="micro-label">{t("detail.status")}</span>
+          <StatusPicker game={game} onSetStatus={onSetStatus} />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -1135,7 +1424,7 @@ function CloseButton({ onClose }: { onClose: () => void }) {
  * cards (description, activity, what the plugins add, files) in a box that moves on by itself.
  */
 function BentoLayout(props: LayoutProps) {
-  const { game, coverUrl, onCoverBroken, isRunning, onClose, onSelectGenre, onSelectTag, onSetStatus, plugins } = props;
+  const { game, coverUrl, onCoverBroken, isRunning, onClose, onSelectGenre, onSelectTag, onSetStatus, plugins, compactToggle } = props;
   const { t, relativePast, shortDate, number } = useI18n();
   const activity = useActivity(game.id);
   const hasAchievements = (game.achievementsTotal ?? 0) > 0;
@@ -1240,8 +1529,8 @@ function BentoLayout(props: LayoutProps) {
       )}
 
       <div className="detail-grid scroll-area flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <div className="tile shrink-0 space-y-3 p-5 pr-12">
-          <CloseButton onClose={onClose} />
+        <div className={`tile shrink-0 space-y-3 p-5 ${compactToggle ? "pr-20" : "pr-12"}`}>
+          <SheetControls onClose={onClose} compactToggle={compactToggle} />
           <Badges game={game} isRunning={isRunning} emulatorName={props.emulatorName} />
           <h2
             id="game-detail-title"
@@ -1305,7 +1594,7 @@ function BentoLayout(props: LayoutProps) {
 
 /** One sheet: the cover on one side, everything else in a column, the actions at the foot. */
 function SheetLayout(props: LayoutProps) {
-  const { game, coverUrl, onCoverBroken, isRunning, onClose, onSelectGenre, onSelectTag, onSetStatus, plugins } = props;
+  const { game, coverUrl, onCoverBroken, isRunning, onClose, onSelectGenre, onSelectTag, onSetStatus, plugins, compactToggle } = props;
   const { t } = useI18n();
   const [editingNotes, setEditingNotes] = useState(false);
   useEffect(() => {
@@ -1329,7 +1618,7 @@ function SheetLayout(props: LayoutProps) {
           className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-[0.14] blur-3xl"
         />
       )}
-      <CloseButton onClose={onClose} />
+      <SheetControls onClose={onClose} compactToggle={compactToggle} />
 
       {/* Translucent: under a cover shorter than the sheet the ambient wash shows through */}
       <div className="relative hidden w-[17rem] shrink-0 self-stretch bg-oled-bg/50 sm:block">
@@ -1339,7 +1628,7 @@ function SheetLayout(props: LayoutProps) {
       {/* Details: everything scrolls except the actions, which stay within reach */}
       <div className="relative flex min-w-0 flex-1 flex-col">
         <div className="scroll-area flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-7 pb-5">
-          <div className="space-y-3 pr-8">
+          <div className={`space-y-3 ${compactToggle ? "pr-16" : "pr-8"}`}>
             <Badges game={game} isRunning={isRunning} emulatorName={props.emulatorName} />
             <h2
               id="game-detail-title"
@@ -1448,13 +1737,20 @@ function useLeaving(game: DetectedGame | null): { shown: DetectedGame | null; cl
   return { shown: game ?? last, closing: !game && closing };
 }
 
-export function GameDetail({ game: openGame, layout, isTopmost, ...rest }: GameDetailProps) {
+export function GameDetail({ game: openGame, layout, compact = false, isTopmost, ...rest }: GameDetailProps) {
   const playButtonRef = useRef<HTMLButtonElement>(null);
   const { usableCover, markBroken } = useBrokenCovers();
   const gameId = openGame?.id ?? null;
   const { onClose } = rest;
   const { shown: game, closing } = useLeaving(openGame);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const [expandedManually, setExpandedManually] = useState(false);
+  const shownId = game?.id ?? null;
+
+  // Reset manual expansion once the sheet finishes closing, switches game, or window maximizes
+  useEffect(() => {
+    setExpandedManually(false);
+  }, [shownId, compact]);
 
   // A sheet on its way out is no longer there for the keyboard or a screen reader
   useEffect(() => {
@@ -1478,7 +1774,14 @@ export function GameDetail({ game: openGame, layout, isTopmost, ...rest }: GameD
   if (!game) return null;
 
   const coverUrl = usableCover(resolveCoverUrl(game.coverPath, game.updatedAt));
-  const Layout = layout === "sheet" ? SheetLayout : BentoLayout;
+  const useCompact = compact && !expandedManually;
+  const Layout = useCompact ? CompactLayout : layout === "sheet" ? SheetLayout : BentoLayout;
+  const compactToggle: CompactToggle | undefined = compact
+    ? {
+        expanded: expandedManually,
+        onToggle: () => setExpandedManually((current) => !current),
+      }
+    : undefined;
 
   return (
     <div
@@ -1500,6 +1803,7 @@ export function GameDetail({ game: openGame, layout, isTopmost, ...rest }: GameD
         coverUrl={coverUrl}
         onCoverBroken={() => coverUrl && markBroken(coverUrl)}
         playButtonRef={playButtonRef}
+        compactToggle={compactToggle}
       />
     </div>
   );

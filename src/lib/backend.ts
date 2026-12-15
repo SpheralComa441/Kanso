@@ -424,6 +424,7 @@ const DEFAULT_CONFIG: AppConfig = {
   collections: [],
   gamepadNavigation: true,
   expandGenresOnClick: true,
+  compactDetailWindowed: true,
   disabledScanners: [],
   autoBackup: {
     enabled: true,
@@ -763,6 +764,7 @@ export async function getSettings(): Promise<AppConfig> {
       collections: withCollections(parsed.collections),
       gamepadNavigation: parsed.gamepadNavigation !== false,
       expandGenresOnClick: parsed.expandGenresOnClick !== false,
+      compactDetailWindowed: parsed.compactDetailWindowed !== false,
       disabledScanners: withDisabledScanners(parsed.disabledScanners),
       autoBackup: withAutoBackup(parsed.autoBackup),
       exportDefaults: withExportDefaults(parsed.exportDefaults),
@@ -847,6 +849,7 @@ export async function saveSettings(config: AppConfig): Promise<AppConfig> {
     collections: withCollections(config.collections),
     gamepadNavigation: config.gamepadNavigation !== false,
     expandGenresOnClick: config.expandGenresOnClick !== false,
+    compactDetailWindowed: config.compactDetailWindowed !== false,
     disabledScanners: withDisabledScanners(config.disabledScanners),
     autoBackup: withAutoBackup(config.autoBackup),
     exportDefaults: withExportDefaults(config.exportDefaults),
@@ -2283,6 +2286,44 @@ export async function watchWindowMaximized(
     appWindow
       .isMaximized()
       .then(onChange)
+      .catch(() => {});
+  };
+  sync();
+  return appWindow.onResized(sync);
+}
+
+/**
+ * Reports whether Kanso currently occupies the full screen (either maximized or OS fullscreen).
+ * Outside Tauri, mirrors browser fullscreen or a maximized browser viewport.
+ */
+export async function watchWindowExpanded(
+  onChange: (isExpanded: boolean) => void
+): Promise<() => void> {
+  if (!isTauri()) {
+    const syncBrowser = () => {
+      const fullscreen = Boolean(document.fullscreenElement);
+      const fillsScreen =
+        typeof window.screen?.availWidth === "number" &&
+        window.screen.availWidth > 0 &&
+        window.innerWidth >= window.screen.availWidth - 40 &&
+        window.innerHeight >= window.screen.availHeight - 120;
+      onChange(fullscreen || fillsScreen);
+    };
+    syncBrowser();
+    window.addEventListener("resize", syncBrowser);
+    document.addEventListener("fullscreenchange", syncBrowser);
+    return () => {
+      window.removeEventListener("resize", syncBrowser);
+      document.removeEventListener("fullscreenchange", syncBrowser);
+    };
+  }
+  const appWindow = getCurrentWindow();
+  const sync = () => {
+    Promise.all([
+      appWindow.isMaximized().catch(() => false),
+      appWindow.isFullscreen().catch(() => false),
+    ])
+      .then(([maximized, fullscreen]) => onChange(Boolean(maximized || fullscreen)))
       .catch(() => {});
   };
   sync();

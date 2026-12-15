@@ -863,6 +863,9 @@ pub struct AppConfig {
     /// alongside opening the Genres grid. On by default; when turned off in Settings, the
     /// list unfolds only via its chevron button.
     pub expand_genres_on_click: bool,
+    /// Whether opening a game sheet while the window is not maximized/fullscreen uses compact
+    /// essentials-only mode. On by default; can be toggled in Settings → General.
+    pub compact_detail_windowed: bool,
     /// Store / source scanner IDs skipped during library scans (from [`SCANNABLE_PLATFORMS`]).
     pub disabled_scanners: Vec<String>,
     /// Periodic automated backup snapshot schedule, retention, and optional custom folder.
@@ -1026,6 +1029,7 @@ impl Default for AppConfig {
             collections: Vec::new(),
             gamepad_navigation: true,
             expand_genres_on_click: true,
+            compact_detail_windowed: true,
             disabled_scanners: Vec::new(),
             auto_backup: AutoBackupConfig::default(),
             export_defaults: ExportDefaultsConfig::default(),
@@ -1164,6 +1168,7 @@ impl AppConfig {
             collections: sanitize_collections(self.collections),
             gamepad_navigation: self.gamepad_navigation,
             expand_genres_on_click: self.expand_genres_on_click,
+            compact_detail_windowed: self.compact_detail_windowed,
             disabled_scanners: SCANNABLE_PLATFORMS
                 .iter()
                 .filter(|known| {
@@ -1365,6 +1370,7 @@ mod tests {
             ],
             gamepad_navigation: false,
             expand_genres_on_click: false,
+            compact_detail_windowed: false,
             ..AppConfig::default()
         };
 
@@ -1485,11 +1491,13 @@ mod tests {
         assert!(old.check_for_updates, "checking for updates is on unless switched off");
         assert!(old.gamepad_navigation, "gamepad navigation is on unless switched off");
         assert!(old.expand_genres_on_click, "genres list unfolds on click unless switched off");
+        assert!(old.compact_detail_windowed, "windowed game sheet opens compact unless switched off");
         assert!(old.collections.is_empty());
         assert_eq!(old.skipped_update_version, None);
         assert!(!saved.check_for_updates);
         assert!(!saved.gamepad_navigation);
         assert!(!saved.expand_genres_on_click);
+        assert!(!saved.compact_detail_windowed);
         assert_eq!(saved.collections.len(), 1);
         assert_eq!(saved.collections[0].id, "gdr-backlog");
         assert_eq!(saved.collections[0].platform.as_deref(), Some("steam"));

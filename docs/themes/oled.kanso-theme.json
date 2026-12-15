@@ -90,7 +90,7 @@
   },
   "home": {
     "sections": ["resume", "upNext", "mostPlayed", "recommendations", "deals", "plugins"],
-    "effects": "none"
+    "effects": "seasonal"
   },
   "nav": {
     "pages": ["home", "store", "news", "stats", "emulators"],

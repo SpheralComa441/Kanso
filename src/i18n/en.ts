@@ -104,6 +104,8 @@ export const en: Dictionary = {
   "fav.removeNamed": "Remove {title} from favorites",
 
   "detail.close": "Close details",
+  "detail.showFull": "Full details",
+  "detail.showCompact": "Compact view",
   "detail.coverAlt": "Cover of {title}",
   "detail.noCover": "No cover",
   "detail.genres": "Genres",
@@ -415,6 +417,8 @@ export const en: Dictionary = {
   "settings.showTagsHelp": "The list of tags under the genres. Tags stay in the games' sheets.",
   "settings.expandGenresOnClick": "Expand genres list on click",
   "settings.expandGenresOnClickHelp": "Expands the side list when clicking “Genres” (otherwise use the arrow).",
+  "settings.compactDetailWindowed": "Compact game sheet when windowed",
+  "settings.compactDetailWindowedHelp": "Shows only essentials when Kanso is not fullscreen or maximized.",
   "detail.more": "More cards",
   "detail.pinHint": "Click a card to keep it always in sight",
   "detail.pin": "Keep “{title}” always in sight",

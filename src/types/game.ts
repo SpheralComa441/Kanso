@@ -428,6 +428,8 @@ export interface AppConfig {
   gamepadNavigation: boolean;
   /** Whether clicking Genres in the side panel also unfolds the genres list below it. */
   expandGenresOnClick: boolean;
+  /** Whether opening a game sheet while Kanso is windowed uses compact essentials-only mode. */
+  compactDetailWindowed?: boolean;
   /** Scanner IDs skipped during library discovery. */
   disabledScanners?: string[];
   /** Periodic automatic backup configuration. */

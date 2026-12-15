@@ -2803,6 +2803,7 @@ mod tests {
         assert!(!oled.effects.card_sheen);
         assert_eq!(oled.cards.hover, CardHover::Lift);
         assert_eq!(oled.nav.tab_glow, 0.0);
+        assert_eq!(oled.home.effects, HomeEffects::Seasonal);
         assert!(oled.to_json().contains("\"kansoTheme\": 3"));
         assert_eq!(Theme::from_json(&oled.to_json()).unwrap(), oled);
 

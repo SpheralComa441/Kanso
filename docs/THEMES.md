@@ -45,7 +45,7 @@ netti e bagliore al passaggio, riquadri pieni nella scheda del gioco, animazioni
 [`aurora`](themes/aurora.kanso-theme.json) (sfondo sfumato, forme tonde, riquadri di vetro nella
 scheda del gioco sopra la copertina molto sfocata) e
 [`oled`](themes/oled.kanso-theme.json) (nero assoluto `#000000` con bianco e grigio tenui, senza
-bagliori né animazioni invasive, pensato per non affaticare i pixel degli schermi OLED).
+bagliori né luci invasive, pensato per non affaticare i pixel degli schermi OLED).
 Tutti e tre sono anche inclusi nell'app: il tema incluso e il file sono la stessa cosa.
 In Arcade e Aurora pannello laterale, Store e News hanno la disposizione predefinita di Kanso,
 mentre `oled` usa schede di navigazione a pillola opache senza bagliore.

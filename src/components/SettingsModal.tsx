@@ -260,6 +260,9 @@ export function SettingsModal({
   const [trackPlaytime, setTrackPlaytime] = useState(initialConfig.trackPlaytime);
   const [gamepadNavigation, setGamepadNavigation] = useState(initialConfig.gamepadNavigation);
   const [expandGenresOnClick, setExpandGenresOnClick] = useState(initialConfig.expandGenresOnClick);
+  const [compactDetailWindowed, setCompactDetailWindowed] = useState(
+    initialConfig.compactDetailWindowed !== false
+  );
   const [checkForUpdates, setCheckForUpdates] = useState(initialConfig.checkForUpdates);
   const [animations, setAnimations] = useState(initialConfig.animations);
   const [cardInfo, setCardInfo] = useState(initialConfig.cardInfo);
@@ -327,6 +330,7 @@ export function SettingsModal({
       setTrackPlaytime(initialConfig.trackPlaytime);
       setGamepadNavigation(initialConfig.gamepadNavigation);
       setExpandGenresOnClick(initialConfig.expandGenresOnClick);
+      setCompactDetailWindowed(initialConfig.compactDetailWindowed !== false);
       setCheckForUpdates(initialConfig.checkForUpdates);
       setAnimations(initialConfig.animations);
       setCardInfo(initialConfig.cardInfo);
@@ -527,6 +531,7 @@ export function SettingsModal({
     setTrackPlaytime(saved.trackPlaytime);
     setGamepadNavigation(saved.gamepadNavigation);
     setExpandGenresOnClick(saved.expandGenresOnClick);
+    setCompactDetailWindowed(saved.compactDetailWindowed !== false);
     setCheckForUpdates(saved.checkForUpdates);
     setAnimations(saved.animations);
     setCardInfo(saved.cardInfo);
@@ -776,6 +781,7 @@ export function SettingsModal({
         collections,
         gamepadNavigation,
         expandGenresOnClick,
+        compactDetailWindowed,
         disabledScanners,
         autoBackup: withAutoBackup(autoBackup),
         exportDefaults: withExportDefaults(exportDefaults),
@@ -1004,6 +1010,28 @@ export function SettingsModal({
                     type="checkbox"
                     checked={trackPlaytime}
                     onChange={(e) => setTrackPlaytime(e.target.checked)}
+                    className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                  />
+                </section>
+
+                {/* Compact detail sheet when windowed */}
+                <section className="flex items-center justify-between gap-4 rounded-lg border border-oled-border bg-oled-bg px-3.5 py-2.5">
+                  <div>
+                    <label
+                      htmlFor="compact-detail-windowed-checkbox"
+                      className="block text-xs font-medium text-zinc-200"
+                    >
+                      {t("settings.compactDetailWindowed")}
+                    </label>
+                    <p className="text-2xs leading-relaxed text-zinc-500">
+                      {t("settings.compactDetailWindowedHelp")}
+                    </p>
+                  </div>
+                  <input
+                    id="compact-detail-windowed-checkbox"
+                    type="checkbox"
+                    checked={compactDetailWindowed}
+                    onChange={(e) => setCompactDetailWindowed(e.target.checked)}
                     className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
                   />
                 </section>

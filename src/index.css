@@ -1160,12 +1160,24 @@
     box-shadow: none;
   }
 
+  .detail-sheet[data-detail-layout="compact"] {
+    max-width: clamp(39rem, 68vw, 52rem);
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+  }
+
   .detail-sheet[data-detail-layout="sheet"] {
     max-width: clamp(48rem, 62vw, 80rem);
+    box-shadow: none;
   }
 
   .detail-side {
     width: clamp(15.5rem, 21%, 25rem);
+  }
+
+  .detail-compact-side {
+    width: clamp(11.5rem, 27%, 14rem);
   }
 
   /* ------------------------------------------------------------- Home */
