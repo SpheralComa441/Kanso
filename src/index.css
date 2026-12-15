@@ -1155,6 +1155,9 @@
    */
   .detail-sheet[data-detail-layout="bento"] {
     max-width: clamp(64rem, 84vw, 120rem);
+    background: transparent;
+    border: 0;
+    box-shadow: none;
   }
 
   .detail-sheet[data-detail-layout="sheet"] {
@@ -2336,12 +2339,10 @@
   :root[data-surface-glow][data-detail-tiles="glass"] .tile,
   :root[data-surface-glow][data-detail-tiles="glass"] .pinned-card[data-rank="pinned"],
   :root[data-surface-glow][data-detail-tiles="glass"] .card-rail {
-    box-shadow:
-      inset 0 1px 0 color-mix(in srgb, var(--accent-color) 24%, transparent),
-      0 10px 30px rgb(0 0 0 / 0.55);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--accent-color) 24%, transparent);
   }
 
-  :root[data-surface-glow] [role="dialog"] {
+  :root[data-surface-glow] [role="dialog"]:not(.detail-sheet) {
     box-shadow:
       inset 0 1px 0 var(--glow-soft),
       0 24px 64px rgb(0 0 0 / 0.85),

@@ -1318,7 +1318,7 @@ function SheetLayout(props: LayoutProps) {
       aria-modal="true"
       aria-labelledby="game-detail-title"
       data-detail-layout="sheet"
-      className="detail-sheet motion-sheet relative flex max-h-full w-full overflow-hidden rounded-xl border border-oled-border bg-oled-surface shadow-2xl"
+      className="detail-sheet motion-sheet relative flex max-h-full w-full overflow-hidden rounded-xl border border-oled-border bg-oled-surface"
     >
       {/* Ambient wash of the cover art behind the content */}
       {coverUrl && (

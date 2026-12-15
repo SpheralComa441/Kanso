@@ -2797,18 +2797,26 @@ mod tests {
         let oled = Theme::from_json(include_str!("../../../../docs/themes/oled.kanso-theme.json"))
             .expect("docs/themes/oled.kanso-theme.json must stay importable");
         assert_eq!(oled.colors.background, "#000000");
-        assert_eq!(oled.effects.ambient_light, AmbientLight::Prism);
-        assert!(oled.effects.light_intensity > 0.0);
-        assert!(oled.effects.surface_glow > 0.0);
-        assert!(oled.effects.card_sheen);
-        assert_eq!(oled.cards.hover, CardHover::Glow);
+        assert_eq!(oled.effects.ambient_light, AmbientLight::None);
+        assert_eq!(oled.effects.light_intensity, 0.0);
+        assert_eq!(oled.effects.surface_glow, 0.0);
+        assert!(!oled.effects.card_sheen);
+        assert_eq!(oled.cards.hover, CardHover::Lift);
+        assert_eq!(oled.nav.tab_glow, 0.0);
         assert!(oled.to_json().contains("\"kansoTheme\": 3"));
         assert_eq!(Theme::from_json(&oled.to_json()).unwrap(), oled);
 
-        // Reject invalid ambientLight values and out-of-range intensities
+        // Reject invalid ambientLight values and out-of-range intensities, and validate prism/halo/aurora
         assert!(Theme::from_json(r##"{"name":"Bad","colors":{},"effects":{"ambientLight":"laser"}}"##).is_err());
         assert!(Theme::from_json(r##"{"name":"Bad","colors":{},"effects":{"lightIntensity":"high"}}"##).is_err());
         assert!(Theme::from_json(r##"{"name":"Bad","colors":{},"effects":{"cardSheen":"yes"}}"##).is_err());
+        let prism = Theme::from_json(
+            r##"{"name":"Prism","colors":{},"effects":{"ambientLight":"prism","lightIntensity":0.7,"surfaceGlow":0.8,"cardSheen":true}}"##
+        ).unwrap();
+        assert_eq!(prism.effects.ambient_light, AmbientLight::Prism);
+        assert_eq!(prism.effects.light_intensity, 0.7);
+        assert_eq!(prism.effects.surface_glow, 0.8);
+        assert!(prism.effects.card_sheen);
         let clamped_light = Theme::from_json(
             r##"{"name":"Clamped","colors":{},"effects":{"ambientLight":"halo","lightIntensity":2.5,"surfaceGlow":-0.4,"cardSheen":true}}"##
         ).unwrap();
