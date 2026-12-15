@@ -2,6 +2,12 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## 0.4.10
+
+- **Compact game detail sheet when windowed.** When Kanso is not maximized or fullscreen, opening a game now uses a clean, halo-free compact layout showing only essentials (cover, Play/Install & optional launch profile, symmetrical quick icon buttons, platform/version badges, title, genres, brief summary, playtime, last session, achievements progress or launches, and status), with a one-click button to expand to full details and a *Compact game sheet when windowed* toggle (`compactDetailWindowed`) in *Settings → General*.
+- **Home seasonal animations on *Kanso OLED*.** Re-enabled the subtle pixel-art Home background animations (`home.effects: "seasonal"`) on the monochrome pitch-black *Kanso OLED* theme, tinted softly to match the theme palette.
+- **Redesigned card shadows & glow (`soft`, `deep`, `glow`).** Calibrated card shadow and hover presets across light, dark, and pitch-black OLED canvases so `soft` and `deep` produce crisp, visibly distinct floating depth (even over `#000000` and dark slate backgrounds) and `glow` uses a clean, directional studio under-glow tucked beneath each card instead of muddy four-sided bloom.
+
 ## 0.4.9
 
 - **Redesigned monochrome *Kanso OLED* theme.** Rebuilt `docs/themes/oled.kanso-theme.json` as a calm pitch-black (`#000000`) theme paired with soft white and muted grey tones (`#d6d9e0` / `#a8adb8` / `#c8cdd6`), zero ambient lights, glow, or hover sheen, understated matte pill tabs, and solid dark detail tiles — gentle on the eyes and on OLED pixels. (Optional ambient light, surface glow, and cover sheen remain available in the *Theme Editor* for custom themes.)

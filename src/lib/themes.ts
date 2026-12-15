@@ -619,15 +619,104 @@ export function withAccessibilityDefaults(input: unknown): AccessibilityConfig {
 
 /* ------------------------------------------------------------------ apply */
 
-const CARD_SHADOWS: Record<ThemeCards["shadow"], string> = {
-  none: "none",
-  soft: "0 6px 18px rgb(0 0 0 / 0.28)",
-  strong: "0 14px 34px rgb(0 0 0 / 0.5)",
-  glow: "0 0 20px color-mix(in srgb, var(--accent-color) 32%, transparent)",
-};
+function isPitchBlackBackground(theme: Theme): boolean {
+  if (theme.colorScheme === "light") return false;
+  if (theme.effects.backgroundGradient.length >= 2) {
+    return theme.effects.backgroundGradient.every((stop) => luminance(stop) < 0.003);
+  }
+  return luminance(theme.colors.background) < 0.003;
+}
 
-const GLOW_HOVER_SHADOW =
-  "0 0 0 1px var(--accent-color), 0 0 24px color-mix(in srgb, var(--accent-color) 45%, transparent)";
+/**
+ * Computes resting and hover card shadows calibrated for light, dark, and true-black OLED
+ * canvases. Pure black drop shadows disappear on `#000000` OLED or very dark surfaces, while
+ * uniform 0-offset accent blurs bleed muddily across grid gaps — so `soft` and `strong`
+ * combine layered contact shadows with subtle edge lift, and `glow` uses a focused directional
+ * under-glow tucked cleanly beneath each card.
+ */
+function resolveCardShadows(
+  theme: Theme,
+  surfaceGlow: number
+): { rest: string; hover: string } {
+  const { cards } = theme;
+  const light = theme.colorScheme === "light";
+  const oled = isPitchBlackBackground(theme);
+
+  let rest = "none";
+  let elevated = "none";
+
+  if (cards.shadow === "soft") {
+    if (light) {
+      rest = "0 1px 2px rgb(0 0 0 / 0.06), 0 8px 20px -6px rgb(0 0 0 / 0.16)";
+      elevated = "0 4px 10px -2px rgb(0 0 0 / 0.10), 0 14px 28px -6px rgb(0 0 0 / 0.22)";
+    } else if (oled) {
+      rest =
+        "0 0 0 1px color-mix(in srgb, var(--text-primary) 9%, transparent), 0 10px 22px -10px color-mix(in srgb, var(--text-primary) 24%, transparent)";
+      elevated =
+        "0 0 0 1px color-mix(in srgb, var(--text-primary) 15%, transparent), 0 14px 28px -10px color-mix(in srgb, var(--text-primary) 32%, transparent)";
+    } else {
+      rest =
+        "0 4px 12px -2px rgb(0 0 0 / 0.72), 0 12px 28px -4px rgb(0 0 0 / 0.85), 0 0 0 1px color-mix(in srgb, var(--text-primary) 7%, transparent)";
+      elevated =
+        "0 6px 16px -2px rgb(0 0 0 / 0.82), 0 18px 36px -4px rgb(0 0 0 / 0.92), 0 0 0 1px color-mix(in srgb, var(--text-primary) 12%, transparent)";
+    }
+  } else if (cards.shadow === "strong") {
+    if (light) {
+      rest = "0 4px 10px -2px rgb(0 0 0 / 0.16), 0 22px 42px -8px rgb(0 0 0 / 0.32)";
+      elevated = "0 8px 18px -3px rgb(0 0 0 / 0.22), 0 28px 52px -8px rgb(0 0 0 / 0.40)";
+    } else if (oled) {
+      rest =
+        "0 0 0 1px color-mix(in srgb, var(--text-primary) 18%, transparent), 0 4px 14px -4px color-mix(in srgb, var(--text-primary) 18%, transparent), 0 16px 36px -8px color-mix(in srgb, var(--text-primary) 34%, transparent)";
+      elevated =
+        "0 0 0 1px color-mix(in srgb, var(--text-primary) 26%, transparent), 0 6px 18px -4px color-mix(in srgb, var(--text-primary) 24%, transparent), 0 20px 44px -8px color-mix(in srgb, var(--text-primary) 42%, transparent)";
+    } else {
+      rest =
+        "0 6px 14px -2px rgb(0 0 0 / 0.82), 0 22px 46px -6px rgb(0 0 0 / 0.96), 0 0 0 1px color-mix(in srgb, var(--text-primary) 12%, transparent), 0 14px 28px -12px color-mix(in srgb, var(--text-primary) 16%, transparent)";
+      elevated =
+        "0 10px 20px -2px rgb(0 0 0 / 0.88), 0 30px 58px -6px rgb(0 0 0 / 0.98), 0 0 0 1px color-mix(in srgb, var(--text-primary) 18%, transparent), 0 18px 34px -12px color-mix(in srgb, var(--text-primary) 22%, transparent)";
+    }
+  } else if (cards.shadow === "glow") {
+    const base = light
+      ? "0 2px 6px -2px rgb(0 0 0 / 0.08), "
+      : oled
+        ? ""
+        : "0 6px 18px -6px rgb(0 0 0 / 0.62), ";
+    const hoverBase = light
+      ? "0 6px 14px -4px rgb(0 0 0 / 0.12), "
+      : oled
+        ? ""
+        : "0 10px 24px -6px rgb(0 0 0 / 0.72), ";
+    const accentPct = light ? 30 : oled ? 32 : 36;
+    const hoverPct = light ? 44 : oled ? 46 : 50;
+    rest = `${base}0 0 0 1px color-mix(in srgb, var(--accent-color) 20%, transparent), 0 12px 26px -10px color-mix(in srgb, var(--accent-color) ${accentPct}%, transparent)`;
+    elevated = `${hoverBase}0 0 0 1px color-mix(in srgb, var(--accent-color) 34%, transparent), 0 16px 34px -10px color-mix(in srgb, var(--accent-color) ${hoverPct}%, transparent)`;
+  }
+
+  if (cards.hover === "glow") {
+    const base = light
+      ? "0 6px 16px -4px rgb(0 0 0 / 0.14), "
+      : oled
+        ? ""
+        : "0 10px 24px -6px rgb(0 0 0 / 0.72), ";
+    const primaryPct = Math.round((light ? 34 : 42) + surfaceGlow * 18);
+    const secondaryPct = Math.round(14 + surfaceGlow * 22);
+    const ring = "0 0 0 1px color-mix(in srgb, var(--accent-color) 30%, transparent)";
+    const underGlow = `0 12px 30px -8px color-mix(in srgb, var(--accent-color) ${primaryPct}%, transparent)`;
+    const secondaryLayer =
+      surfaceGlow > 0
+        ? `, 0 16px 36px -12px color-mix(in srgb, var(--accent-secondary) ${secondaryPct}%, transparent)`
+        : "";
+    return {
+      rest,
+      hover: `${base}${ring}, ${underGlow}${secondaryLayer}`,
+    };
+  }
+
+  return {
+    rest,
+    hover: cards.hover === "none" ? rest : elevated,
+  };
+}
 
 /**
  * Applies a theme to the running app by setting the CSS variables of `src/theme.css` (and a
@@ -774,20 +863,14 @@ export function applyTheme(
   root.dataset.pagesAlign = nav.pagesAlign;
 
   // Cards
-  const restShadow = CARD_SHADOWS[cards.shadow];
-  const primaryGlowPct = Math.round(28 + surfaceGlow * 30);
-  const secondaryGlowPct = Math.round(16 + surfaceGlow * 26);
-  const cardGlowHoverShadow =
-    surfaceGlow > 0
-      ? `0 0 0 1px color-mix(in srgb, var(--accent-color) 82%, var(--accent-secondary)), -6px -4px 26px -4px color-mix(in srgb, var(--accent-color) ${primaryGlowPct}%, transparent), 6px 8px 30px -4px color-mix(in srgb, var(--accent-secondary) ${secondaryGlowPct}%, transparent)`
-      : GLOW_HOVER_SHADOW;
+  const cardShadows = resolveCardShadows(theme, surfaceGlow);
   set("--cover-aspect", cards.aspect.replace(":", " / "));
   set("--card-border-width", `${cards.borderWidth}px`);
-  set("--card-shadow", restShadow);
-  set("--card-hover-shadow", cards.hover === "glow" ? cardGlowHoverShadow : restShadow);
+  set("--card-shadow", cardShadows.rest);
+  set("--card-hover-shadow", cardShadows.hover);
   set(
     "--card-hover-lift",
-    cards.hover === "lift" || (cards.hover === "glow" && surfaceGlow > 0) ? "-2px" : "0px"
+    cards.hover === "lift" || cards.hover === "glow" ? "-2px" : "0px"
   );
   set(
     "--card-hover-zoom",
@@ -796,7 +879,7 @@ export function applyTheme(
   set(
     "--card-hover-border",
     cards.hover === "glow"
-      ? "var(--accent-color)"
+      ? "color-mix(in srgb, var(--accent-color) 75%, var(--border-strong))"
       : cards.hover === "none"
         ? "var(--border-subtle)"
         : "color-mix(in srgb, var(--border-strong) 80%, transparent)"
