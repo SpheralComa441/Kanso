@@ -4,17 +4,47 @@
 //! has no DOM, no access to the app's settings or keys, no file system, no timers and no
 //! network of its own. It gets the `kanso` object defined in `prelude.js`, whose only ways out
 //! are a log line and an HTTP request checked by [`check_request`]. Every call starts from a
-//! fresh interpreter and is bounded in memory, stack depth, wall-clock time and number of
-//! requests, so a broken or hostile plugin can at worst fail.
+//! fresh interpreter, on a thread of its own, and is bounded in memory, stack depth, number of
+//! requests and time.
+//!
+//! Time is bounded in two steps. The script is stopped at the deadline, with an error that
+//! `try`/`catch` does not catch, where the deadline is looked at: where the engine consults its
+//! interrupt handler (once every 10,000 jumps and calls of the script, and as often inside one
+//! regular-expression match), after each promise job and once the result is read. No request
+//! is begun after it either: one asked for fails with an ordinary error. Five things get past
+//! that:
+//!
+//! - a loop of heavy built-ins is stopped late, at its next look;
+//! - a call sitting inside one built-in that never consults the handler, such as
+//!   `[].reverse.call({ length: 2 ** 53 - 1 })`, is not stopped at all;
+//! - the function given to `new Promise` or `Promise.try`, the body of an async generator and a
+//!   few more places take the error and reject a promise with it, so
+//!   `for (;;) new Promise(() => { for (;;) {} });` runs on;
+//! - with the heap full the error cannot be made and the engine throws `null` instead, which
+//!   `try`/`catch` does catch;
+//! - a request already sent is in `ureq`'s hands, which keeps the timeout it was given while
+//!   the answer is read, but not while it looks the host up, while it connects (8 s whatever is
+//!   left) or during the TLS handshake, where a host can hold it.
+//!
+//! So the caller does not wait for the call to end: [`run_hook`] waits [`RunLimits::time`] and
+//! then [`RunLimits::grace`] at most, and gives up on a call still running then. That call
+//! fails at once, and nothing it would answer or store is used. Its thread cannot be killed: it
+//! runs on until the call ends, or until Kanso does, and is counted in [`StuckCalls`]
+//! meanwhile, so that its plugin is not called again until it ends. It begins no request and
+//! sleeps at each look at the deadline; between two looks, inside one long built-in or a loop
+//! of heavy ones, it keeps a processor core busy all the same. Past `time` and `grace`, a
+//! broken or hostile plugin, or a hostile host, keeps at most that thread and the plugin's own
+//! memory: nothing in Kanso waits for it. `docs/PLUGINS.md` ("The time limit") says what the
+//! user sees.
 
 use super::http::{check_request, HttpTransport};
 use rquickjs::context::EvalOptions;
 use rquickjs::{CatchResultExt, Context, Function, Runtime};
 use serde_json::{json, Value};
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::rc::Rc;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const PRELUDE: &str = include_str!("prelude.js");
@@ -25,12 +55,25 @@ const MAX_RESULT_BYTES: usize = 1024 * 1024;
 const MAX_STORAGE_KEYS: usize = 64;
 const MAX_STORAGE_KEY_CHARS: usize = 64;
 const MAX_STORAGE_BYTES: usize = 512 * 1024;
+/// Stack of a call's thread beyond [`RunLimits::stack_bytes`], which the engine counts from
+/// where Rust enters the script: what Rust needs around it, a request made from deep inside it
+/// included. Too little is no error but a crash of Kanso, so it is generous: 2 MiB in all with
+/// the default limit, what the callers' own threads have.
+const THREAD_STACK_MARGIN: usize = 1536 * 1024;
+/// What a call that was given up sleeps at each look at the deadline: a script that does not
+/// let itself be stopped then takes little processor time, unless its looks are far apart.
+const GIVEN_UP_PAUSE: Duration = Duration::from_millis(100);
 
 /// Bounds of one plugin call.
 #[derive(Debug, Clone)]
 pub struct RunLimits {
-    /// Wall-clock time for the whole call, network included.
+    /// Time for the whole call, network included. The script is stopped at the first look at
+    /// the deadline after it (the module comment says where that is), with an error.
     pub time: Duration,
+    /// How long after `time` the caller still waits for a call that was not stopped, before
+    /// giving up on it. Nothing that ends after `time` is an answer: this only decides whether
+    /// a call stopped late leaves its plugin free.
+    pub grace: Duration,
     pub memory_bytes: usize,
     pub stack_bytes: usize,
     pub max_requests: u32,
@@ -42,6 +85,9 @@ impl Default for RunLimits {
     fn default() -> Self {
         Self {
             time: Duration::from_secs(30),
+            // Enough for a request begun just before the deadline to stop connecting (8 s) to
+            // a host that does not answer
+            grace: Duration::from_secs(10),
             memory_bytes: 64 * 1024 * 1024,
             stack_bytes: 512 * 1024,
             max_requests: 48,
@@ -53,6 +99,8 @@ impl Default for RunLimits {
 
 /// One call into a plugin.
 pub struct HookCall<'a> {
+    /// The plugin's id: what [`StuckCalls`] counts by.
+    pub plugin_id: &'a str,
     pub code: &'a str,
     /// Hosts the plugin's manifest declares.
     pub hosts: &'a [String],
@@ -82,6 +130,36 @@ pub struct HookError {
     pub logs: Vec<String>,
 }
 
+/// The calls that were given up while their thread still runs, counted by plugin.
+#[derive(Debug, Default)]
+pub struct StuckCalls(Mutex<HashMap<String, usize>>);
+
+impl StuckCalls {
+    /// `true` while a call of the plugin that was given up still runs.
+    pub fn is_busy(&self, plugin_id: &str) -> bool {
+        lock(&self.0).contains_key(plugin_id)
+    }
+
+    fn hold(&self, plugin_id: &str) {
+        *lock(&self.0).entry(plugin_id.to_string()).or_default() += 1;
+    }
+
+    fn release(&self, plugin_id: &str) {
+        let mut alive = lock(&self.0);
+        if let Some(count) = alive.get_mut(plugin_id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                alive.remove(plugin_id);
+            }
+        }
+    }
+}
+
+/// A lock that a panic elsewhere does not spoil: what is behind it stays usable as it was.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[derive(Default)]
 struct HostState {
     logs: Vec<String>,
@@ -99,6 +177,66 @@ impl HostState {
     }
 }
 
+/// What the caller of a call and the call's thread share.
+#[derive(Default)]
+struct Shared {
+    /// Read by the caller too, for the log lines of a call it gives up on.
+    host: Mutex<HostState>,
+    slot: Mutex<Slot>,
+    ended: Condvar,
+    /// Set by the caller when it gives up on the call, with `slot` held.
+    given_up: AtomicBool,
+}
+
+#[derive(Default)]
+struct Slot {
+    ended: bool,
+    /// `None` once ended only if the thread died without one.
+    outcome: Option<Result<HookOutput, HookError>>,
+}
+
+/// Hands a call's outcome to its caller when its thread ends, however it ends.
+struct Ending {
+    shared: Arc<Shared>,
+    stuck: Arc<StuckCalls>,
+    plugin_id: String,
+    outcome: Option<Result<HookOutput, HookError>>,
+}
+
+impl Ending {
+    fn hand_over(mut self, outcome: Result<HookOutput, HookError>) {
+        self.outcome = Some(outcome);
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        // Under `slot`, like the caller's giving up: one of the two sees the other
+        let given_up = {
+            let mut slot = lock(&self.shared.slot);
+            slot.ended = true;
+            slot.outcome = self.outcome.take();
+            self.shared.ended.notify_all();
+            self.shared.given_up.load(Ordering::Relaxed)
+        };
+        if given_up {
+            self.stuck.release(&self.plugin_id);
+        }
+    }
+}
+
+/// What a call's thread needs, its own.
+struct Job {
+    code: String,
+    hosts: Vec<String>,
+    hook: String,
+    boot: String,
+    args: String,
+    limits: RunLimits,
+    deadline: Instant,
+    transport: Arc<dyn HttpTransport>,
+}
+
 struct ExecuteError {
     message: String,
     storage: Option<BTreeMap<String, String>>,
@@ -110,30 +248,132 @@ impl From<String> for ExecuteError {
     }
 }
 
-/// Loads the plugin and calls one of its hooks with `args`.
+fn hook_error(message: String, logs: Vec<String>) -> HookError {
+    HookError {
+        message,
+        storage: None,
+        logs,
+    }
+}
+
+/// `kanso-plugin:<id>`. No plugin id has a colon, so it reads as none of Kanso's other
+/// threads; what is not an id (this module is public) is left out, a NUL would not do.
+fn thread_name(plugin_id: &str) -> String {
+    let is_id = (1..=40).contains(&plugin_id.len())
+        && plugin_id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
+    format!("kanso-plugin:{}", if is_id { plugin_id } else { "?" })
+}
+
+fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
+    panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("no reason given")
+}
+
+/// Loads the plugin and calls one of its hooks with `args`, on a thread of its own.
+///
+/// Returns by `limits.time` plus `limits.grace` at the latest: a call still running then is
+/// given up and counted in `stuck` until its thread ends (see the module comment).
 pub fn run_hook(
     call: &HookCall<'_>,
     transport: Arc<dyn HttpTransport>,
     limits: &RunLimits,
+    stuck: &Arc<StuckCalls>,
 ) -> Result<HookOutput, HookError> {
-    let state = Rc::new(RefCell::new(HostState::default()));
-    let outcome = execute(call, transport, limits, &state);
-    let logs = std::mem::take(&mut state.borrow_mut().logs);
-    match outcome {
-        Ok((value, storage)) => Ok(HookOutput {
-            value,
-            storage,
-            logs,
-        }),
-        Err(err) => Err(HookError {
-            message: err.message,
-            storage: err.storage,
-            logs,
-        }),
+    // One clock for both: the script's deadline and the caller's wait start together
+    let deadline = Instant::now() + limits.time;
+    let give_up = deadline.checked_add(limits.grace);
+    let job = Job {
+        code: call.code.to_string(),
+        hosts: call.hosts.to_vec(),
+        hook: call.hook.to_string(),
+        boot: json!({
+            "settings": call.settings,
+            "storage": call.storage,
+            "locale": call.locale,
+            "appVersion": call.app_version,
+        })
+        .to_string(),
+        args: call.args.to_string(),
+        limits: limits.clone(),
+        deadline,
+        transport,
+    };
+    let shared = Arc::new(Shared::default());
+    let ending = Ending {
+        shared: Arc::clone(&shared),
+        stuck: Arc::clone(stuck),
+        plugin_id: call.plugin_id.to_string(),
+        outcome: None,
+    };
+    let spawned = std::thread::Builder::new()
+        .name(thread_name(call.plugin_id))
+        .stack_size(limits.stack_bytes.saturating_add(THREAD_STACK_MARGIN))
+        .spawn(move || {
+            // Started after its caller gave up: nobody would read the answer
+            if ending.shared.given_up.load(Ordering::Relaxed) {
+                return;
+            }
+            let outcome = catch_unwind(AssertUnwindSafe(|| job.run(&ending.shared)));
+            let outcome = outcome.unwrap_or_else(|panic| {
+                let logs = std::mem::take(&mut lock(&ending.shared.host).logs);
+                let reason = panic_text(&*panic);
+                Err(hook_error(format!("the plugin sandbox stopped unexpectedly: {reason}"), logs))
+            });
+            ending.hand_over(outcome);
+        });
+    if let Err(error) = spawned {
+        return Err(hook_error(format!("the plugin sandbox could not start: {error}"), Vec::new()));
+    }
+
+    let mut slot = lock(&shared.slot);
+    while !slot.ended {
+        let left = give_up.map(|at| at.saturating_duration_since(Instant::now()));
+        if left.is_some_and(|left| left.is_zero()) {
+            // With `slot` still held: the thread cannot end unnoticed in between
+            shared.given_up.store(true, Ordering::Relaxed);
+            stuck.hold(call.plugin_id);
+            drop(slot);
+            let logs = lock(&shared.host).logs.clone();
+            let message =
+                format!("the plugin took longer than {} s and could not be stopped", limits.time.as_secs());
+            return Err(hook_error(message, logs));
+        }
+        slot = match left {
+            Some(left) => shared.ended.wait_timeout(slot, left).unwrap_or_else(PoisonError::into_inner).0,
+            None => shared.ended.wait(slot).unwrap_or_else(PoisonError::into_inner),
+        };
+    }
+    let outcome = slot.outcome.take();
+    drop(slot);
+    outcome.unwrap_or_else(|| {
+        let logs = std::mem::take(&mut lock(&shared.host).logs);
+        Err(hook_error("the plugin sandbox stopped unexpectedly".to_string(), logs))
+    })
+}
+
+impl Job {
+    fn run(&self, shared: &Arc<Shared>) -> Result<HookOutput, HookError> {
+        let outcome = execute(self, shared);
+        let logs = std::mem::take(&mut lock(&shared.host).logs);
+        match outcome {
+            Ok((value, storage)) => Ok(HookOutput {
+                value,
+                storage,
+                logs,
+            }),
+            Err(err) => Err(HookError {
+                message: err.message,
+                storage: err.storage,
+                logs,
+            }),
+        }
     }
 }
 
-fn parse_storage(reply: &Value, state: &Rc<RefCell<HostState>>) -> Option<BTreeMap<String, String>> {
+fn parse_storage(reply: &Value, shared: &Shared) -> Option<BTreeMap<String, String>> {
     reply.get("storage").and_then(Value::as_object).and_then(|entries| {
         let entries: BTreeMap<String, String> = entries
             .iter()
@@ -146,44 +386,43 @@ fn parse_storage(reply: &Value, state: &Rc<RefCell<HostState>>) -> Option<BTreeM
                 .keys()
                 .all(|key| !key.is_empty() && key.chars().count() <= MAX_STORAGE_KEY_CHARS);
         if !fits {
-            state
-                .borrow_mut()
-                .log("kanso.storage: over the limit, changes of this run were not saved");
+            lock(&shared.host).log("kanso.storage: over the limit, changes of this run were not saved");
         }
         fits.then_some(entries)
     })
 }
 
 fn execute(
-    call: &HookCall<'_>,
-    transport: Arc<dyn HttpTransport>,
-    limits: &RunLimits,
-    state: &Rc<RefCell<HostState>>,
+    job: &Job,
+    shared: &Arc<Shared>,
 ) -> Result<(Value, Option<BTreeMap<String, String>>), ExecuteError> {
     let engine_error = |e: rquickjs::Error| ExecuteError::from(format!("the plugin sandbox could not start: {e}"));
-    let deadline = Instant::now() + limits.time;
+    let deadline = job.deadline;
+    let limits = &job.limits;
 
     let runtime = Runtime::new().map_err(engine_error)?;
     runtime.set_memory_limit(limits.memory_bytes);
     runtime.set_max_stack_size(limits.stack_bytes);
-    runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+    let watched = Arc::clone(shared);
+    runtime.set_interrupt_handler(Some(Box::new(move || {
+        if Instant::now() < deadline {
+            return false;
+        }
+        // Given up: whatever keeps the script going, it is not worth a processor core
+        if watched.given_up.load(Ordering::Relaxed) {
+            std::thread::sleep(GIVEN_UP_PAUSE);
+        }
+        true
+    })));
     let context = Context::full(&runtime).map_err(engine_error)?;
-
-    let boot = json!({
-        "settings": call.settings,
-        "storage": call.storage,
-        "locale": call.locale,
-        "appVersion": call.app_version,
-    })
-    .to_string();
-    let args = call.args.to_string();
 
     let reply: String = context.with(|ctx| -> Result<String, String> {
         let globals = ctx.globals();
 
         let http = {
-            let hosts = call.hosts.to_vec();
-            let state = Rc::clone(state);
+            let hosts = job.hosts.clone();
+            let shared = Arc::clone(shared);
+            let transport = Arc::clone(&job.transport);
             let request_timeout = limits.request_timeout;
             let max_requests = limits.max_requests;
             let max_response_bytes = limits.max_response_bytes;
@@ -193,11 +432,11 @@ fn execute(
                         .map_err(|e| format!("invalid request: {e}"))?;
                     let request = check_request(&hosts, &raw)?;
                     {
-                        let mut state = state.borrow_mut();
-                        if state.requests >= max_requests {
+                        let mut host = lock(&shared.host);
+                        if host.requests >= max_requests {
                             return Err(format!("more than {max_requests} requests in one call"));
                         }
-                        state.requests += 1;
+                        host.requests += 1;
                     }
                     let remaining = deadline
                         .checked_duration_since(Instant::now())
@@ -214,24 +453,30 @@ fn execute(
             .map_err(|e| engine_error(e).message)?
         };
         let log = {
-            let state = Rc::clone(state);
-            Function::new(ctx.clone(), move |line: String| state.borrow_mut().log(&line))
+            let shared = Arc::clone(shared);
+            Function::new(ctx.clone(), move |line: String| lock(&shared.host).log(&line))
                 .map_err(|e| engine_error(e).message)?
         };
         globals.set("__kanso_http", http).map_err(|e| engine_error(e).message)?;
         globals.set("__kanso_log", log).map_err(|e| engine_error(e).message)?;
-        globals.set("__kanso_boot", boot).map_err(|e| engine_error(e).message)?;
+        globals.set("__kanso_boot", job.boot.as_str()).map_err(|e| engine_error(e).message)?;
 
-        ctx.eval::<(), _>(PRELUDE)
-            .catch(&ctx)
-            .map_err(|e| format!("the plugin sandbox could not start: {e}"))?;
+        let took_longer = || format!("the plugin took longer than {} s", limits.time.as_secs());
+        // On a busy machine the deadline can pass before the plugin's own code starts
+        ctx.eval::<(), _>(PRELUDE).catch(&ctx).map_err(|e| {
+            if Instant::now() >= deadline {
+                took_longer()
+            } else {
+                format!("the plugin sandbox could not start: {e}")
+            }
+        })?;
         // Taken now, before the plugin's code can replace them
         let call_hook: Function = globals.get("__kanso_call").map_err(|e| engine_error(e).message)?;
         let read_result: Function = globals.get("__kanso_result").map_err(|e| engine_error(e).message)?;
 
         let explain = |error: rquickjs::CaughtError<'_>| -> String {
             if Instant::now() >= deadline {
-                return format!("the plugin took longer than {} s", limits.time.as_secs());
+                return took_longer();
             }
             let (summary, stack) = match &error {
                 rquickjs::CaughtError::Exception(exception) => {
@@ -245,29 +490,38 @@ fn execute(
                 }
                 other => (other.to_string(), String::new()),
             };
-            state
-                .borrow_mut()
-                .log(format!("{summary}\n{}", stack.trim_end()).trim_end());
+            // Reading the error ran the plugin's own getters, which can take long too
+            if Instant::now() >= deadline {
+                return took_longer();
+            }
+            let line = format!("{summary}\n{}", stack.trim_end());
+            lock(&shared.host).log(line.trim_end());
             summary.lines().next().unwrap_or("the plugin failed").trim().chars().take(400).collect()
         };
 
         let mut options = EvalOptions::default();
         options.filename = Some("main.js".to_string());
-        ctx.eval_with_options::<(), _>(call.code, options)
+        ctx.eval_with_options::<(), _>(job.code.as_str(), options)
             .catch(&ctx)
             .map_err(explain)?;
 
         call_hook
-            .call::<_, ()>((call.hook, args.as_str()))
+            .call::<_, ()>((job.hook.as_str(), job.args.as_str()))
             .catch(&ctx)
             .map_err(explain)?;
         // Promises settle here: hooks may be written as async functions
         while ctx.execute_pending_job() {
             if Instant::now() >= deadline {
-                return Err(format!("the plugin took longer than {} s", limits.time.as_secs()));
+                return Err(took_longer());
             }
         }
-        read_result.call::<_, String>(()).catch(&ctx).map_err(explain)
+        let reply = read_result.call::<_, String>(()).catch(&ctx).map_err(explain)?;
+        // Nor is what ends after it without a promise job: a hook that threw at once after a
+        // request that came back late, or a getter run while the result is read
+        if Instant::now() >= deadline {
+            return Err(took_longer());
+        }
+        Ok(reply)
     })?;
 
     if reply.len() > MAX_RESULT_BYTES {
@@ -275,7 +529,7 @@ fn execute(
     }
     let reply: Value = serde_json::from_str(&reply)
         .map_err(|e| ExecuteError::from(format!("the plugin returned something unreadable: {e}")))?;
-    let storage = parse_storage(&reply, state);
+    let storage = parse_storage(&reply, shared);
     if reply.get("ok").and_then(Value::as_bool) != Some(true) {
         let message = reply
             .get("error")
@@ -344,19 +598,23 @@ pub(crate) mod tests {
     }
 
     struct Fixture {
+        plugin_id: String,
         hosts: Vec<String>,
         settings: BTreeMap<String, String>,
         storage: BTreeMap<String, String>,
         limits: RunLimits,
+        stuck: Arc<StuckCalls>,
     }
 
     impl Fixture {
         fn new() -> Self {
             Self {
+                plugin_id: "demo".to_string(),
                 hosts: vec!["api.example.org".to_string()],
                 settings: BTreeMap::new(),
                 storage: BTreeMap::new(),
                 limits: RunLimits::default(),
+                stuck: Arc::default(),
             }
         }
 
@@ -369,6 +627,7 @@ pub(crate) mod tests {
         ) -> Result<HookOutput, HookError> {
             run_hook(
                 &HookCall {
+                    plugin_id: &self.plugin_id,
                     code,
                     hosts: &self.hosts,
                     settings: &self.settings,
@@ -380,6 +639,7 @@ pub(crate) mod tests {
                 },
                 transport,
                 &self.limits,
+                &self.stuck,
             )
         }
     }
@@ -611,7 +871,12 @@ pub(crate) mod tests {
                 .expect_err(body)
                 .message
         };
-        assert!(fails("while (true) {}").contains("took longer"));
+        // Stopped, not given up: at the limit, and its plugin is free at once
+        let started = Instant::now();
+        let endless = fails("while (true) {}");
+        assert!(endless.contains("took longer") && !endless.contains("could not be stopped"), "{endless}");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(!fixture.stuck.is_busy("demo"));
         assert!(fails("return new Promise(() => {});").contains("never settled"));
         assert!(fails("const hog = []; while (true) hog.push('x'.repeat(1 << 20));").contains("out of memory"));
         assert!(fails("const dive = () => dive(); dive();").to_lowercase().contains("stack"));
@@ -731,5 +996,217 @@ pub(crate) mod tests {
         let hook = "kanso.plugin({ gameDetails() { throw new Error('A'.repeat(100000)); } });";
         let err = fixture.run(hook, "gameDetails", json!({}), FakeTransport::offline()).unwrap_err();
         assert_eq!(err.message.chars().count(), 400);
+    }
+
+    /// Waits for the given-up call of `plugin_id` to end, and fails instead of waiting for ever.
+    fn wait_until_free(stuck: &StuckCalls, plugin_id: &str) {
+        let started = Instant::now();
+        while stuck.is_busy(plugin_id) {
+            assert!(started.elapsed() < Duration::from_secs(30), "the call of {plugin_id} never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Holds each request whose URL has `/held` until the test lets go, 10 s at most: a build
+    /// that waits for the request fails instead of hanging.
+    fn held_transport() -> (Arc<FakeTransport>, std::sync::mpsc::Sender<()>) {
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let transport = FakeTransport::new(move |request| {
+            if request.url.contains("/held") {
+                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                return Err("the host let go".to_string());
+            }
+            ok_json(json!({}))
+        });
+        (transport, let_go)
+    }
+
+    #[test]
+    fn a_stop_the_engine_swallows_is_given_up_after_the_limit_and_the_grace() {
+        let mut fixture = Fixture::new();
+        fixture.limits.time = Duration::from_millis(150);
+        fixture.limits.grace = Duration::from_millis(150);
+        // The stop raised inside the function given to `new Promise` only rejects that promise,
+        // and the loop around it goes on. This one ends by its own clock after 2 s, so that no
+        // thread outlives the test
+        let code = r#"kanso.plugin({ gameDetails() {
+            kanso.log("before the loop");
+            kanso.storage.set("reached", true);
+            const end = Date.now() + 2000;
+            while (Date.now() < end) new Promise(() => { while (Date.now() < end) {} });
+            return "ended by itself";
+        } });"#;
+        let started = Instant::now();
+        let error = fixture.run(code, "gameDetails", json!({}), FakeTransport::offline()).unwrap_err();
+        let waited = started.elapsed();
+        assert_eq!(error.message, "the plugin took longer than 0 s and could not be stopped");
+        assert_eq!(error.logs, ["before the loop"], "what it logged is kept");
+        assert_eq!(error.storage, None, "what it stored is not");
+        assert!(waited >= Duration::from_millis(300), "not before the limit and the grace: {waited:?}");
+        assert!(waited < Duration::from_millis(1500), "not when the script ends: {waited:?}");
+        assert!(fixture.stuck.is_busy("demo"), "its thread still runs");
+        wait_until_free(&fixture.stuck, "demo");
+    }
+
+    #[test]
+    fn a_request_its_host_holds_is_given_up_and_counted_until_it_returns() {
+        let mut fixture = Fixture::new();
+        fixture.limits.time = Duration::from_millis(150);
+        fixture.limits.grace = Duration::from_millis(150);
+        let (transport, let_go) = held_transport();
+        let code = r#"kanso.plugin({ gameDetails() {
+            kanso.log("asking");
+            kanso.http.get("https://api.example.org/held");
+            return "answered";
+        } });"#;
+
+        let started = Instant::now();
+        let error = fixture.run(code, "gameDetails", json!({}), Arc::clone(&transport)).unwrap_err();
+        let waited = started.elapsed();
+        assert!(error.message.contains("could not be stopped"), "{}", error.message);
+        assert_eq!(error.logs, ["asking"]);
+        assert!(waited >= Duration::from_millis(300), "{waited:?}");
+        assert!(waited < Duration::from_secs(5), "at the limit and the grace, not when the host lets go: {waited:?}");
+        assert!(fixture.stuck.is_busy("demo"));
+        assert!(!fixture.stuck.is_busy("other"), "counted for its own plugin only");
+
+        // The host lets go: the call ends, and nothing is left counted
+        let_go.send(()).unwrap();
+        wait_until_free(&fixture.stuck, "demo");
+        assert_eq!(transport.urls().len(), 1, "no request after the deadline");
+    }
+
+    #[test]
+    fn two_given_up_calls_of_one_plugin_are_both_counted() {
+        let mut fixture = Fixture::new();
+        fixture.limits.time = Duration::from_millis(150);
+        fixture.limits.grace = Duration::from_millis(150);
+        let (first, let_first_go) = held_transport();
+        let (second, let_second_go) = held_transport();
+        let code = r#"kanso.plugin({ gameDetails() { kanso.http.get("https://api.example.org/held"); } });"#;
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| fixture.run(code, "gameDetails", json!({}), first));
+            let two = scope.spawn(|| fixture.run(code, "gameDetails", json!({}), second));
+            for call in [one, two] {
+                let error = call.join().unwrap().unwrap_err();
+                assert!(error.message.contains("could not be stopped"), "{}", error.message);
+            }
+        });
+        assert!(fixture.stuck.is_busy("demo"));
+
+        // The end of one leaves the plugin busy with the other
+        let_first_go.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(fixture.stuck.is_busy("demo"), "the second call still runs");
+        let_second_go.send(()).unwrap();
+        wait_until_free(&fixture.stuck, "demo");
+    }
+
+    #[test]
+    fn calls_that_end_as_they_are_given_up_leave_nothing_counted() {
+        let mut fixture = Fixture::new();
+        fixture.limits.time = Duration::from_millis(10);
+        fixture.limits.grace = Duration::from_millis(10);
+        // Each call ends by its own clock within a few milliseconds of the moment its caller
+        // gives up, on one side or the other. On a busy machine some are over before the
+        // plugin's code starts: those fail the same way
+        let code = r#"kanso.plugin({ gameDetails(game) {
+            const end = Date.now() + 18 + game.i % 5;
+            while (Date.now() < end) new Promise(() => { while (Date.now() < end) {} });
+            return 1;
+        } });"#;
+        for i in 0..60 {
+            let error = fixture.run(code, "gameDetails", json!({ "i": i }), FakeTransport::offline()).unwrap_err();
+            assert!(error.message.contains("took longer"), "{}", error.message);
+        }
+        wait_until_free(&fixture.stuck, "demo");
+    }
+
+    #[test]
+    fn what_ends_after_the_limit_is_no_answer_and_keeps_nothing() {
+        let mut fixture = Fixture::new();
+        fixture.limits.time = Duration::from_millis(150);
+        fixture.limits.grace = Duration::from_secs(5);
+        // A getter run while the result is read, kept going past the limit by a stop that the
+        // function given to `new Promise` swallows
+        let getter = r#"kanso.plugin({ gameDetails() {
+            kanso.storage.set("late", 1);
+            return { get v() {
+                const end = Date.now() + 400;
+                while (Date.now() < end) new Promise(() => { while (Date.now() < end) {} });
+                return "late";
+            } };
+        } });"#;
+        let error = fixture.run(getter, "gameDetails", json!({}), FakeTransport::offline()).unwrap_err();
+        assert_eq!((error.message.as_str(), error.storage), ("the plugin took longer than 0 s", None));
+
+        // A hook that fails at once, with no promise job, after a request that came back late
+        let late = FakeTransport::new(|_| {
+            std::thread::sleep(Duration::from_millis(400));
+            Err("connection timed out".to_string())
+        });
+        let thrower = r#"kanso.plugin({ gameDetails() {
+            kanso.storage.set("tried", 1);
+            kanso.http.get("https://api.example.org/x");
+        } });"#;
+        let error = fixture.run(thrower, "gameDetails", json!({}), late).unwrap_err();
+        assert_eq!((error.message.as_str(), error.storage), ("the plugin took longer than 0 s", None));
+        assert!(!fixture.stuck.is_busy("demo"), "ended within the grace: not given up");
+
+        // An error thrown by the plugin's top-level code, whose name is read past the limit:
+        // the getter's loop runs in the function given to `new Promise`, which swallows the
+        // stop, so the name comes back
+        let slow_name = r#"const error = new Error("own");
+            Object.defineProperty(error, "name", { get() {
+                new Promise(() => { for (;;) {} });
+                return "Chosen";
+            } });
+            throw error;"#;
+        let error = fixture.run(slow_name, "gameDetails", json!({}), FakeTransport::offline()).unwrap_err();
+        assert_eq!(error.message, "the plugin took longer than 0 s");
+
+        // No time at all: over before the plugin's code starts
+        fixture.limits.time = Duration::ZERO;
+        let error = fixture.run("kanso.plugin({ gameDetails: () => 1 });", "gameDetails", json!({}), FakeTransport::offline());
+        assert_eq!(error.unwrap_err().message, "the plugin took longer than 0 s");
+    }
+
+    #[test]
+    fn a_call_whose_thread_dies_is_an_error_not_a_wait() {
+        let mut fixture = Fixture::new();
+        // Long enough that only the thread's end, never the wait, ends this call in time
+        fixture.limits.time = Duration::from_secs(3);
+        fixture.limits.grace = Duration::from_secs(3);
+        // A hook that does not catch: rquickjs hands the panic back to the Rust side of the
+        // call (a `try` around the request, or an async hook, would swallow it)
+        let code = r#"kanso.plugin({ gameDetails() { kanso.log("asking"); kanso.http.get("https://api.example.org/x"); return 1; } });"#;
+        let started = Instant::now();
+        let error = fixture
+            .run(code, "gameDetails", json!({}), FakeTransport::new(|_| panic!("the transport broke")))
+            .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+        assert_eq!(error.message, "the plugin sandbox stopped unexpectedly: the transport broke");
+        assert_eq!(error.logs, ["asking"]);
+        assert!(!fixture.stuck.is_busy("demo"));
+        let after = fixture.run("kanso.plugin({ gameDetails: () => 2 });", "gameDetails", json!({}), FakeTransport::offline());
+        assert_eq!(after.expect("the next call runs").value, json!(2));
+    }
+
+    #[test]
+    fn stuck_calls_are_counted_by_plugin_and_threads_named_after_it() {
+        let stuck = StuckCalls::default();
+        stuck.hold("demo");
+        stuck.hold("demo");
+        stuck.hold("other");
+        stuck.release("demo");
+        assert!(stuck.is_busy("demo") && stuck.is_busy("other"));
+        stuck.release("demo");
+        stuck.release("demo");
+        assert!(!stuck.is_busy("demo") && stuck.is_busy("other"));
+
+        assert_eq!(thread_name("demo-2"), "kanso-plugin:demo-2");
+        assert_eq!(thread_name("a\0b"), "kanso-plugin:?");
+        assert_eq!(thread_name(""), "kanso-plugin:?");
     }
 }

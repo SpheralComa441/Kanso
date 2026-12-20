@@ -382,7 +382,7 @@ export function PluginFailure({ pluginId, name, error, logs, staleSince, onRetry
           {t("plugins.retry")}
         </button>
       </p>
-      {logs.length > 0 && (
+      {(staleSince !== null || logs.length > 0) && (
         <details className="text-zinc-600">
           <summary className="cursor-pointer hover:text-zinc-400">{t("plugins.technical")}</summary>
           <pre className="mt-1 max-h-32 select-text overflow-auto whitespace-pre-wrap rounded-md bg-oled-bg/60 p-2 font-mono text-3xs leading-relaxed text-zinc-500">

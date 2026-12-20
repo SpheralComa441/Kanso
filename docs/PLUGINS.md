@@ -37,10 +37,81 @@ itch.io, letti con la chiave API dell'utente).
 - It never draws anything itself: it returns plain data (sections made of a few kinds of blocks,
   and games of the library to point at) and Kanso draws them with its own components and the
   user's theme.
-- Each call is limited: 30 s in total, 64 MB of memory, 48 requests, 4 MB per response.
+- Each call is limited: 30 s in total, 64 MB of memory, 48 requests, 4 MB per response. A
+  call still running 10 s after the 30 s is given up: see [The time limit](#the-time-limit).
 
-A plugin that fails, loops or is hostile can at worst show an error in its own section, or in
-its own line on Home.
+A plugin that fails, loops or is hostile can at worst show an error where its answer would
+be (in its own section, in its own line on Home, in its command's dialog, or as a warning
+above the library), make what waits for it wait up to 40 s for each of its calls, and keep a
+processor core busy and up to 64 MB of memory until Kanso is quit.
+
+### The time limit
+
+Kanso looks at the time while the script runs: at least once every 10,000 loop turns or
+function calls, inside a regular-expression match that runs long, and after each stretch of
+code that an `await` resumed. When it finds the 30 s gone it stops the script with an error
+that `try`/`catch` does not catch, and the call fails with *the plugin took longer than
+30 s*. A request gets what is left of the 30 s as its timeout, 12 s at most, and none is sent
+once they are gone.
+
+A call that has not ended 10 s later is given up: it fails with *the plugin took longer than
+30 s and could not be stopped*, and what it would have answered or stored is thrown away.
+Nothing that ends after the 30 s is an answer anyway, and nothing it stored is kept: the 10 s
+only let a call stopped late leave its plugin free. Until then, what waits for the call waits
+too, as it does for any call that takes long: its plugin's other calls, which run one after
+another; if it adds to a game's sheet and either labels the cards in the background or is asked
+to by *Update all now*, the background labels of every plugin, for up to three such calls in a
+row; and, if it brings a library, or once *Remove* is pressed on it or a copy is installed over
+it, the update of the plugins' libraries, what Kanso does after a scan and installing or
+removing any plugin. Five things keep a call going past the 30 s:
+
+- **A loop of heavy operations.** A loop whose every turn is a heavy built-in operation on
+  large data takes long to reach the next look: in our tests, loops that searched a text of 4
+  and 8 MB at every turn were stopped after 44 and 65 s (with an `await` in every turn, the
+  same loops were stopped at 30 s).
+- **One long built-in operation.** Nothing looks at the time inside most built-in operations
+  (`join`, `reverse`, `concat`, `slice`, `sort`, the search for a string) except at the
+  function calls they make, and they make none for the empty places of an array: the call
+  runs until the operation returns. On ordinary data they took half a second at most in our
+  tests. On an array whose `length` is in the billions they took from 20 s to 6 minutes, and a
+  number in the billions used as an array index (a time in seconds, say) is enough to make
+  one: keep such keys in an object or a `Map`. On an object passed off as an array, as in
+  `[].reverse.call({ length: 2 ** 53 - 1 })`, `join`, `reverse` and `sort` would take years at
+  the rate we measured, and nobody writes that by mistake. Nor is it only arrays: looking for a
+  long string in a text that nearly matches it at every place took 20 s on 262,144 characters.
+- **A swallowed stop.** In a few places the engine turns the stop into a rejected promise, or
+  into an error the script can catch, and the script goes on until the next look: in the
+  function given to `new Promise` or `Promise.try`, in the body of an async generator, and
+  some others. A plugin that does its work inside such a function runs on past the 30 s until
+  a look falls outside it, and `for (;;) new Promise(() => { for (;;) {} });` never ends.
+- **A full memory.** Once the 64 MB are used up, the stop cannot be made into an error and
+  arrives as a plain `null`, which `try`/`catch` does catch: a loop around a `try` then runs
+  on.
+- **A held request.** Connecting gives up after 8 s whatever is left, looking up the host's
+  address has no time limit, and a host that answers the connection and then sends a byte now
+  and then, while the encrypted connection is set up, holds the request for as long as it goes
+  on. In our tests a request with half a second left took 8 s to give up on a host that did
+  not answer, and requests with 2 s and 12 s left were held for 25 s and 45 s, until our test
+  server stopped.
+
+A call that was given up cannot be killed: it runs on, out of sight, until it ends or Kanso is
+quit (hidden in the tray is not quit). It keeps its memory, up to 64 MB, and sends no new
+request. It sleeps at each look at the time, so it uses little of the processor, except where
+the looks are far apart: inside one long built-in operation, or a loop of heavy ones, it keeps
+a core busy. While a host holds its request it uses none. Until it ends, the plugin is not
+called again: wherever a new answer of it is needed, Kanso says at once that an earlier call of
+this plugin is still running; in a game's sheet or on Home, where an answer it had before is
+still on screen, the line says that the refresh failed, and the reason is under *Technical
+details*. Answers that are still fresh are shown as usual, nothing waits for the refusal, and
+it is not remembered: once the call has ended, the plugin is called again the next time a new
+answer of it is needed. On Home, a refusal already shown under *Technical details* stays there
+until *Try again* or until the older answer is renewed.
+
+If the call does not end, switch the plugin off in *Settings → Plugins* and save, then quit
+Kanso and start it again: the plugin can then be removed, or switched on again if a host was
+to blame. Quitting alone is not enough, because a plugin still switched on is called again.
+Even while a call of it runs on, the plugin has no access to files or to Kanso's settings and
+keys, and reaches no host it did not declare.
 
 ## Installing
 
@@ -75,8 +146,9 @@ Show it in the [Discussions](https://github.com/SpheralComa441/Kanso/discussions
 
 If you are the one installing: a plugin is code somebody else wrote. The sandbox keeps it away
 from your files and from Kanso's settings, but it can send what Kanso shows it about your
-games to the hosts it declares. `main.js` is short and readable; read it, or install from
-people you have reason to trust.
+games to the hosts it declares, and one written to get past the time limit can keep a
+processor core busy until you quit Kanso (see [The time limit](#the-time-limit)). `main.js`
+is short and readable; read it, or install from people you have reason to trust.
 
 ## `plugin.json`
 

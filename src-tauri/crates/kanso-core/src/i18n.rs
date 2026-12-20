@@ -143,6 +143,8 @@ pub enum T {
     PluginInvalid,
     PluginNotFound,
     PluginFailed,
+    /// Said alone, in place of [`T::PluginFailed`] and its reason: the plugin was not asked.
+    PluginBusy,
     UrlNotAllowed,
     OperationFailed,
     StoreNotSupported,
@@ -401,6 +403,12 @@ impl T {
             T::PluginInvalid => ["Plugin non valido", "Invalid plugin", "Plugin no válido", "Недопустимый плагин"],
             T::PluginNotFound => ["Plugin non trovato", "Plugin not found", "Plugin no encontrado", "Плагин не найден"],
             T::PluginFailed => ["Il plugin non ha risposto correttamente", "The plugin did not answer correctly", "El plugin no respondió correctamente", "Плагин не ответил корректно"],
+            T::PluginBusy => [
+                "Una chiamata precedente di questo plugin non è finita in tempo ed è ancora in corso: il plugin non viene richiamato finché non finisce, o finché non esci da Kanso e lo riapri",
+                "An earlier call of this plugin did not end in time and is still running: the plugin is not called again until it ends, or until you quit Kanso and open it again",
+                "Una llamada anterior de este plugin no terminó a tiempo y sigue en curso: el plugin no se vuelve a llamar hasta que termine, o hasta que salgas de Kanso y lo vuelvas a abrir",
+                "Предыдущий вызов этого плагина не завершился вовремя и всё ещё выполняется: плагин не будет вызываться снова, пока вызов не завершится или пока вы не выйдете из Kanso и не откроете его снова",
+            ],
             T::UrlNotAllowed => ["Indirizzo non consentito", "URL not allowed", "Dirección no permitida", "Адрес не разрешён"],
             T::OperationFailed => ["Operazione non riuscita", "Operation failed", "La operación ha fallado", "Операция не выполнена"],
             T::StoreNotSupported => ["Accesso non disponibile per questo store", "Sign-in is not available for this store", "El inicio de sesión no está disponible para esta tienda", "Вход для этого магазина недоступен"],
