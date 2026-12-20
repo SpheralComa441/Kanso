@@ -34,7 +34,7 @@ winreg = "0.52"
 # ask Windows who signed a DLSS library before it replaces a game's own (WinTrust), and
 # launch a verified Kanso installer during an in-app update, or a game that requires
 # administrator rights (ShellExecuteW), and start the processes plugins run in without the
-# pointer of a program starting (CreateProcessW)
+# pointer of a program starting (CreateProcessW), in a job that Windows ends with Kanso
 windows-sys = { version = "0.48", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -43,6 +43,7 @@ windows-sys = { version = "0.48", features = [
     "Win32_Security_Cryptography_Catalog",
     "Win32_Security_Cryptography_Sip",
     "Win32_Security_WinTrust",
+    "Win32_System_JobObjects",
     "Win32_System_Memory",
     "Win32_System_Pipes",
     "Win32_System_Threading",

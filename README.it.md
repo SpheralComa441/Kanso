@@ -29,7 +29,7 @@
   importare il tema di uno sconosciuto è sicuro.
 - **Da estendere.** I plugin aggiungono sezioni alla scheda di un gioco, etichette alle
   copertine, comandi, parti della Home e intere librerie di giochi di altri servizi. Girano
-  in una sandbox e raggiungono solo i siti che dichiarano.
+  in una sandbox, in un processo proprio, e raggiungono solo i siti che dichiarano.
 - **Leggero.** Una finestra nativa, un installer piccolo, e una libreria di migliaia di giochi
   che scorre come una di venti.
 

@@ -13,7 +13,7 @@
 //! stop the script swallowed, a full heap, a request a host holds) ends with it. A worker whose
 //! call ended waits for the next call of its plugin, and is ended after [`IDLE_TIME`] without
 //! one. A worker whose standard input closes, because Kanso was quit or died, stops at once,
-//! even in the middle of a call.
+//! even in the middle of a call; on Windows it is also in a job that Windows ends with Kanso.
 
 use super::http::{HttpTransport, UreqTransport};
 use super::runtime::{
@@ -43,6 +43,11 @@ const HELLO_START: &str = r#"{"kansoPluginWorker":"#;
 pub const IDLE_TIME: Duration = Duration::from_secs(60);
 /// Idle workers kept per plugin: the calls of one plugin mostly come one after another.
 const MAX_IDLE_PER_PLUGIN: usize = 1;
+/// How often the process of a worker in a call is looked at, besides what it writes: a worker
+/// that died is told by its process even when its output stays open (see [`start_process`]).
+const WATCH_EVERY: Duration = Duration::from_millis(250);
+/// How long what a worker wrote before its process ended is still waited for.
+const LAST_LINES: Duration = Duration::from_millis(500);
 
 /// A call, as Kanso sends it to a worker.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -388,21 +393,22 @@ impl WorkerPool {
         self.wait(worker, call.plugin_id, limits, deadline)
     }
 
-    /// Hears the worker until the call ends or its deadline passes.
+    /// Hears the worker until the call ends, its deadline passes or its process ends.
     fn wait(
         &self,
-        worker: Worker,
+        mut worker: Worker,
         plugin_id: &str,
         limits: &RunLimits,
         deadline: Instant,
     ) -> Result<HookOutput, HookError> {
         let mut logs: Vec<String> = Vec::new();
+        let mut ended_at: Option<Instant> = None;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let heard = if left.is_zero() {
                 Err(RecvTimeoutError::Timeout)
             } else {
-                worker.heard.recv_timeout(left)
+                worker.heard.recv_timeout(left.min(WATCH_EVERY))
             };
             match heard {
                 Ok(Heard::Log(line)) => {
@@ -437,14 +443,25 @@ impl WorkerPool {
                         logs,
                     });
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => match ended_at {
+                    None => {
+                        if worker.process.has_ended() {
+                            ended_at = Some(Instant::now());
+                        }
+                    }
+                    Some(at) if at.elapsed() >= LAST_LINES => {
+                        end_later(worker);
+                        return Err(hook_error(STOPPED.to_string(), logs));
+                    }
+                    Some(_) => {}
+                },
                 Ok(Heard::Unreadable) => {
                     end_later(worker);
                     return Err(hook_error(UNREADABLE.to_string(), logs));
                 }
                 Ok(Heard::Closed) | Err(RecvTimeoutError::Disconnected) => {
                     end_later(worker);
-                    return Err(hook_error("the plugin sandbox stopped unexpectedly".to_string(), logs));
+                    return Err(hook_error(STOPPED.to_string(), logs));
                 }
             }
         }
@@ -544,6 +561,8 @@ impl WorkerPool {
 
 /// What a call whose worker wrote something Kanso cannot read ends with.
 const UNREADABLE: &str = "the plugin sandbox answered something unreadable";
+/// What a call whose worker ended before it answered ends with.
+const STOPPED: &str = "the plugin sandbox stopped unexpectedly";
 
 /// Ends `worker` on a thread of its own, so that the call it served is answered without
 /// waiting for its end. With no thread to be had, the worker is ended here and now.
@@ -637,19 +656,24 @@ impl Process {
 /// inherits its two pipe ends and nothing else, and Kanso's ends are never inheritable: no
 /// other program Kanso starts (a game) can hold one, and keep a worker from hearing Kanso quit.
 /// The worker's own ends are inheritable for the moment its process is made; a game started
-/// in that moment could take them too, and Kanso would then hear the worker die only at the
-/// call's deadline, or once the game ended.
+/// in that moment could take them too, which is why Kanso also looks at the worker's process
+/// during a call ([`WATCH_EVERY`]), and not only at its output, to know that it died.
+///
+/// The worker is made suspended and put in [`workers_job`] before it runs: Windows ends it
+/// with Kanso, however Kanso ends (quit, a crash, the Task Manager), whatever it is doing.
 #[cfg(windows)]
 fn start_process(program: &WorkerProgram) -> std::io::Result<Started> {
     use std::fs::File;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
-    use windows_sys::Win32::Foundation::{CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
     use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
-        CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, UpdateProcThreadAttribute,
-        CREATE_NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
-        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_FORCEOFFFEEDBACK, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
+        CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
+        UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
+        LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_FORCEOFFFEEDBACK,
+        STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
     };
 
     let last_error = std::io::Error::last_os_error;
@@ -751,7 +775,7 @@ fn start_process(program: &WorkerProgram) -> std::io::Result<Started> {
             std::ptr::null(),
             std::ptr::null(),
             1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
             std::ptr::null(),
             std::ptr::null(),
             std::ptr::addr_of!(startup).cast::<STARTUPINFOW>(),
@@ -765,16 +789,69 @@ fn start_process(program: &WorkerProgram) -> std::io::Result<Started> {
     drop(worker_reads);
     drop(worker_writes);
     started?;
-    // SAFETY: both handles were just returned, and are closed or owned once
-    let process = unsafe {
-        CloseHandle(information.hThread);
-        OwnedHandle::from_raw_handle(information.hProcess as RawHandle)
+    // SAFETY: both handles were just returned, and are owned once
+    let (process, thread) = unsafe {
+        (
+            OwnedHandle::from_raw_handle(information.hProcess as RawHandle),
+            OwnedHandle::from_raw_handle(information.hThread as RawHandle),
+        )
     };
+    // In the job before it runs. Should Windows not make the job, or not put the worker in it,
+    // the worker still ends when its input closes
+    if let Some(job) = workers_job() {
+        // SAFETY: open handles of this process
+        unsafe { AssignProcessToJobObject(raw(job), raw(&process)) };
+    }
+    // SAFETY: the one thread of a process made suspended, resumed once
+    if unsafe { ResumeThread(raw(&thread)) } == u32::MAX {
+        let error = last_error();
+        // SAFETY: an open handle of a process that never ran
+        unsafe { TerminateProcess(raw(&process), 1) };
+        return Err(error);
+    }
+    drop(thread);
     Ok(Started {
         process: Process(process),
         input: Box::new(File::from(kanso_writes)),
         output: Box::new(File::from(kanso_reads)),
     })
+}
+
+/// The job workers are put in, made once and open as long as Kanso runs: Windows ends the
+/// processes of a job when its last handle closes, and this one is Kanso's alone (it is not
+/// inheritable), so it closes when Kanso ends. `None` when Windows would not make it.
+#[cfg(windows)]
+fn workers_job() -> Option<&'static std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle, RawHandle};
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    static JOB: OnceLock<Option<OwnedHandle>> = OnceLock::new();
+    JOB.get_or_init(|| {
+        // SAFETY: no attributes and no name: a job of this process's own, its handle not inheritable
+        let made = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if made == 0 {
+            return None;
+        }
+        // SAFETY: just made, owned from here on
+        let job = unsafe { OwnedHandle::from_raw_handle(made as RawHandle) };
+        // SAFETY: a plain C struct, all zero is its empty value
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: the structure its class names, with its own size
+        let set = unsafe {
+            SetInformationJobObject(
+                made,
+                JobObjectExtendedLimitInformation,
+                std::ptr::addr_of!(limits).cast(),
+                std::mem::size_of_val(&limits) as u32,
+            )
+        };
+        (set != 0).then_some(job)
+    })
+    .as_ref()
 }
 
 /// Appends `argument` to a command line as Windows programs read it back (the rules of the C
@@ -812,14 +889,24 @@ pub(crate) mod tests {
     /// The name of the test that turns this test program into a worker.
     const ENTRY: &str = "plugins::worker::tests::serves_as_a_worker_when_started_as_one";
 
-    /// The test program started to be a worker, through [`serves_as_a_worker_when_started_as_one`].
-    pub(crate) fn test_worker() -> WorkerProgram {
+    /// The test program, started to run `entry` alone.
+    fn test_program(entry: &str) -> WorkerProgram {
         WorkerProgram {
             path: std::env::current_exe().expect("the test program"),
-            args: ["--exact", ENTRY, "--nocapture", "--test-threads=1", "-q"]
+            args: ["--exact", entry, "--nocapture", "--test-threads=1", "-q"]
                 .map(OsString::from)
                 .to_vec(),
         }
+    }
+
+    /// Whether this test program was started by [`test_program`] to run `entry`.
+    fn started_as(entry: &str) -> bool {
+        std::env::args().any(|arg| arg == "--exact") && std::env::args().any(|arg| arg == entry)
+    }
+
+    /// The test program started to be a worker, through [`serves_as_a_worker_when_started_as_one`].
+    pub(crate) fn test_worker() -> WorkerProgram {
+        test_program(ENTRY)
     }
 
     /// A network of the tests' own, in the worker: a request whose address has `held` is held
@@ -845,8 +932,7 @@ pub(crate) mod tests {
     /// its input until that closes.
     #[test]
     fn serves_as_a_worker_when_started_as_one() {
-        let asked = std::env::args().any(|arg| arg == "--exact") && std::env::args().any(|arg| arg == ENTRY);
-        if asked {
+        if started_as(ENTRY) {
             let code = serve(BufReader::new(std::io::stdin()), std::io::stdout(), test_network);
             std::process::exit(code);
         }
@@ -1068,6 +1154,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_worker_that_died_is_told_by_its_process_even_when_its_output_stays_open() {
+        let pool = pool();
+        // A process that ends at once, and an output that says nothing of it: as when a game
+        // started at the same moment holds the worker's end of its output
+        let started = start_process(&test_program("no::such::test")).unwrap();
+        let (tell, heard) = mpsc::channel();
+        tell.send(Heard::Log("last words".to_string())).unwrap();
+        let worker = Worker {
+            process: started.process,
+            input: started.input,
+            heard,
+        };
+        let begun = Instant::now();
+        let error = pool
+            .wait(worker, "demo", &RunLimits::default(), Instant::now() + Duration::from_secs(20))
+            .unwrap_err();
+        assert!(begun.elapsed() < Duration::from_secs(10), "{:?}", begun.elapsed());
+        assert_eq!(error.message, "the plugin sandbox stopped unexpectedly");
+        assert_eq!(error.logs, ["last words"], "what it wrote before is kept");
+        drop((tell, started.output));
+    }
+
+    #[test]
     fn a_program_that_is_no_worker_is_an_error_not_a_wait() {
         let call = Call::new();
         // The test program, running no test: it ends at once without a word
@@ -1157,6 +1266,79 @@ pub(crate) mod tests {
             assert!(begun.elapsed() < Duration::from_secs(10), "the worker went on");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Not a test: a worker that says it is one and then reads nothing, in the Kanso of
+    /// [`a_worker_ends_with_kanso_even_when_it_reads_nothing`].
+    #[cfg(windows)]
+    const DEAF: &str = "plugins::worker::tests::says_it_is_a_worker_and_reads_nothing_when_started_as_one";
+
+    #[cfg(windows)]
+    #[test]
+    fn says_it_is_a_worker_and_reads_nothing_when_started_as_one() {
+        if started_as(DEAF) {
+            println!(r#"{{"kansoPluginWorker":{PROTOCOL}}}"#);
+            std::thread::sleep(Duration::from_secs(600));
+            std::process::exit(0);
+        }
+    }
+
+    /// Not a test: the Kanso of [`a_worker_ends_with_kanso_even_when_it_reads_nothing`], which
+    /// starts a worker, says which, and waits.
+    #[cfg(windows)]
+    const KANSO: &str = "plugins::worker::tests::starts_a_worker_and_waits_when_started_as_one";
+
+    #[cfg(windows)]
+    #[test]
+    fn starts_a_worker_and_waits_when_started_as_one() {
+        if started_as(KANSO) {
+            use windows_sys::Win32::System::Threading::GetProcessId;
+            let program = test_program(DEAF);
+            let pool = WorkerPool::new(Ok(program.clone()));
+            let worker = pool
+                .start(&program, &RunLimits::default(), Instant::now() + Duration::from_secs(30))
+                .expect("a worker");
+            // SAFETY: an open handle of this process
+            println!("worker:{}", unsafe { GetProcessId(worker.process.raw()) });
+            std::thread::sleep(Duration::from_secs(600));
+            std::process::exit(0);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_worker_ends_with_kanso_even_when_it_reads_nothing() {
+        use std::process::{Command, Stdio};
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        let program = test_program(KANSO);
+        let mut kanso = Command::new(&program.path)
+            .args(&program.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let said = BufReader::new(kanso.stdout.take().unwrap());
+        let id: u32 = said
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|line| line.strip_prefix("worker:").and_then(|id| id.trim().parse().ok()))
+            .expect("the worker's id");
+        // SAFETY: a plain call; the handle is closed below
+        let worker = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, id) };
+        assert_ne!(worker, 0, "the worker runs");
+        // Ended as the Task Manager ends a program. The worker reads nothing, so it does not
+        // hear its input close: only the job can end it
+        kanso.kill().unwrap();
+        kanso.wait().unwrap();
+        // SAFETY: the handle opened above, closed once
+        let ended = unsafe {
+            let ended = WaitForSingleObject(worker, 10_000);
+            CloseHandle(worker);
+            ended
+        };
+        assert_eq!(ended, WAIT_OBJECT_0, "the worker went on after its Kanso ended");
     }
 
     #[test]

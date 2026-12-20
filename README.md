@@ -35,7 +35,7 @@
   from a stranger is safe to import.
 - **Yours to extend.** Plugins add sections to a game's sheet, labels to the covers, commands,
   parts of the Home page, and whole libraries of games from other services. They run in a
-  sandbox and reach only the sites they declare.
+  sandbox, in a process of their own, and reach only the sites they declare.
 - **Light.** A native window, a small installer, and a library of thousands of games that
   scrolls as easily as one of twenty.
 

@@ -79,9 +79,9 @@ of every plugin, for up to three such calls in a row; and, if it brings a librar
 libraries, what Kanso does after a scan and installing or removing any plugin.
 
 A plugin's process stays for its next call and ends about a minute after its last one; it
-ends at once when Kanso is quit, or closes because of an error, even in the middle of a call.
-Each plugin in use has its own: in the Task Manager, they are the Kanso processes beyond the
-first.
+ends at once when Kanso is quit, closes because of an error or is ended from the Task Manager,
+even in the middle of a call. Each plugin in use has its own: in the Task Manager, they are
+the Kanso processes beyond the first.
 
 ## Installing
 
