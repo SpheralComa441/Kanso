@@ -143,6 +143,8 @@ pub struct PluginManifest {
 impl PluginManifest {
     /// Parses and validates a `plugin.json`. The error says what to fix, for plugin authors.
     pub fn parse(raw: &str) -> Result<Self, String> {
+        // Windows tools often save the file with a byte-order mark in front
+        let raw = raw.trim_start_matches('\u{feff}');
         let root: Value = serde_json::from_str(raw).map_err(|e| format!("plugin.json: {e}"))?;
         let root = root
             .as_object()
@@ -489,6 +491,14 @@ mod tests {
         assert!(bad(r#"{"kansoPlugin": 1, "id": "demo", "version": "1"}"#).contains("\"name\""));
         assert!(bad(r#"{"kansoPlugin": 1, "id": "demo", "name": "x", "version": "1 0"}"#).contains("version"));
         assert!(bad(r#"{"kansoPlugin": 1, "id": "demo", "name": "x", "version": "1"}"#).contains("adds nothing"));
+    }
+
+    #[test]
+    fn a_manifest_saved_with_a_byte_order_mark_is_read_all_the_same() {
+        // What Windows PowerShell and "UTF-8 with BOM" in an editor write in front of the text
+        let plain = r#"{"kansoPlugin": 1, "id": "demo", "name": "Demo", "version": "1.0", "provides": {"gameDetails": true}}"#;
+        let expected = PluginManifest::parse(plain).expect("valid manifest");
+        assert_eq!(PluginManifest::parse(&format!("\u{feff}{plain}")), Ok(expected));
     }
 
     #[test]

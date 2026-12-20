@@ -32,7 +32,8 @@ winreg = "0.52"
 # Same version winreg already pulls in; used to enumerate fixed drives for the Xbox scanner,
 # protect the sign-in tokens of the store accounts with the Windows user's own key (DPAPI),
 # ask Windows who signed a DLSS library before it replaces a game's own (WinTrust), and
-# launch a verified Kanso installer during an in-app update (ShellExecuteW)
+# launch a verified Kanso installer during an in-app update, or a game that requires
+# administrator rights (ShellExecuteW)
 windows-sys = { version = "0.48", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",

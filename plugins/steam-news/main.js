@@ -32,11 +32,12 @@ function decodeEntities(text) {
 }
 
 // The service returns the text with leftovers of Steam's markup: keep the words only.
-function plain(text) {
+// A title has no [tags] of that markup: what it says in square brackets is part of it.
+function plain(text, isTitle) {
+  let raw = String(text || "").replace(/\{STEAM_CLAN(?:_LOC)?_IMAGE\}\S*/g, " ");
+  if (!isTitle) raw = raw.replace(/\[\/?[a-z*][^\]]*\]/gi, " ");
   return decodeEntities(
-    String(text || "")
-      .replace(/\{STEAM_CLAN(?:_LOC)?_IMAGE\}\S*/g, " ")
-      .replace(/\[\/?[a-z*][^\]]*\]/gi, " ")
+    raw
       .replace(/<[^>]+>/g, " ")
       .replace(/https?:\/\/\S+/g, " ")
   )
@@ -61,7 +62,7 @@ kanso.plugin({
       const summary = plain(item.contents);
       const lead = day(item.date) + (isPatch ? " · " + kanso.t(TEXT.patch) : "");
       return {
-        title: plain(item.title) || kanso.t(TEXT.section),
+        title: plain(item.title, true) || kanso.t(TEXT.section),
         subtitle: summary ? lead + " — " + summary : lead,
         url: "https://store.steampowered.com/news/app/" + game.steamAppId + "/view/" + item.gid,
       };

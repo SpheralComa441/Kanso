@@ -394,7 +394,11 @@ pub fn format_library_export(
             let mut out = String::new();
             let header_cells: Vec<String> = cols
                 .iter()
-                .map(|c| csv_escape_cell(column_header(c, lang)))
+                .map(|&c| match (c, lang) {
+                    // The cell is a bare number of minutes here, and "Ore giocate" would call it hours
+                    ("playtime", Lang::It) => csv_escape_cell("Minuti giocati"),
+                    _ => csv_escape_cell(column_header(c, lang)),
+                })
                 .collect();
             out.push_str(&header_cells.join(","));
             out.push('\n');
@@ -611,6 +615,24 @@ mod tests {
         };
         let (csv, _) = format_library_export(&[evil], &csv_opts, Lang::En);
         assert!(csv.contains("'=HACK|Name,540"));
+    }
+
+    #[test]
+    fn italian_csv_header_names_the_minutes_its_playtime_column_holds() {
+        let game = sample_game("steam:620", "Portal 2");
+        let mut opts = ExportLibraryOptions {
+            format: ExportFormat::Csv,
+            columns: vec!["title".into(), "playtime".into()],
+            ..Default::default()
+        };
+        let (csv, _) = format_library_export(std::slice::from_ref(&game), &opts, Lang::It);
+        assert_eq!(csv, "Titolo,Minuti giocati\nPortal 2,540\n");
+
+        // Markdown writes the time out ("9h"), so there the label stays the general one
+        opts.format = ExportFormat::Markdown;
+        let (md, _) = format_library_export(&[game], &opts, Lang::It);
+        assert!(md.contains("| Titolo | Ore giocate |"), "{md}");
+        assert!(md.contains("| Portal 2 | 9h |"), "{md}");
     }
 
     #[test]

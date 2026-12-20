@@ -155,8 +155,11 @@ pub fn is_allowed_address(address: &str, opens: &[String]) -> bool {
         .any(|client| (client.accepts)(address))
 }
 
-/// Returns whether `address` is a plain launcher or web URL accepted for plugin games
-/// (`https://`, `http://`, or any built-in launcher scheme like `steam://` or `com.epicgames.launcher://`).
+/// Whether `address` is one a plugin's game may carry, whichever plugin listed it: a web page
+/// in plain `https`, or one of the accepted addresses of any client in [`CLIENTS`]. Plain
+/// `http` and the stores Kanso reads by itself (`steam://`, Epic, GOG, ...) are refused.
+/// Unlike [`is_allowed_address`] it does not look at a manifest's `library.opens`: whoever
+/// opens the address checks it against that.
 pub fn is_known_plugin_launch_uri(address: &str) -> bool {
     let address = address.trim();
     if !is_plain_address(address) {

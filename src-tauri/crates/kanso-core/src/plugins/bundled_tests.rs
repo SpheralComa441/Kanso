@@ -470,6 +470,59 @@ fn steam_reviews_show_the_user_score_and_metacritic() {
 }
 
 #[test]
+fn steam_reviews_ask_again_soon_when_the_metacritic_score_could_not_be_read() {
+    let hour = 3_600_000;
+    let expires = |bench: &Bench, id: &str| {
+        lock(&bench.db).get_plugin_cache("steam-reviews", id).unwrap().unwrap().expires_at - 1_000
+    };
+    let summary = |count: u32| {
+        ok_json(json!({"response": {"store_items": [{"item_type": 0, "id": 990080, "success": 1,
+            "reviews": {"summary_filtered": {"review_count": count, "percent_positive": 89, "review_score": 8,
+                                             "review_score_label": "Very Positive"}}}]}}))
+    };
+    let plugin = plugin("steam-reviews");
+    let config = AppConfig::default();
+    let game = steam_game("990080", "Hogwarts Legacy");
+
+    // The store refuses the second request (too many in a row): the reviews are shown all the same
+    let bench = Bench::new(move |request| {
+        if request.url.contains("IStoreBrowseService") {
+            summary(278694)
+        } else {
+            status(429, "")
+        }
+    });
+    let data = bench.details(&plugin, &config, Lang::En, &game);
+    assert_eq!(data.badge.as_ref().map(|badge| badge.text.as_str()), Some("89%"));
+    assert_eq!(stat(&data, "Metacritic"), None);
+    assert_eq!(links(&data), ["https://store.steampowered.com/app/990080/#app_reviews_hash"]);
+    assert_eq!(expires(&bench, &game.id), 12 * hour, "the score is asked for again soon, not in four days");
+
+    // Nothing to show at all, and it is not known whether there is a score: asked again soon as well
+    let bench = Bench::new(move |request| {
+        if request.url.contains("IStoreBrowseService") {
+            summary(0)
+        } else {
+            status(429, "")
+        }
+    });
+    assert!(bench.details(&plugin, &config, Lang::En, &game).is_empty());
+    assert_eq!(expires(&bench, &game.id), 12 * hour);
+
+    // A game that has no score, said by the store itself, is kept for the usual time
+    let bench = Bench::new(move |request| {
+        if request.url.contains("IStoreBrowseService") {
+            summary(278694)
+        } else {
+            ok_json(json!({"990080": {"success": true, "data": []}}))
+        }
+    });
+    let data = bench.details(&plugin, &config, Lang::En, &game);
+    assert_eq!(data.badge.as_ref().map(|badge| badge.text.as_str()), Some("89%"));
+    assert_eq!(expires(&bench, &game.id), 96 * hour);
+}
+
+#[test]
 fn steam_news_lists_the_latest_announcements_with_links_to_steam() {
     let bench = Bench::new(|request| {
         assert!(request.url.starts_with("https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=990080"));
@@ -497,12 +550,31 @@ fn steam_news_lists_the_latest_announcements_with_links_to_steam() {
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].title, "Hogwarts Legacy PC Patch – November 5th, 2026");
     let subtitle = items[0].subtitle.as_deref().unwrap();
-    assert!(subtitle.starts_with("5 nov 2026 · Note della patch — Hogwarts Legacy Build Version"), "{subtitle}");
+    // Which day it is depends on the machine's time zone; the month and the year do not
+    assert!(subtitle.contains(" nov 2026 · Note della patch — Hogwarts Legacy Build Version"), "{subtitle}");
     assert!(!subtitle.contains('[') && !subtitle.contains("STEAM_CLAN") && !subtitle.contains("http"), "{subtitle}");
     assert_eq!(items[0].url.as_deref(), Some("https://store.steampowered.com/news/app/990080/view/1848664643342127"));
-    assert!(items[1].subtitle.as_deref().unwrap().starts_with("1 ott 2026 — Get great deals"));
+    assert!(items[1].subtitle.as_deref().unwrap().contains(" ott 2026 — Get great deals"));
     assert_eq!(links(&data), ["https://store.steampowered.com/news/app/990080"]);
     assert!(bench.transport.urls()[0].contains("&count=3&"));
+}
+
+#[test]
+fn steam_news_keeps_what_a_title_says_in_square_brackets() {
+    let bench = Bench::new(|_| {
+        ok_json(json!({"appnews": {"appid": 620, "newsitems": [
+            {"gid": "1", "title": "[Hotfix] Version 1.0.3", "contents": "[b]Fixed[/b] a crash [url=https://example.org/x]on start[/url]", "date": 1793896124},
+            {"gid": "2", "title": "Patch Notes [v1.2.3] &amp; more", "contents": "", "date": 1793896124},
+            {"gid": "3", "title": "[Notice]", "contents": "", "date": 1793896124}
+        ]}}))
+    });
+    let data = bench.details(&plugin("steam-news"), &AppConfig::default(), Lang::En, &steam_game("620", "Portal 2"));
+    let Block::List { items } = &data.sections[0].blocks[0] else { panic!("list") };
+    let titles: Vec<&str> = items.iter().map(|item| item.title.as_str()).collect();
+    assert_eq!(titles, ["[Hotfix] Version 1.0.3", "Patch Notes [v1.2.3] & more", "[Notice]"]);
+    // The text of the announcement is another matter: there the brackets are Steam's markup
+    let subtitle = items[0].subtitle.as_deref().unwrap();
+    assert!(subtitle.ends_with(" — Fixed a crash on start"), "{subtitle}");
 }
 
 #[test]
@@ -725,6 +797,36 @@ fn pcgamingwiki_still_links_to_the_wiki_when_its_api_refuses() {
     let data = bench.details(&plugin, &config, Lang::En, &steam_game("123", "Tiny Indie"));
     assert_eq!(stat(&data, "HDR"), Some("Yes"));
     assert_eq!(links(&data), ["https://www.pcgamingwiki.com/wiki/Tiny_Indie"]);
+
+    // The redirect is out of order for a moment (or asked too often) and no page has the game's
+    // title: that is not "the wiki has no page"
+    for refusal in [503, 429] {
+        let bench = Bench::new(move |request| {
+            if request.url.contains("/api/appid.php") {
+                status(refusal, "")
+            } else {
+                ok_json(json!({"batchcomplete": true, "query": {"pages": [{"ns": 0, "title": "Tiny Indie", "missing": true}]}}))
+            }
+        });
+        let game = steam_game("123", "Tiny Indie");
+        let data = bench.details(&plugin, &config, Lang::En, &game);
+        assert_eq!(links(&data), ["https://www.pcgamingwiki.com/api/appid.php?appid=123"], "HTTP {refusal}");
+        assert_eq!(expires(&bench, &game.id), 12 * hour, "HTTP {refusal}");
+    }
+
+    // With the redirect out of order a page with the game's title is read as usual
+    let bench = Bench::new(|request| {
+        if request.url.contains("/api/appid.php") {
+            status(503, "")
+        } else {
+            wiki_page("Tiny Indie", "{{Video\n|hdr = true\n}}")
+        }
+    });
+    let game = steam_game("123", "Tiny Indie");
+    let data = bench.details(&plugin, &config, Lang::En, &game);
+    assert_eq!(stat(&data, "HDR"), Some("Yes"));
+    assert_eq!(links(&data), ["https://www.pcgamingwiki.com/wiki/Tiny_Indie"]);
+    assert_eq!(expires(&bench, &game.id), 720 * hour);
 }
 
 #[test]
@@ -1269,6 +1371,35 @@ fn protondb_plugin_reads_tier_deck_status_and_respects_settings() {
     let tier_only = no_deck_bench.details(&protondb, &no_deck_cfg, Lang::En, &elden);
     assert_eq!(tier_only.badge.as_ref().map(|b| b.text.as_str()), Some("Gold"));
     assert_eq!(stat(&tier_only, "Steam Deck"), None);
+
+    // Each minimum keeps its own level and the ones above it; "moderate" stands between "low" and "good"
+    let rated = |confidence: &'static str| {
+        Bench::new(move |request| {
+            if request.url.contains("/api/v1/reports/summaries/") {
+                ok_json(json!({ "tier": "platinum", "confidence": confidence, "total": 13 }))
+            } else {
+                status(404, "{}")
+            }
+        })
+    };
+    for (confidence, minimum, shown) in [
+        ("inadequate", "low", false),
+        ("low", "low", true),
+        ("moderate", "low", true),
+        ("low", "good", false),
+        ("moderate", "good", false),
+        ("good", "good", true),
+        ("strong", "good", true),
+        ("good", "strong", false),
+        ("strong", "strong", true),
+    ] {
+        let cfg = config_with("protondb", &[("minConfidence", minimum)]);
+        let data = rated(confidence).details(&protondb, &cfg, Lang::En, &elden);
+        assert_eq!(stat(&data, "ProtonDB tier").is_some(), shown, "{confidence} with minimum {minimum}");
+    }
+    let moderate = rated("moderate").details(&protondb, &config_with("protondb", &[]), Lang::It, &elden);
+    assert_eq!(stat(&moderate, "Livello ProtonDB"), Some("Platinum"));
+    assert_eq!(stat(&moderate, "Affidabilità"), Some("Media"));
 
     // Rate-limit / 5xx errors propagate so PluginEngine does not poison the 72h cache
     let err_bench = Bench::new(|_| status(429, "rate limited"));

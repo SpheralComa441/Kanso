@@ -255,9 +255,9 @@ const STEAM_FREE_TO_PLAY_ALIASES: &[&str] = &["Бесплатно", "Беспл�
 /// and [`STEAM_FREE_TO_PLAY_GENRE`], in `[It, En, Es, Ru]` order.
 const STEAM_EXTRA_STORE_GENRES: &[[&str; 4]] = &[
     ["Accesso anticipato", "Early Access", "Acceso anticipado", "Ранний доступ"],
-    ["Utilità", "Utilities", "Utilidades", "Утилиты"],
+    ["Accessori", "Utilities", "Utilidades", "Утилиты"],
     [
-        "Animazione e modellazione",
+        "Animazione e modellistica",
         "Animation & Modeling",
         "Animación y modelado",
         "Анимация и моделирование",
@@ -268,13 +268,18 @@ const STEAM_EXTRA_STORE_GENRES: &[[&str; 4]] = &[
         "Diseño e ilustración",
         "Дизайн и иллюстрация",
     ],
-    ["Produzione audio", "Audio Production", "Producción de audio", "Работа со звуком"],
-    ["Produzione video", "Video Production", "Producción de vídeo", "Обработка видео"],
+    ["Produzione di audio", "Audio Production", "Producción de audio", "Работа со звуком"],
+    ["Produzione di video", "Video Production", "Producción de vídeo", "Создание видео"],
     ["Fotoritocco", "Photo Editing", "Edición fotográfica", "Обработка фото"],
-    ["Sviluppo di giochi", "Game Development", "Desarrollo de videojuegos", "Разработка игр"],
-    ["Istruzione", "Education", "Educación", "Образование"],
-    ["Formazione software", "Software Training", "Formación con software", "Обучение"],
-    ["Pubblicazione web", "Web Publishing", "Publicación web", "Веб-разработка"],
+    ["Sviluppo di videogiochi", "Game Development", "Desarrollo de juegos", "Разработка игр"],
+    ["Educativi", "Education", "Educación", "Образование"],
+    [
+        "Software di formazione",
+        "Software Training",
+        "Formación en software",
+        "Обучение работе с ПО",
+    ],
+    ["Pubblicazione su web", "Web Publishing", "Publicación web", "Веб-разработка"],
     ["Contabilità", "Accounting", "Contabilidad", "Бухгалтерия"],
     ["Violenti", "Violent", "Violentos", "Насилие"],
     ["Gore", "Gore", "Gore", "Мясо"],
@@ -285,7 +290,8 @@ const STEAM_EXTRA_STORE_GENRES: &[[&str; 4]] = &[
 /// Common user-typed or Steam community tag spellings that map to an official Steam store
 /// genre (identified by its English store name). Kept separate from [`translate_steam_genre`]
 /// so automatic Steam sync only treats official store strings as Steam genres while user
-/// categories and aliases normalize to the exact same store spelling.
+/// categories and aliases normalize to the exact same store spelling. Some software genres
+/// also list the spelling Kanso wrote before it had the store's: libraries still hold it.
 const STEAM_GENRE_USER_ALIASES: &[(&str, &[&str])] = &[
     ("Action", &["Accion", "Экшен", "Экшн"]),
     ("Adventure", &["Приключение", "Приключения"]),
@@ -334,14 +340,16 @@ const STEAM_GENRE_USER_ALIASES: &[(&str, &[&str])] = &[
         &["MMO", "Multigiocatore online di massa", "ММО"],
     ),
     ("Free To Play", &["F2P", "Gratuito", "Gratis"]),
-    ("Utilities", &["Utilita"]),
-    ("Education", &["Educativo", "Educacion", "Educational", "Образовательная"]),
-    ("Animation & Modeling", &["Animacion y modelado"]),
+    ("Utilities", &["Utilita", "Utilità"]),
+    ("Education", &["Educativo", "Educacion", "Educational", "Образовательная", "Istruzione"]),
+    ("Animation & Modeling", &["Animacion y modelado", "Animazione e modellazione"]),
     ("Design & Illustration", &["Diseno e ilustracion"]),
-    ("Audio Production", &["Produccion de audio"]),
-    ("Video Production", &["Produccion de video"]),
+    ("Audio Production", &["Produccion de audio", "Produzione audio"]),
+    ("Video Production", &["Produccion de video", "Produzione video", "Обработка видео"]),
     ("Photo Editing", &["Edicion fotografica"]),
-    ("Web Publishing", &["Publicacion web"]),
+    ("Game Development", &["Sviluppo di giochi", "Desarrollo de videojuegos"]),
+    ("Software Training", &["Formazione software", "Formación con software", "Обучение"]),
+    ("Web Publishing", &["Publicacion web", "Pubblicazione web"]),
     ("Nudity", &["Nudita"]),
 ];
 
@@ -3865,6 +3873,38 @@ pub(crate) mod tests {
         }
         assert_eq!(translate_steam_genre("Бесплатно", Lang::It), Some("Free-to-Play"));
         assert_eq!(translate_steam_genre("Custom Genre", Lang::It), None);
+    }
+
+    #[test]
+    fn software_genres_are_spelled_as_the_store_spells_them() {
+        // (English store name, language, the store's spelling, the spelling Kanso once wrote)
+        let spellings: &[(&str, Lang, &str, &str)] = &[
+            ("Utilities", Lang::It, "Accessori", "Utilità"),
+            ("Animation & Modeling", Lang::It, "Animazione e modellistica", "Animazione e modellazione"),
+            ("Audio Production", Lang::It, "Produzione di audio", "Produzione audio"),
+            ("Video Production", Lang::It, "Produzione di video", "Produzione video"),
+            ("Video Production", Lang::Ru, "Создание видео", "Обработка видео"),
+            ("Game Development", Lang::It, "Sviluppo di videogiochi", "Sviluppo di giochi"),
+            ("Game Development", Lang::Es, "Desarrollo de juegos", "Desarrollo de videojuegos"),
+            ("Education", Lang::It, "Educativi", "Istruzione"),
+            ("Software Training", Lang::It, "Software di formazione", "Formazione software"),
+            ("Software Training", Lang::Es, "Formación en software", "Formación con software"),
+            ("Software Training", Lang::Ru, "Обучение работе с ПО", "Обучение"),
+            ("Web Publishing", Lang::It, "Pubblicazione su web", "Pubblicazione web"),
+        ];
+        for &(english, lang, store, earlier) in spellings {
+            assert_eq!(translate_steam_genre(english, lang), Some(store), "{english:?} in {lang:?}");
+            assert_eq!(translate_steam_genre(store, Lang::En), Some(english), "{store:?}");
+            // A row stored with the earlier spelling is read as the same genre and rewritten
+            assert_eq!(translate_genre(earlier, lang), Some(store), "{earlier:?} in {lang:?}");
+            assert_eq!(canonical_genre_key(earlier), canonical_genre_key(store), "{earlier:?}");
+        }
+        // What a tool synced in Italian carries is known, so a language switch needs no `appdetails`
+        let synced = vec!["Accessori".to_string(), "Produzione di audio".to_string()];
+        assert_eq!(
+            translate_all_steam_genres(&synced, Lang::En),
+            Some(vec!["Utilities".to_string(), "Audio Production".to_string()])
+        );
     }
 
     #[test]

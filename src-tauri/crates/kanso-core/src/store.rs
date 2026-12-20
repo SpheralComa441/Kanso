@@ -289,6 +289,7 @@ impl LibraryStore {
                     scanned.short_description = None;
                     scanned.genres = Vec::new();
                     scanned.tags = Vec::new();
+                    scanned.tags_lang = None;
                     scanned.steam_store_appid = None;
                     scanned.metadata_synced = false;
                     scanned.metadata_attempted_at = 0;
@@ -456,8 +457,8 @@ impl LibraryStore {
         auto_hide: bool,
     ) -> Option<DetectedGame> {
         let existing = self.games.iter().find(|g| g.id == enriched.id)?;
-        if (existing.custom_override || existing.updated_at > base_updated_at)
-            && !enriched.custom_override
+        if existing.updated_at > base_updated_at
+            || (existing.custom_override && !enriched.custom_override)
         {
             return None;
         }
@@ -1105,6 +1106,43 @@ mod tests {
     }
 
     #[test]
+    fn sync_write_back_never_clobbers_a_later_edit_of_a_game_already_customised() {
+        let edit = |description: Option<&str>| GameManualUpdate {
+            id: "steam:1091500".to_string(),
+            title: "CP2077".to_string(),
+            short_description: description.map(str::to_string),
+            ..Default::default()
+        };
+        let mut store = LibraryStore {
+            games: vec![scanned_steam("1091500", "Cyberpunk 2077", false)],
+        };
+        store.apply_manual_update(edit(None)).unwrap();
+        store.games[0].updated_at = 1_000;
+
+        // Nothing changed while the sync was at work: what it found is written, as for any game
+        let mut in_flight = store.games[0].clone();
+        in_flight.tags = vec!["Cyberpunk".to_string()];
+        in_flight.tags_lang = Some("it".to_string());
+        let committed = store.commit_enriched_game_from(in_flight, 1_000, false).unwrap();
+        assert_eq!(committed.tags, vec!["Cyberpunk"]);
+
+        // The user edits the game again while the next sync is in flight: their version stands
+        let mut in_flight = store.games[0].clone();
+        store.apply_manual_update(edit(Some("Mine."))).unwrap();
+        in_flight.short_description = Some("The store's.".to_string());
+        assert!(store.commit_enriched_game_from(in_flight, 1_000, false).is_none());
+        assert_eq!(store.games[0].short_description.as_deref(), Some("Mine."));
+
+        // A match the user picks by hand is their own choice, written with the latest base
+        // there is: it is stored even when the clock went back since the row was last touched
+        let mut picked = store.games[0].clone();
+        picked.title = "Cyberpunk 2077".to_string();
+        picked.updated_at = 1;
+        let committed = store.commit_enriched_game_from(picked, u64::MAX, false).unwrap();
+        assert_eq!(committed.title, "Cyberpunk 2077");
+    }
+
+    #[test]
     fn hidden_and_play_history_survive_rescans_and_sync_write_back() {
         let mut store = LibraryStore {
             games: vec![scanned_steam("1091500", "Cyberpunk 2077", false)],
@@ -1278,6 +1316,8 @@ mod tests {
         wrong.steamgriddb_id = Some(42);
         wrong.short_description = Some("A football game.".to_string());
         wrong.genres = vec!["Sports".to_string()];
+        wrong.tags = vec!["Football".to_string()];
+        wrong.tags_lang = Some("en".to_string());
         wrong.metadata_synced = true;
         wrong.metadata_attempted_at = 1_700_000_000_000;
         wrong.is_favorite = true;
@@ -1287,6 +1327,7 @@ mod tests {
         // The same name again: everything stays
         let same = store.merge_with_scan(ScanReport { games: vec![emulated("eboot")], ..Default::default() });
         assert_eq!(same.games[0].cover_path, wrong.cover_path);
+        assert_eq!((&same.games[0].tags, &same.games[0].tags_lang), (&wrong.tags, &wrong.tags_lang));
         assert!(same.games[0].metadata_synced);
 
         // The scan now reads the game's own title: cover and description go, the rest stays
@@ -1295,6 +1336,7 @@ mod tests {
         assert_eq!(game.title, "Bloodborne");
         assert_eq!((game.cover_path.as_deref(), game.steamgriddb_id, game.short_description.as_deref()), (None, None, None));
         assert!(game.genres.is_empty() && !game.metadata_synced && game.metadata_attempted_at == 0);
+        assert!(game.tags.is_empty() && game.tags_lang.is_none(), "the tags are asked for again too");
         assert!(game.is_favorite, "what the user did with the game is still theirs");
         assert_eq!(game.playtime_minutes, Some(90));
 
@@ -1306,6 +1348,7 @@ mod tests {
         let kept = store.merge_with_scan(ScanReport { games: vec![emulated("Bloodborne")], ..Default::default() });
         assert_eq!(kept.games[0].title, "My Bloodborne");
         assert_eq!(kept.games[0].cover_path, wrong.cover_path);
+        assert_eq!((&kept.games[0].tags, &kept.games[0].tags_lang), (&wrong.tags, &wrong.tags_lang));
         let _ = fs::remove_file(&cover);
     }
 

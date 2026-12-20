@@ -58,6 +58,10 @@ function firstPage(reply) {
 // The wiki sends /api/appid.php?appid=N to the game's page: the address it points at is the title.
 function titleFromSteam(appId) {
   const reply = kanso.http.get(SITE + "/api/appid.php?appid=" + encodeURIComponent(appId));
+  // Out of order or asked too often: a failure for the caller, not "the wiki has no page".
+  // A plain 500 is not counted: going by its published source, this script may answer so
+  // for a game the wiki has no page for
+  if (reply.status === 429 || reply.status > 500) throw new Error("HTTP " + reply.status);
   const target = /\/wiki\/([^?#]+)/.exec(reply.headers.location || "");
   if (reply.status < 300 || reply.status >= 400 || !target) return null;
   let decoded = target[1];

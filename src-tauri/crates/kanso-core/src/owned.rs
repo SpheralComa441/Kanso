@@ -2076,6 +2076,28 @@ mod tests {
     }
 
     #[test]
+    fn cached_genre_translation_rewrites_software_genres_as_the_store_spells_them() {
+        let mut db = LibraryDb::open_in_memory().unwrap();
+
+        // Spellings Kanso once wrote for two software genres, where the store has others
+        let mut tool = installed("431960", "Wallpaper Engine");
+        tool.genres = vec!["Utilità".into(), "Animazione e modellazione".into()];
+        tool.metadata_lang = Some("it".into());
+        db.upsert_game(&tool).unwrap();
+
+        assert_eq!(translate_cached_genres(&mut db, Lang::It).len(), 1);
+        let tool = db.get_game("steam:431960").unwrap().unwrap();
+        assert_eq!(tool.genres, ["Accessori", "Animazione e modellistica"]);
+        assert_eq!(tool.metadata_lang.as_deref(), Some("it"), "the description was Italian already");
+
+        // Russian and back: the store's spellings again
+        translate_cached_genres(&mut db, Lang::Ru);
+        assert_eq!(db.get_game("steam:431960").unwrap().unwrap().genres, ["Утилиты", "Анимация и моделирование"]);
+        translate_cached_genres(&mut db, Lang::It);
+        assert_eq!(db.get_game("steam:431960").unwrap().unwrap().genres, ["Accessori", "Animazione e modellistica"]);
+    }
+
+    #[test]
     fn batched_installed_translation_preserves_exact_genres_and_respects_cancellation() {
         let (base_url, recorded) = spawn_mock_api_server();
         let covers = tempfile::tempdir().unwrap();

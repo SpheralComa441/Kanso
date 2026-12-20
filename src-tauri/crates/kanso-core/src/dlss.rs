@@ -190,12 +190,6 @@ pub enum DlssError {
     Busy(String),
 }
 
-/// Replaces every copy of `part` in a game that is older than `source` with `source`, keeping
-/// each original beside it. Copies of DLSS 1, which newer libraries do not stand in for, and
-/// copies already as new are left alone. Returns how many copies were replaced.
-///
-/// Each copy is replaced whole or not at all: the new file is written beside the old one and
-/// takes its place in one step. If that fails nothing of the game is changed.
 fn clear_readonly(path: &Path) {
     if let Ok(meta) = std::fs::metadata(path) {
         let mut perms = meta.permissions();
@@ -207,15 +201,48 @@ fn clear_readonly(path: &Path) {
     }
 }
 
-pub fn replace_part(files: &DlssFiles, part: DlssPart, source: &Path) -> Result<u32, DlssError> {
-    let new_version = file_version(source).filter(FileVersion::is_set).ok_or(DlssError::NotALibrary)?;
-    let older: Vec<&DlssFile> = files
+/// Whether a file of a game can be written now. It is opened and nothing is written: Windows
+/// refuses that for a library a running game has loaded, and in a folder it protects.
+fn writable(path: &Path) -> Result<(), DlssError> {
+    clear_readonly(path);
+    std::fs::OpenOptions::new().write(true).open(path).map(drop).map_err(|error| DlssError::Busy(error.to_string()))
+}
+
+/// The copies of `part` that `source`, at `new_version`, takes the place of.
+fn older_copies<'a>(files: &'a DlssFiles, part: DlssPart, new_version: FileVersion, source: &Path) -> Vec<&'a DlssFile> {
+    files
         .libraries
         .iter()
         .filter(|file| file.part == part && file.version < new_version && file.version.0[0] != 1 && file.path != source)
-        .collect();
+        .collect()
+}
+
+/// Whether [`replace_part`] could write every copy it would replace, without replacing any.
+/// Asked for each part before the first one is replaced, so that a game whose libraries cannot
+/// all be written is left as it was.
+pub fn check_part(files: &DlssFiles, part: DlssPart, source: &Path) -> Result<(), DlssError> {
+    let new_version = file_version(source).filter(FileVersion::is_set).ok_or(DlssError::NotALibrary)?;
+    for file in older_copies(files, part, new_version, source) {
+        writable(&file.path)?;
+    }
+    Ok(())
+}
+
+/// Replaces every copy of `part` in a game that is older than `source` with `source`, keeping
+/// each original beside it. Copies of DLSS 1, which newer libraries do not stand in for, and
+/// copies already as new are left alone. Returns how many copies were replaced.
+///
+/// Nothing is replaced unless every copy can be written. Each copy is then replaced whole or
+/// not at all: the new file is written beside the old one and takes its place in one step.
+pub fn replace_part(files: &DlssFiles, part: DlssPart, source: &Path) -> Result<u32, DlssError> {
+    let new_version = file_version(source).filter(FileVersion::is_set).ok_or(DlssError::NotALibrary)?;
+    let older = older_copies(files, part, new_version, source);
     if older.is_empty() {
         return Err(DlssError::NothingOlder);
+    }
+    // A copy the game has loaded is found before the first one is replaced, not after
+    for file in &older {
+        writable(&file.path)?;
     }
     let mut replaced = 0;
     for file in older {
@@ -252,7 +279,7 @@ pub fn replace_part(files: &DlssFiles, part: DlssPart, source: &Path) -> Result<
 
 /// Puts back the originals Kanso kept, for one part or for all. Returns how many came back.
 pub fn restore(files: &DlssFiles, part: Option<DlssPart>) -> Result<u32, DlssError> {
-    let mut restored = 0;
+    let mut going_back = Vec::new();
     for (kept_part, original) in &files.originals {
         if part.is_some_and(|wanted| wanted != *kept_part) {
             continue;
@@ -267,9 +294,19 @@ pub fn restore(files: &DlssFiles, part: Option<DlssPart>) -> Result<u32, DlssErr
         else {
             continue;
         };
+        going_back.push((original, library));
+    }
+    // A library the game has loaded is found before the first original goes back, not after
+    for (_, library) in &going_back {
+        if library.exists() {
+            writable(library)?;
+        }
+    }
+    let mut restored = 0;
+    for (original, library) in &going_back {
         clear_readonly(original);
-        clear_readonly(&library);
-        std::fs::rename(original, &library).map_err(|error| DlssError::Busy(error.to_string()))?;
+        clear_readonly(library);
+        std::fs::rename(original, library).map_err(|error| DlssError::Busy(error.to_string()))?;
         restored += 1;
     }
     Ok(restored)
@@ -514,6 +551,82 @@ mod tests {
         assert_eq!(replace_part(&find_dlss_files(game.path()), DlssPart::FrameGeneration, &newer), Err(DlssError::NothingOlder));
         assert_eq!(version_at(&first), Some([2, 4, 0, 0]));
         assert!(!original_path(&first).exists());
+    }
+
+    /// The names of everything in a game's two folders of copies, `a` and `b`.
+    fn names_in_both_folders(game: &Path) -> Vec<String> {
+        ["a", "b"]
+            .iter()
+            .flat_map(|dir| std::fs::read_dir(game.join(dir)).unwrap().flatten())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_written_stops_the_replacement_before_any_copy_is_touched() {
+        let game = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(game.path().join("a")).unwrap();
+        std::fs::create_dir_all(game.path().join("b")).unwrap();
+        let first = game.path().join("a/nvngx_dlss.dll");
+        let second = game.path().join("b/nvngx_dlss.dll");
+        write_versioned_file(&first, [3, 5, 0, 0]);
+        write_versioned_file(&second, [3, 5, 0, 0]);
+        let newer = other.path().join("nvngx_dlss.dll");
+        write_versioned_file(&newer, [310, 9, 16, 0]);
+        let files = find_dlss_files(game.path());
+
+        // The second copy cannot be opened for writing: a folder stands where the file was
+        std::fs::remove_file(&second).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        assert!(matches!(check_part(&files, DlssPart::SuperResolution, &newer), Err(DlssError::Busy(_))));
+        assert!(matches!(replace_part(&files, DlssPart::SuperResolution, &newer), Err(DlssError::Busy(_))));
+        assert_eq!(version_at(&first), Some([3, 5, 0, 0]), "the copy before it is not replaced");
+        let names = names_in_both_folders(game.path());
+        assert!(names.iter().all(|name| !name.contains("kanso")), "{names:?}");
+
+        // With the copy back in its place both are replaced
+        std::fs::remove_dir(&second).unwrap();
+        write_versioned_file(&second, [3, 5, 0, 0]);
+        assert_eq!(check_part(&files, DlssPart::SuperResolution, &newer), Ok(()));
+        assert_eq!(version_at(&first), Some([3, 5, 0, 0]), "asking changes nothing");
+        assert_eq!(replace_part(&files, DlssPart::SuperResolution, &newer), Ok(2));
+        assert_eq!(version_at(&first), Some([310, 9, 16, 0]));
+        assert_eq!(version_at(&second), Some([310, 9, 16, 0]));
+        // Nothing to ask about where nothing would be replaced, and a file that is no library is refused as before
+        assert_eq!(check_part(&find_dlss_files(game.path()), DlssPart::SuperResolution, &newer), Ok(()));
+        assert_eq!(check_part(&files, DlssPart::SuperResolution, &other.path().join("gone.dll")), Err(DlssError::NotALibrary));
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_written_stops_the_restore_before_any_original_goes_back() {
+        let game = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(game.path().join("a")).unwrap();
+        std::fs::create_dir_all(game.path().join("b")).unwrap();
+        let first = game.path().join("a/nvngx_dlss.dll");
+        let second = game.path().join("b/nvngx_dlss.dll");
+        write_versioned_file(&first, [3, 5, 0, 0]);
+        write_versioned_file(&second, [3, 5, 0, 0]);
+        let newer = other.path().join("nvngx_dlss.dll");
+        write_versioned_file(&newer, [310, 9, 16, 0]);
+        assert_eq!(replace_part(&find_dlss_files(game.path()), DlssPart::SuperResolution, &newer), Ok(2));
+
+        // The second library cannot be opened for writing: a folder stands where the file was
+        std::fs::remove_file(&second).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        assert!(matches!(restore(&find_dlss_files(game.path()), None), Err(DlssError::Busy(_))));
+        assert_eq!(version_at(&first), Some([310, 9, 16, 0]), "the library before it is not put back");
+        assert!(original_path(&first).exists());
+        assert!(original_path(&second).exists());
+
+        // A library that is no longer there is in nobody's way: both originals go back
+        std::fs::remove_dir(&second).unwrap();
+        assert_eq!(restore(&find_dlss_files(game.path()), None), Ok(2));
+        assert_eq!(version_at(&first), Some([3, 5, 0, 0]));
+        assert_eq!(version_at(&second), Some([3, 5, 0, 0]));
+        let names = names_in_both_folders(game.path());
+        assert!(names.iter().all(|name| !name.contains("kanso")), "{names:?}");
     }
 
     #[test]

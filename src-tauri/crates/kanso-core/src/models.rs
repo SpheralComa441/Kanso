@@ -532,9 +532,9 @@ pub fn is_unc_path_str(path: &str) -> bool {
         && matches!(bytes[1], b'\\' | b'/')
 }
 
-/// Atomically writes `bytes` to `dest` via a unique sibling temp file, replacing an existing
-/// destination (including on Windows where `rename` fails over an existing target) and cleaning
-/// up the temp file on any error.
+/// Atomically writes `bytes` to `dest` via a unique sibling temp file renamed over it (`rename`
+/// replaces an existing destination on Windows too). On any error the temp file is cleaned up
+/// and an existing destination is left as it was.
 pub(crate) fn write_bytes_atomic(dest: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
@@ -550,14 +550,13 @@ pub(crate) fn write_bytes_atomic(dest: &std::path::Path, bytes: &[u8]) -> std::i
         let _ = std::fs::remove_file(&tmp);
         return Err(err);
     }
-    if let Err(rename_err) = std::fs::rename(&tmp, dest) {
-        if dest.exists() {
-            let _ = std::fs::remove_file(dest);
-            if std::fs::rename(&tmp, dest).is_ok() {
-                return Ok(());
-            }
-        }
-        let _ = std::fs::remove_file(&tmp);
+    move_into_place(&tmp, dest)
+}
+
+/// Renames `tmp` over `dest`. When that fails `tmp` is removed and `dest` is left as it was.
+fn move_into_place(tmp: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    if let Err(rename_err) = std::fs::rename(tmp, dest) {
+        let _ = std::fs::remove_file(tmp);
         return Err(rename_err);
     }
     Ok(())
@@ -889,6 +888,79 @@ pub fn split_launch_args(raw: &str) -> Vec<String> {
     args
 }
 
+/// Joins argv items into the one parameter string Windows hands to a program, quoted the way
+/// `std::process::Command` does so the program reads the same items back: an empty item or one
+/// with a space or a tab goes in double quotes, a `"` becomes `\"`, and the backslashes right
+/// before a quote (the closing one too) are doubled.
+pub fn windows_command_line(args: &[String]) -> String {
+    let mut line = String::new();
+    for (index, arg) in args.iter().enumerate() {
+        if index > 0 {
+            line.push(' ');
+        }
+        let quoted = arg.is_empty() || arg.contains([' ', '\t']);
+        if quoted {
+            line.push('"');
+        }
+        let mut backslashes = 0;
+        for ch in arg.chars() {
+            if ch == '\\' {
+                backslashes += 1;
+            } else {
+                if ch == '"' {
+                    line.push_str(&"\\".repeat(backslashes + 1));
+                }
+                backslashes = 0;
+            }
+            line.push(ch);
+        }
+        if quoted {
+            line.push_str(&"\\".repeat(backslashes));
+            line.push('"');
+        }
+    }
+    line
+}
+
+/// Starts a program through the Windows shell (`ShellExecuteW`), which asks the user for
+/// administrator rights when the program requires them: `CreateProcess` fails on such a program
+/// instead. The shell takes no environment variables for the program. On failure returns the
+/// shell's error code.
+#[cfg(target_os = "windows")]
+pub fn shell_open_executable(
+    path: &std::path::Path,
+    args: &[String],
+    working_dir: Option<&std::path::Path>,
+) -> Result<(), isize> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW;
+
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let file: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let parameters: Vec<u16> = windows_command_line(args).encode_utf16().chain(Some(0)).collect();
+    let directory: Option<Vec<u16>> =
+        working_dir.map(|dir| dir.as_os_str().encode_wide().chain(Some(0)).collect());
+
+    // SAFETY: `verb`, `file`, `parameters` and `directory` are NUL-terminated UTF-16 buffers that
+    // outlive the synchronous `ShellExecuteW` call. Return values <= 32 indicate an error code.
+    let result = unsafe {
+        ShellExecuteW(
+            0,
+            verb.as_ptr(),
+            file.as_ptr(),
+            parameters.as_ptr(),
+            directory.as_ref().map_or(ptr::null(), |dir| dir.as_ptr()),
+            SW_SHOW,
+        )
+    };
+    if result <= 32 {
+        return Err(result);
+    }
+    Ok(())
+}
+
 /// Aggregated result of a full library scan across every supported store and the custom folders.
 /// Per-platform counts are derived from `games` by whoever needs them.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -928,6 +1000,32 @@ mod tests {
             split_launch_args("-novid && calc.exe | echo $PATH"),
             vec!["-novid", "&&", "calc.exe", "|", "echo", "$PATH"]
         );
+    }
+
+    #[test]
+    fn quotes_and_escapes_arguments_joined_into_a_windows_command_line() {
+        let line = |args: &[&str]| {
+            windows_command_line(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(line(&[]), "");
+        assert_eq!(line(&["-popupwindow"]), "-popupwindow");
+        assert_eq!(line(&["-screen-width", "1920"]), "-screen-width 1920");
+        // An empty argument would vanish, one with a space or a tab would split: both are quoted
+        assert_eq!(line(&[""]), r#""""#);
+        assert_eq!(line(&["a b"]), r#""a b""#);
+        assert_eq!(line(&["a\tb"]), "\"a\tb\"");
+        assert_eq!(line(&["--name", "A B", "", "-x"]), r#"--name "A B" "" -x"#);
+        // A quote inside an argument is escaped, and so are the backslashes right before it
+        assert_eq!(line(&[r#"c"d"#]), r#"c\"d"#);
+        assert_eq!(line(&[r#"say "hi" now"#]), r#""say \"hi\" now""#);
+        assert_eq!(line(&[r#"a\"b"#]), r#"a\\\"b"#);
+        assert_eq!(line(&[r#"a\\"b"#]), r#"a\\\\\"b"#);
+        // Backslashes elsewhere stay as they are, unless they end an argument that is quoted
+        assert_eq!(line(&[r"D:\Mods\Pack"]), r"D:\Mods\Pack");
+        assert_eq!(line(&[r"D:\Mods\"]), r"D:\Mods\");
+        assert_eq!(line(&[r"D:\My Mods\Pack 1"]), r#""D:\My Mods\Pack 1""#);
+        assert_eq!(line(&[r"D:\My Mods\"]), r#""D:\My Mods\\""#);
+        assert_eq!(line(&[r"D:\My Mods\\"]), r#""D:\My Mods\\\\""#);
     }
 
     #[test]
@@ -1030,5 +1128,20 @@ mod tests {
             sanitize_launch_uri(&GamePlatform::Plugin, Some("javascript:alert(1)")),
             None
         );
+    }
+
+    #[test]
+    fn an_atomic_write_replaces_the_file_and_a_failed_one_leaves_it_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("config.json");
+        write_bytes_atomic(&dest, b"old").unwrap();
+        write_bytes_atomic(&dest, b"new").unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no temp file is left behind");
+
+        // The temp file cannot be moved into place (here it is gone): the file is not touched
+        let gone = dir.path().join("config.json.tmp");
+        assert!(move_into_place(&gone, &dest).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new");
     }
 }

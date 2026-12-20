@@ -35,6 +35,7 @@ function steamSummary(appId) {
     : null;
 }
 
+// The score, null when the game has none, undefined when the store could not be asked.
 function metacritic(appId) {
   // Optional extra: a failure here must not hide the Steam reviews
   try {
@@ -44,7 +45,7 @@ function metacritic(appId) {
     return score && score.score ? score : null;
   } catch (error) {
     kanso.log("metacritic:", error);
-    return null;
+    return undefined;
   }
 }
 
@@ -54,7 +55,9 @@ kanso.plugin({
 
     const summary = steamSummary(game.steamAppId);
     const critic = metacritic(game.steamAppId);
-    if (!summary && !critic) return null;
+    // Without knowing whether there is a score the answer is kept for a short time only
+    const retryHours = critic === undefined ? 12 : undefined;
+    if (!summary && !critic) return retryHours ? { cacheHours: retryHours } : null;
 
     const blocks = [];
     const links = [];
@@ -80,6 +83,7 @@ kanso.plugin({
 
     const scoreLabel = summary && summary.review_score_label ? String(summary.review_score_label) : "";
     return {
+      cacheHours: retryHours,
       badge: summary
         ? {
             text: summary.percent_positive + "%",

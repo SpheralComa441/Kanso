@@ -21,6 +21,13 @@
   var storageDirty = false;
   var outcome = null;
 
+  // A JavaScript string may hold half a surrogate pair (a text cut inside an emoji), a Rust
+  // string cannot: on the way out of the sandbox the half becomes U+FFFD.
+  var toWellFormed = String.prototype.toWellFormed;
+  function sound(text) {
+    return toWellFormed.call(text);
+  }
+
   function describe(value) {
     if (typeof value === "string") return value;
     if (value instanceof Error) return value.name + ": " + value.message;
@@ -33,7 +40,7 @@
   }
 
   function log() {
-    hostLog(Array.prototype.map.call(arguments, describe).join(" "));
+    hostLog(sound(Array.prototype.map.call(arguments, describe).join(" ")));
   }
 
   function hasHeader(headers, wanted) {
@@ -157,7 +164,7 @@
       return;
     }
     // Where it happened, for the plugin's author
-    if (value instanceof Error && value.stack) hostLog(describe(value) + "\n" + String(value.stack).replace(/\s+$/, ""));
+    if (value instanceof Error && value.stack) hostLog(sound(describe(value) + "\n" + String(value.stack).replace(/\s+$/, "")));
     outcome = { ok: false, error: describe(value) };
   }
 
@@ -195,7 +202,9 @@
     var reply = outcome.ok ? { ok: true, value: outcome.value } : { ok: false, error: outcome.error };
     if (storageDirty) reply.storage = storage;
     try {
-      return JSON.stringify(reply);
+      return JSON.stringify(reply, function (key, value) {
+        return typeof value === "string" ? sound(value) : value;
+      });
     } catch (error) {
       return JSON.stringify({ ok: false, error: "the result is not plain data: " + describe(error) });
     }

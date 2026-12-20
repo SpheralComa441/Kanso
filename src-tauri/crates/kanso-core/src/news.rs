@@ -394,6 +394,7 @@ const NAMED: &[(&str, &str)] = &[
     ("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'"), ("nbsp", " "),
     ("hellip", "…"), ("mdash", "—"), ("ndash", "–"), ("lsquo", "‘"), ("rsquo", "’"), ("ldquo", "“"), ("rdquo", "”"),
     ("laquo", "«"), ("raquo", "»"), ("euro", "€"), ("copy", "©"), ("reg", "®"), ("trade", "™"), ("deg", "°"), ("times", "×"),
+    ("middot", "·"), ("minus", "−"),
     ("agrave", "à"), ("egrave", "è"), ("eacute", "é"), ("igrave", "ì"), ("ograve", "ò"), ("ugrave", "ù"),
     ("Agrave", "À"), ("Egrave", "È"), ("Eacute", "É"), ("Igrave", "Ì"), ("Ograve", "Ò"), ("Ugrave", "Ù"),
     ("aacute", "á"), ("iacute", "í"), ("oacute", "ó"), ("uacute", "ú"), ("ntilde", "ñ"), ("uuml", "ü"),
@@ -901,6 +902,16 @@ mod tests {
         assert_eq!(plain_text("<a href=\"javascript:x\" onclick=\"y\">Link</a> <unclosed", 50), "Link");
         let long = plain_text(&"word ".repeat(100), 40);
         assert!(long.chars().count() <= 41 && long.ends_with('…') && !long.contains("  "), "{long}");
+    }
+
+    #[test]
+    fn units_and_minus_signs_written_by_name_are_resolved() {
+        assert_eq!(plain_text("ёмкие аккумуляторы на 8300 и 7650 мА&middot;ч", 280), "ёмкие аккумуляторы на 8300 и 7650 мА·ч");
+        assert_eq!(plain_text("при температуре около &minus;3 &deg;C", 280), "при температуре около −3 °C");
+        // HTML in CDATA reaches `plain_text` with its names still written out
+        let xml = r#"<rss><channel><item><title>Battery</title><link>https://www.example.com/battery</link>
+<description><![CDATA[<p>8300 мА&middot;ч at &minus;3 &deg;C</p>]]></description></item></channel></rss>"#;
+        assert_eq!(parse_feed(xml, &source())[0].summary, "8300 мА·ч at −3 °C");
     }
 
     #[test]

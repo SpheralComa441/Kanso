@@ -180,10 +180,15 @@ pub fn parse_app_manifest_for_account(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("{} (.acf, appid {appid}): installdir", T::InvalidManifest.s()))?;
 
-    let full_install_dir = library_root
-        .join("steamapps")
-        .join("common")
-        .join(installdir);
+    let steamapps_dir = library_root.join("steamapps");
+    let common_dir = steamapps_dir.join("common").join(installdir);
+    // A soundtrack is installed under steamapps/music; its manifest looks like any other
+    let music_dir = steamapps_dir.join("music").join(installdir);
+    let full_install_dir = if !common_dir.is_dir() && music_dir.is_dir() {
+        music_dir
+    } else {
+        common_dir
+    };
 
     let name_is_placeholder = is_placeholder_title(raw_name) || raw_name == appid;
     let title = if name_is_placeholder {
@@ -673,6 +678,32 @@ mod tests {
         let ids: HashSet<_> = scan.games.iter().map(|g| g.id.as_str()).collect();
         assert!(ids.contains("steam:1091500"));
         assert!(ids.contains("steam:1245620"));
+    }
+
+    #[test]
+    fn a_soundtrack_is_found_in_the_music_folder_of_its_library() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        let steamapps = root.join("steamapps");
+        fs::create_dir_all(steamapps.join("common").join("Hades")).unwrap();
+        fs::create_dir_all(steamapps.join("music").join("Hades OST")).unwrap();
+        let manifest = |appid: &str, name: &str, dir: &str| {
+            format!("\"AppState\"\n{{\n\t\"appid\"\t\"{appid}\"\n\t\"name\"\t\"{name}\"\n\t\"installdir\"\t\"{dir}\"\n}}\n")
+        };
+        fs::write(steamapps.join("appmanifest_1145360.acf"), manifest("1145360", "Hades", "Hades")).unwrap();
+        fs::write(steamapps.join("appmanifest_1145361.acf"), manifest("1145361", "Hades Original Soundtrack", "Hades OST")).unwrap();
+        fs::write(steamapps.join("appmanifest_413150.acf"), manifest("413150", "Stardew Valley", "Stardew Valley")).unwrap();
+
+        let scan = scan_steam_from_root(root);
+        let folder_of = |appid: &str| {
+            let game = scan.games.iter().find(|g| g.id == format!("steam:{appid}")).unwrap();
+            PathBuf::from(&game.install_dir)
+        };
+        // Its manifest is next to the games' and names the folder alone, like theirs
+        assert_eq!(folder_of("1145361"), steamapps.join("music").join("Hades OST"));
+        assert_eq!(folder_of("1145360"), steamapps.join("common").join("Hades"));
+        // A folder that is in neither place is taken for a game's
+        assert_eq!(folder_of("413150"), steamapps.join("common").join("Stardew Valley"));
     }
 
     const LOCAL_CONFIG: &str = r#"

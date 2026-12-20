@@ -11,8 +11,8 @@
 use crate::{game_not_found, load_config, lock_db, resolve_app_data_dir, AppState};
 use kanso_core::authenticode::signature_of;
 use kanso_core::dlss::{
-    find_dlss_files, newest_of, replace_part, restore, summarize, DlssError, DlssFiles, DlssLibrary, DlssPart, NvidiaDlss,
-    NVIDIA_DLSS_PAGE,
+    check_part, find_dlss_files, newest_of, replace_part, restore, summarize, DlssError, DlssFiles, DlssLibrary, DlssPart,
+    NvidiaDlss, NVIDIA_DLSS_PAGE,
 };
 use kanso_core::pe_version::{file_version, FileVersion};
 use kanso_core::{now_timestamp_ms, DetectedGame, GamePlatform, T};
@@ -346,6 +346,7 @@ pub(crate) async fn dlss_update(
         };
         let mut changed = 0;
         let outcome = (|| -> Result<(), String> {
+            let mut planned: Vec<(DlssPart, PathBuf)> = Vec::new();
             for part in DlssPart::ALL {
                 // What the game has of this part that could be brought up to date
                 let Some(oldest) = files.libraries.iter().filter(|file| file.part == part && file.version.0[0] != 1).map(|file| file.version).min() else {
@@ -357,7 +358,10 @@ pub(crate) async fn dlss_update(
                         if oldest >= version {
                             continue;
                         }
-                        nvidia_library(&downloads, version, part)?
+                        let library = nvidia_library(&downloads, version, part)?;
+                        // As after a download from Settings: older versions are of no use once this one is there
+                        forget_other_versions(&downloads, version);
+                        library
                     }
                     (DlssSource::Game { .. }, _, Some(other_files)) => match newest_of(other_files, part) {
                         Some(newest) if newest.version > oldest => newest.path.clone(),
@@ -380,7 +384,19 @@ pub(crate) async fn dlss_update(
                 if !signature_of(&library).is_nvidias() {
                     return Err(T::DlssNotNvidia.s().to_string());
                 }
-                match replace_part(&files, part, &library) {
+                planned.push((part, library));
+            }
+            // Every part must be writable before the first is replaced: a part the game has
+            // loaded leaves the other parts as they were too
+            for (part, library) in &planned {
+                match check_part(&files, *part, library) {
+                    Ok(()) | Err(DlssError::NothingOlder) => {}
+                    Err(DlssError::NotALibrary) => return Err(T::DlssNotNvidia.s().to_string()),
+                    Err(DlssError::Busy(error)) => return Err(format!("{}: {error}", T::DlssBusy.s())),
+                }
+            }
+            for (part, library) in &planned {
+                match replace_part(&files, *part, library) {
                     Ok(replaced) => changed += replaced,
                     Err(DlssError::NothingOlder) => {}
                     Err(DlssError::NotALibrary) => return Err(T::DlssNotNvidia.s().to_string()),

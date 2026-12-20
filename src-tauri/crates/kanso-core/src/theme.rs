@@ -23,8 +23,9 @@ use std::path::{Path, PathBuf};
 /// default. Version 3 added the side panel, the Store and News pages, and the part of Home
 /// where plugins put what they add.
 pub const THEME_FORMAT_VERSION: u32 = 3;
-/// Themes are small unless they embed fonts; this bounds the whole file.
-const MAX_THEME_FILE_BYTES: u64 = 12 * 1024 * 1024;
+/// Themes are small unless they embed fonts; this bounds the whole file. Fonts are stored
+/// base64-encoded (4/3 of their size), so it has to hold MAX_FONT_FILES of them.
+const MAX_THEME_FILE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_FONT_FILES: usize = 6;
 /// Size limit of one embedded font, decoded.
 const MAX_FONT_BYTES: usize = 2 * 1024 * 1024;
@@ -1814,7 +1815,9 @@ fn stem_to_theme_id(stem: &str) -> String {
 fn find_user_theme_files(themes_dir: &Path, id: &str) -> Vec<PathBuf> {
     let mut matches = Vec::new();
     let canonical = theme_path(themes_dir, id);
+    let mut canonical_real = None;
     if canonical.is_file() {
+        canonical_real = fs::canonicalize(&canonical).ok();
         matches.push(canonical.clone());
     }
     if let Ok(entries) = fs::read_dir(themes_dir) {
@@ -1830,6 +1833,11 @@ fn find_user_theme_files(themes_dir: &Path, id: &str) -> Vec<PathBuf> {
                 continue;
             };
             if is_json && stem_to_theme_id(stem) == id {
+                // Where file names ignore letter case (Windows) a `Dracula.json` dropped in by
+                // hand is also `dracula.json`: the same file, already counted
+                if canonical_real.is_some() && fs::canonicalize(&path).ok() == canonical_real {
+                    continue;
+                }
                 matches.push(path);
             }
         }
@@ -2724,6 +2732,30 @@ mod tests {
     }
 
     #[test]
+    fn a_theme_with_every_font_at_its_limit_is_still_read_back() {
+        let tmp = tempdir().unwrap();
+        let themes_dir = tmp.path().join("themes");
+        let mut font = vec![0u8; MAX_FONT_BYTES];
+        font[..4].copy_from_slice(b"wOF2");
+        let data = STANDARD.encode(&font);
+        let mut theme = Theme::from_json(NORD).unwrap();
+        theme.font_files = (0..MAX_FONT_FILES)
+            .map(|index| ThemeFontFile {
+                family: format!("Face {index}"),
+                weight: "400".to_string(),
+                style: FontStyle::Normal,
+                data: data.clone(),
+            })
+            .collect();
+
+        save_user_theme(&themes_dir, &theme, None).expect("save");
+        let (listed, warnings) = list_user_themes(&themes_dir);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].font_files.len(), MAX_FONT_FILES);
+    }
+
+    #[test]
     fn imports_lists_overwrites_and_deletes_user_themes() {
         let tmp = tempdir().unwrap();
         let themes_dir = tmp.path().join("themes");
@@ -2946,6 +2978,42 @@ mod tests {
         let (deduped, _) = list_user_themes(themes_dir);
         assert_eq!(deduped.iter().filter(|t| t.id == "dup").count(), 1);
         assert_eq!(deduped.len(), 2);
+    }
+
+    #[test]
+    fn dropped_file_named_as_its_id_in_another_letter_case_is_overwritten_and_deleted_once() {
+        // Where file names ignore letter case (Windows), `dracula.json` is `Dracula.json` itself
+        for (dropped, id) in [("Dracula.json", "dracula"), ("nord.JSON", "nord")] {
+            let dir = tempfile::tempdir().unwrap();
+            let themes_dir = dir.path();
+            fs::write(themes_dir.join(dropped), NORD).unwrap();
+
+            let (listed, warnings) = list_user_themes(themes_dir);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].id, id);
+
+            let mut edited = listed[0].clone();
+            edited.colors.accent = "#00ff00".to_string();
+            save_user_theme(themes_dir, &edited, Some(id)).unwrap();
+            let (after_save, _) = list_user_themes(themes_dir);
+            assert_eq!(after_save.len(), 1, "{dropped}: the saved theme must still be there");
+            assert_eq!(after_save[0].id, id);
+            assert_eq!(after_save[0].colors.accent, "#00ff00");
+
+            delete_user_theme(themes_dir, id).expect(dropped);
+            assert!(list_user_themes(themes_dir).0.is_empty());
+        }
+
+        // Where they do not, the two names are two files, and saving still leaves one
+        let dir = tempfile::tempdir().unwrap();
+        let themes_dir = dir.path();
+        fs::write(themes_dir.join("Dracula.json"), NORD).unwrap();
+        fs::write(themes_dir.join("dracula.json"), NORD).unwrap();
+        let theme = Theme::from_json(NORD).unwrap();
+        save_user_theme(themes_dir, &theme, Some("dracula")).unwrap();
+        assert_eq!(fs::read_dir(themes_dir).unwrap().count(), 1);
+        assert_eq!(list_user_themes(themes_dir).0.len(), 1);
     }
 
     #[test]

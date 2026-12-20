@@ -295,6 +295,16 @@ pub fn import_backup_file(
     // 1. Restore user themes first so `config.theme_id` resolves cleanly without creating duplicates
     let mut known_themes = list_user_themes(themes_dir).0;
     let mut themes_imported = 0usize;
+    // Two themes may share a name. An entry goes to the theme of its id; its name is used only
+    // for a theme that no entry names by id and that this import has not written already
+    let backup_theme_ids: HashSet<String> = parsed
+        .themes
+        .iter()
+        .take(MAX_BACKUP_THEMES)
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+        .map(|id| id.trim().to_ascii_lowercase())
+        .collect();
+    let mut restored_ids: HashSet<String> = HashSet::new();
     for entry in parsed.themes.iter().take(MAX_BACKUP_THEMES) {
         let Ok(theme_json) = serde_json::to_string(entry) else {
             continue;
@@ -307,11 +317,14 @@ pub fn import_backup_file(
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let existing_id = known_themes
-            .iter()
-            .find(|existing| {
-                raw_id.is_some_and(|rid| existing.id.eq_ignore_ascii_case(rid))
-                    || existing.name.eq_ignore_ascii_case(&theme.name)
+        let existing_id = raw_id
+            .and_then(|rid| known_themes.iter().find(|existing| existing.id.eq_ignore_ascii_case(rid)))
+            .or_else(|| {
+                known_themes.iter().find(|existing| {
+                    !restored_ids.contains(&existing.id)
+                        && !backup_theme_ids.contains(&existing.id)
+                        && existing.name.eq_ignore_ascii_case(&theme.name)
+                })
             })
             .map(|existing| existing.id.clone());
         let safe_incoming_id = raw_id
@@ -327,6 +340,7 @@ pub fn import_backup_file(
         let replace_target = existing_id.or(safe_incoming_id);
         if let Ok(saved) = save_user_theme(themes_dir, &theme, replace_target.as_deref()) {
             themes_imported += 1;
+            restored_ids.insert(saved.id.clone());
             if let Some(pos) = known_themes.iter().position(|t| t.id == saved.id) {
                 known_themes[pos] = saved;
             } else {
@@ -1286,5 +1300,66 @@ mod tests {
             .filter_map(|e| e.ok())
             .collect();
         assert_eq!(theme_files.len(), 1);
+    }
+
+    #[test]
+    fn import_keeps_themes_that_share_a_name_apart() {
+        let dir = tempdir().unwrap();
+        let cfg_path = dir.path().join("config.json");
+        let src_themes = dir.path().join("themes");
+        let backup_path = dir.path().join("twins.kanso-backup.json");
+        let named = |accent: &str| {
+            Theme::from_json(&format!(r##"{{"name":"Mio Tema","colors":{{"accent":"{accent}"}}}}"##)).unwrap()
+        };
+        let installed = |themes_dir: &Path| -> Vec<(String, String)> {
+            list_user_themes(themes_dir)
+                .0
+                .into_iter()
+                .map(|theme| (theme.id, theme.colors.accent))
+                .collect()
+        };
+
+        // "Save as new" without renaming: one name, two ids, two contents
+        save_user_theme(&src_themes, &named("#12ab56"), None).unwrap();
+        save_user_theme(&src_themes, &named("#ab1256"), None).unwrap();
+        let both = [
+            ("mio-tema".to_string(), "#12ab56".to_string()),
+            ("mio-tema-2".to_string(), "#ab1256".to_string()),
+        ];
+        assert_eq!(installed(&src_themes), both);
+
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        export_backup_file(&backup_path, "0.4.10", &AppConfig::default(), &db, &src_themes, &BTreeSet::new())
+            .unwrap();
+
+        // Restoring on the same PC leaves each theme with its own content
+        let report = import_backup_file(&backup_path, &cfg_path, &mut db, &src_themes, Lang::En).unwrap();
+        assert_eq!(report.themes_imported, 2);
+        assert_eq!(installed(&src_themes), both);
+
+        // A new PC gets both, however many times the backup is restored
+        let new_pc = dir.path().join("new-pc-themes");
+        import_backup_file(&backup_path, &cfg_path, &mut db, &new_pc, Lang::En).unwrap();
+        assert_eq!(installed(&new_pc), both);
+        import_backup_file(&backup_path, &cfg_path, &mut db, &new_pc, Lang::En).unwrap();
+        assert_eq!(installed(&new_pc), both);
+
+        // So does a PC that only had the second one
+        let second_only = dir.path().join("second-only-themes");
+        save_user_theme(&second_only, &named("#ab1256"), Some("mio-tema-2")).unwrap();
+        import_backup_file(&backup_path, &cfg_path, &mut db, &second_only, Lang::En).unwrap();
+        assert_eq!(installed(&second_only), both);
+
+        // A theme installed under another id is still updated in place by its name, once
+        let other_id = dir.path().join("other-id-themes");
+        save_user_theme(&other_id, &named("#0000ff"), Some("tema-vecchio")).unwrap();
+        import_backup_file(&backup_path, &cfg_path, &mut db, &other_id, Lang::En).unwrap();
+        assert_eq!(
+            installed(&other_id),
+            [
+                ("mio-tema-2".to_string(), "#ab1256".to_string()),
+                ("tema-vecchio".to_string(), "#12ab56".to_string()),
+            ]
+        );
     }
 }

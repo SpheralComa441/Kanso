@@ -389,7 +389,17 @@ fn derive_standalone_title_and_dir(
     group_count: usize,
     total_in_root: usize,
 ) -> (String, PathBuf) {
-    let parent_dir = exe.parent().unwrap_or(root).to_path_buf();
+    // An executable lying straight in a shared container (Games, Downloads, ...) has no folder
+    // of its own: the rule `derive_single_exe_title_and_dir` applies
+    let root_is_container = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| CONTAINER_DIRS.iter().any(|c| c.eq_ignore_ascii_case(name.trim())));
+    let parent_dir = if top_group.is_none() && root_is_container {
+        PathBuf::new()
+    } else {
+        exe.parent().unwrap_or(root).to_path_buf()
+    };
 
     if let Some(sub) = top_group {
         let is_generic = GENERIC_BIN_DIRS
@@ -549,6 +559,41 @@ mod tests {
         );
         assert_eq!(out.games.len(), 1);
         assert_eq!(out.games[0].title, "Portal 2");
+    }
+
+    #[test]
+    fn an_executable_lying_straight_in_a_shared_folder_has_no_folder_of_its_own() {
+        let tmp = tempdir().expect("tempdir");
+        let scan = |folder: &Path| scan_custom_folders(&[folder.to_string_lossy().to_string()], &[]).games;
+
+        let games_dir = tmp.path().join("Games");
+        let hk_dir = games_dir.join("Hollow Knight");
+        fs::create_dir_all(&hk_dir).unwrap();
+        fs::write(games_dir.join("Loose.exe"), b"mock").unwrap();
+        fs::write(hk_dir.join("hollow_knight.exe"), b"mock").unwrap();
+        let found = scan(&games_dir);
+        let dir_of = |title: &str| found.iter().find(|g| g.title == title).unwrap().install_dir.clone();
+        assert_eq!(dir_of("Loose"), "", "the shared Games folder is not one game's");
+        assert_eq!(Path::new(&dir_of("Hollow Knight")), hk_dir);
+
+        // The only executable of a shared folder too: what else runs from below that folder
+        // (a store's library kept there) is not this game
+        let downloads_dir = tmp.path().join("Downloads");
+        fs::create_dir_all(&downloads_dir).unwrap();
+        let solo_exe = downloads_dir.join("Solo.exe");
+        fs::write(&solo_exe, b"mock").unwrap();
+        let found = scan(&downloads_dir);
+        assert_eq!(found[0].install_dir, "");
+        let matcher = crate::playtime::ProcessMatcher::new(&found);
+        let steam_exe = downloads_dir.join("SteamLibrary").join("steamapps").join("common").join("Portal").join("portal.exe");
+        assert!(matcher.running_games([steam_exe.to_string_lossy()]).is_empty());
+        assert_eq!(matcher.running_games([solo_exe.to_string_lossy()]).len(), 1, "still known by its executable");
+
+        // A folder with any other name is the game's own
+        let celeste_dir = tmp.path().join("Celeste");
+        fs::create_dir_all(&celeste_dir).unwrap();
+        fs::write(celeste_dir.join("Celeste.exe"), b"mock").unwrap();
+        assert_eq!(Path::new(&scan(&celeste_dir)[0].install_dir), celeste_dir);
     }
 
     #[test]

@@ -27,6 +27,7 @@ const TEXT = {
   confidence: {
     strong: { en: "Strong", it: "Alta", es: "Alta", ru: "Высокая" },
     good: { en: "Good", it: "Buona", es: "Buena", ru: "Хорошая" },
+    moderate: { en: "Moderate", it: "Media", es: "Media", ru: "Средняя" },
     low: { en: "Low", it: "Bassa", es: "Baja", ru: "Низкая" },
     weak: { en: "Weak", it: "Scarsa", es: "Débil", ru: "Слабая" },
     inadequate: { en: "Inadequate", it: "Insufficiente", es: "Insuficiente", ru: "Недостаточно" },
@@ -43,15 +44,16 @@ const CONFIDENCE_RANK = {
   inadequate: 0,
   weak: 1,
   low: 2,
-  good: 3,
-  strong: 4,
+  moderate: 3,
+  good: 4,
+  strong: 5,
 };
 
 const MIN_CONFIDENCE_RANK = {
   any: 0,
   low: 2,
-  good: 3,
-  strong: 4,
+  good: 4,
+  strong: 5,
 };
 
 function shortTier(raw, compact) {

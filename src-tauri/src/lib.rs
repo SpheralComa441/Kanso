@@ -825,8 +825,9 @@ async fn apply_steamgriddb_match(
         let game = {
             let db = lock_db(&db);
             let mut current = load_single_game_store(&db, &game_id)?;
+            // The user's own choice, not a sync's write-back: no stored timestamp holds it back
             let committed = current
-                .commit_enriched_game(game, false)
+                .commit_enriched_game_from(game, u64::MAX, false)
                 .ok_or_else(|| game_not_found(&game_id))?;
             db.upsert_game(&committed)?;
             committed
@@ -1976,9 +1977,25 @@ fn spawn_executable(
         }
     }
 
-    cmd.spawn()
-        .map(|_| ())
-        .map_err(|e| format!("{} {}: {e}", T::LaunchFailed.s(), path.display()))
+    match cmd.spawn() {
+        Ok(_) => Ok(()),
+        // A program that requires administrator rights fails here with error 740
+        // (`ERROR_ELEVATION_REQUIRED`): only the Windows shell can ask the user for them. The
+        // shell gets a full path only (it would look a relative one up its own way), and it
+        // cannot hand a profile's environment to the program: a launch that sets one keeps
+        // the error.
+        #[cfg(target_os = "windows")]
+        Err(e)
+            if e.raw_os_error() == Some(740)
+                && path.is_absolute()
+                && cmd.get_envs().next().is_none() =>
+        {
+            kanso_core::models::shell_open_executable(path, args, cmd.get_current_dir()).map_err(
+                |code| format!("{} {}: {e} (code {code})", T::LaunchFailed.s(), path.display()),
+            )
+        }
+        Err(e) => Err(format!("{} {}: {e}", T::LaunchFailed.s(), path.display())),
+    }
 }
 
 /// Removes the SQLite mirror older versions kept through `tauri-plugin-sql`. It was never read

@@ -90,9 +90,12 @@ struct HostState {
 
 impl HostState {
     fn log(&mut self, line: &str) {
-        if self.logs.len() < MAX_LOG_LINES {
-            self.logs.push(line.chars().take(MAX_LOG_LINE_CHARS).collect());
+        // The last lines are the ones about a failure, and where it happened: when full, the
+        // oldest makes room
+        if self.logs.len() >= MAX_LOG_LINES {
+            self.logs.remove(0);
         }
+        self.logs.push(line.chars().take(MAX_LOG_LINE_CHARS).collect());
     }
 }
 
@@ -245,7 +248,7 @@ fn execute(
             state
                 .borrow_mut()
                 .log(format!("{summary}\n{}", stack.trim_end()).trim_end());
-            summary.lines().next().unwrap_or("the plugin failed").trim().to_string()
+            summary.lines().next().unwrap_or("the plugin failed").trim().chars().take(400).collect()
         };
 
         let mut options = EvalOptions::default();
@@ -661,5 +664,72 @@ pub(crate) mod tests {
         assert!(err.message.contains("boom"));
         let storage = err.storage.expect("storage preserved on error");
         assert_eq!(storage.get("failedAt").map(String::as_str), Some("12345"));
+    }
+
+    #[test]
+    fn a_text_cut_inside_an_emoji_still_leaves_the_sandbox() {
+        // `slice` counts UTF-16 units: a cut inside an emoji leaves half a surrogate pair,
+        // which no Rust string can hold. The half arrives as U+FFFD
+        let fixture = Fixture::new();
+        let code = r#"
+            kanso.plugin({
+              gameDetails(game) {
+                kanso.log("cut:", game.title.slice(0, 6));
+                return { text: game.title.slice(0, 6), whole: game.title };
+              },
+              commands: {
+                fail: (context) => { throw new Error("no data for " + context.title.slice(0, 6)); },
+                later: async (context) => { throw new Error("no data for " + context.title.slice(0, 6)); },
+                parsed: () => JSON.parse('"\\ud83d"'),
+              },
+            });
+        "#;
+        let game = json!({"title": "Cats 🐈 & Dogs"});
+
+        let output = fixture.run(code, "gameDetails", game.clone(), FakeTransport::offline()).expect("runs");
+        assert_eq!(output.value, json!({"text": "Cats \u{fffd}", "whole": "Cats 🐈 & Dogs"}));
+        assert_eq!(output.logs, ["cut: Cats \u{fffd}"]);
+        let output = fixture.run(code, "commands.parsed", json!({}), FakeTransport::offline()).expect("runs");
+        assert_eq!(output.value, json!("\u{fffd}"));
+
+        // The author's own error, and where it happened, not one about the text
+        for hook in ["commands.fail", "commands.later"] {
+            let err = fixture.run(code, hook, game.clone(), FakeTransport::offline()).unwrap_err();
+            assert_eq!(err.message, "Error: no data for Cats \u{fffd}", "{hook}");
+            assert!(err.logs.iter().any(|line| line.contains("main.js")), "{hook}: {:?}", err.logs);
+        }
+    }
+
+    #[test]
+    fn a_chatty_plugin_keeps_its_last_log_lines() {
+        let fixture = Fixture::new();
+        let code = r#"
+            kanso.plugin({
+              gameDetails() {
+                for (let i = 1; i <= 100; i++) kanso.log("step " + i);
+                throw new Error("failed after step 100");
+              },
+            });
+        "#;
+        let err = fixture.run(code, "gameDetails", json!({}), FakeTransport::offline()).unwrap_err();
+        assert_eq!(err.message, "Error: failed after step 100");
+        assert_eq!(err.logs.len(), MAX_LOG_LINES);
+        // The lines before the failure and where it happened: the first ones made room
+        assert!(err.logs.last().is_some_and(|line| line.contains("main.js")), "{:?}", err.logs.last());
+        assert!(err.logs.contains(&"step 100".to_string()));
+        assert!(!err.logs.contains(&"step 1".to_string()));
+    }
+
+    #[test]
+    fn an_error_while_the_plugin_loads_is_cut_like_one_of_a_hook() {
+        let fixture = Fixture::new();
+        for code in ["throw new Error('A'.repeat(100000));", "throw 'A'.repeat(100000);"] {
+            let err = fixture.run(code, "gameDetails", json!({}), FakeTransport::offline()).unwrap_err();
+            assert_eq!(err.message.chars().count(), 400, "{code}");
+            assert!(err.message.contains("AAAA"), "{code}");
+        }
+        let hook = "kanso.plugin({ gameDetails() { throw new Error('A'.repeat(100000)); } });";
+        let err = fixture.run(hook, "gameDetails", json!({}), FakeTransport::offline()).unwrap_err();
+        assert_eq!(err.message.chars().count(), 400);
     }
 }

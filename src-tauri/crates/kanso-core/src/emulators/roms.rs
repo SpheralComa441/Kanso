@@ -90,6 +90,16 @@ pub fn sfo_title_of(path: &Path) -> Option<String> {
 /// one, by the folder it is in.
 pub fn game_title(file: &Path) -> String {
     let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    // A compressed image keeps the name of the image inside it: `Game.iso.gz`, `Game.bin.ecm`
+    let stem = match extension_of(file).as_str() {
+        "gz" | "ecm" => stem
+            .rsplit_once('.')
+            .filter(|(name, inner)| {
+                !name.is_empty() && ["iso", "bin", "img", "mdf"].iter().any(|image| inner.eq_ignore_ascii_case(image))
+            })
+            .map_or(stem, |(name, _)| name),
+        _ => stem,
+    };
     if !BOOT_FILES.iter().any(|name| stem.eq_ignore_ascii_case(name)) {
         return rom_title(stem);
     }
@@ -366,6 +376,21 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_compressed_image_is_named_like_the_image_inside_it() {
+        for (file, title) in [
+            ("PS2/Gran Turismo 4 (USA).iso.gz", "Gran Turismo 4"),
+            ("PSX/Crash Bandicoot (USA).bin.ecm", "Crash Bandicoot"),
+            ("PSX/Tekken 3 (Europe).BIN.ECM", "Tekken 3"),
+            // A dot that is part of the name stays
+            ("PS2/Dr. Mario (USA).gz", "Dr. Mario"),
+            ("PS2/Ver 1.5 (Japan).gz", "Ver 1.5"),
+            ("PS2/Gran Turismo 4 (USA).iso", "Gran Turismo 4"),
+        ] {
+            assert_eq!(game_title(Path::new(file)), title, "{file}");
+        }
+    }
+
     fn touch(root: &Path, relative: &str) {
         let path = root.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -446,6 +471,16 @@ mod tests {
                 ("Ridge Racer (Europe).cue".to_string(), "Ridge Racer".to_string()),
                 ("Sonic The Hedgehog (USA).bin".to_string(), "Sonic The Hedgehog".to_string()),
             ]
+        );
+
+        // Compressed discs with a playlist: the playlist stands for them like for any other
+        let packed = dir.join("packed");
+        touch(&packed, "Final Fantasy VII (USA) (Disc 1).bin.ecm");
+        touch(&packed, "Final Fantasy VII (USA) (Disc 2).bin.ecm");
+        touch(&packed, "Final Fantasy VII (USA).m3u");
+        assert_eq!(
+            found(&packed, &["ecm", "m3u"]),
+            [("Final Fantasy VII (USA).m3u".to_string(), "Final Fantasy VII".to_string())]
         );
 
         let _ = fs::remove_dir_all(&dir);
