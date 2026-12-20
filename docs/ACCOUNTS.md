@@ -41,9 +41,10 @@ Tutti i file stanno nella cartella dati di Kanso, `%LOCALAPPDATA%\com.kanso.laun
 - **Cifrato** significa protetto con la *Data Protection API* di Windows per il tuo utente: il
   file non serve a nulla su un altro PC o a un altro utente dello stesso PC
   ([`secrets.rs`](../src-tauri/crates/kanso-core/src/secrets.rs)).
-- In `accounts.json` c'è anche il nome dell'account, per mostrare «Collegato come ...».
-- Per EA e Battle.net il file contiene solo l'annotazione che qualcuno ha effettuato l'accesso:
-  questi store non rilasciano nulla da conservare
+- In `accounts.json` ci sono anche, in chiaro, il nome dell'account (per mostrare «Collegato
+  come ...»), il suo identificativo presso lo store e il momento dell'accesso.
+- Per EA e Battle.net, al posto del token il file contiene solo l'annotazione che qualcuno ha
+  effettuato l'accesso: questi store non rilasciano nulla da conservare
   ([`accounts.rs`](../src-tauri/crates/kanso-core/src/accounts.rs)).
 - Steam non ha accesso in Kanso: la sua libreria viene letta dai file locali del client, senza
   credenziali.
@@ -274,9 +275,10 @@ All files are in Kanso's data folder, `%LOCALAPPDATA%\com.kanso.launcher`.
 
 - **Encrypted** means protected with the Windows *Data Protection API* for your user: the file
   is useless on another PC or to another user of the same PC (`secrets.rs`).
-- `accounts.json` also holds the account's name, to show "Signed in as ...".
-- For EA and Battle.net the file only notes that someone signed in: these stores issue nothing
-  to keep.
+- `accounts.json` also holds, in clear, the account's name (to show "Connected as ..."), its
+  identifier at the store and the time of the sign-in.
+- For EA and Battle.net, in place of a token the file only notes that someone signed in: these
+  stores issue nothing to keep.
 - Steam has no sign-in in Kanso: its library is read from the client's local files, with no
   credentials.
 - **Xbox:** the sign-in asks Microsoft for the permission to sign in to Xbox Live alone
