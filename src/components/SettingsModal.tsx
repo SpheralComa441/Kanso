@@ -241,6 +241,9 @@ export function SettingsModal({
   const { t, relativePast } = useI18n();
   const [section, setSection] = useState<SettingsSection>("general");
   const formRef = useRef<HTMLFormElement>(null);
+  // Changes each time the dialog opens or closes: a save that ends after that (the scan it
+  // waits for can be long) belongs to a dialog that is no longer the one on screen
+  const openingRef = useRef(0);
   const [apiKey, setApiKey] = useState(initialConfig.steamgriddbApiKey);
   const [showKey, setShowKey] = useState(false);
   const [folders, setFolders] = useState<string[]>(initialConfig.customFolders);
@@ -317,8 +320,10 @@ export function SettingsModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    openingRef.current += 1;
     if (isOpen) {
       if (initialSection) setSection(initialSection);
+      setIsSaving(false);
       setApiKey(initialConfig.steamgriddbApiKey);
       setFolders(initialConfig.customFolders);
       setExecutables(withCustomExecutables(initialConfig.customExecutables));
@@ -664,7 +669,7 @@ export function SettingsModal({
       return false;
     }
     if (!isAbsoluteLocalPath(trimmed)) {
-      setErrorMsg(t("settings.folderPickerError"));
+      setErrorMsg(t("settings.folderInvalidPath"));
       return false;
     }
     setErrorMsg(null);
@@ -748,6 +753,7 @@ export function SettingsModal({
       setErrorMsg(t("settings.autoBackupUncError"));
       return;
     }
+    const opening = openingRef.current;
     setIsSaving(true);
     setErrorMsg(null);
     try {
@@ -788,6 +794,8 @@ export function SettingsModal({
         pluginBackgroundFill,
         pluginBatchPauseMs,
       });
+      // Closed meanwhile: the dialog on screen now, if any, was opened after this save
+      if (openingRef.current !== opening) return;
       onPreviewTheme(null);
       onPreviewAccessibility(null);
       onPreviewAnimations(null);
@@ -795,7 +803,7 @@ export function SettingsModal({
     } catch (err) {
       setErrorMsg(typeof err === "string" ? err : t("settings.saveError"));
     } finally {
-      setIsSaving(false);
+      if (openingRef.current === opening) setIsSaving(false);
     }
   };
 
@@ -876,6 +884,9 @@ export function SettingsModal({
           <form
             id="settings-form"
             ref={formRef}
+            // Each field keeps its own value in range: the browser's check would refuse the
+            // whole Save, without a word, for a field of a panel that is not in view
+            noValidate
             onSubmit={handleSubmit}
             className="min-h-0 min-w-0 flex-1 scroll-area overflow-y-auto px-7 py-6"
           >

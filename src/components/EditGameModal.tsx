@@ -272,7 +272,8 @@ export function EditGameModal({
 
   const handleSearchSgdb = async () => {
     const q = sgdbQuery.trim();
-    if (!q) return;
+    // One search at a time, as the button says: Enter in the field is no way around it
+    if (!q || isSearchingSgdb) return;
     setIsSearchingSgdb(true);
     setFeedbackMsg(null);
     setSearchedQuery(q);

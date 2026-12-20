@@ -260,6 +260,11 @@ export function ThemeEditor({
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  /**
+   * A duration being typed that is not a whole number yet (a fraction, a lone point or minus):
+   * shown as typed until its field is left.
+   */
+  const [transitionText, setTransitionText] = useState<string | null>(null);
 
   const baseId = baseTheme?.id ?? null;
   useEffect(() => {
@@ -731,12 +736,14 @@ export function ThemeEditor({
                   min={0}
                   max={1000}
                   step={20}
-                  value={draft.nav.tabTransitionMs}
-                  onChange={(e) =>
-                    setNav({
-                      tabTransitionMs: Math.max(0, Math.min(1000, Number(e.target.value) || 0)),
-                    })
-                  }
+                  value={transitionText ?? draft.nav.tabTransitionMs}
+                  onChange={(e) => {
+                    const held = Math.max(0, Math.min(1000, Number(e.target.value) || 0));
+                    setTransitionText(Number.isInteger(held) && e.target.value !== "" ? null : e.target.value);
+                    // A whole number: what the backend takes for this field
+                    setNav({ tabTransitionMs: Math.round(held) });
+                  }}
+                  onBlur={() => setTransitionText(null)}
                   className={fieldClass}
                 />
               </div>

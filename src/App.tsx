@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpDown,
   Bookmark,
@@ -426,6 +426,15 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     useState<AccessibilityConfig | null>(null);
   /** The level of animations being tried in Settings, before it is saved. */
   const [previewAnimations, setPreviewAnimations] = useState<AnimationsChoice | null>(null);
+  // What is being tried belongs to Settings or to the editor and ends with them, also when
+  // something else closes them (the palette opens a game or a page over Settings)
+  useEffect(() => {
+    if (!isSettingsOpen && themeEditorBase === null) {
+      setPreviewTheme(null);
+      setPreviewAccessibility(null);
+      setPreviewAnimations(null);
+    }
+  }, [isSettingsOpen, themeEditorBase]);
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   /** The list of plugins was read once: until then nobody knows which ones there are. */
   const [pluginsListed, setPluginsListed] = useState(false);
@@ -554,7 +563,9 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   );
   /** The theme on screen: the saved one, or the one being tried in Settings or the editor. */
   const activeTheme = previewTheme ?? savedTheme;
-  useEffect(() => {
+  // Before the effects of what is drawn below run: the background of Home reads its colors
+  // from the page, and must find those of this theme
+  useLayoutEffect(() => {
     applyTheme(
       activeTheme,
       previewAccessibility ?? config.accessibility,
@@ -1154,7 +1165,8 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       // The tiles were counted on the games being browsed, of the platform chosen above them
       // if any: stay among those
       collection: current.collection === "notInstalled" ? "notInstalled" : "all",
-      platform: current.platform,
+      // The tags are never counted on the emulated games (see `tilesPlatform`)
+      platform: kind === "tags" && current.platform === "emulator" ? null : current.platform,
       [kind === "genres" ? "genre" : "tag"]: key,
     }));
     setSearchQuery("");
@@ -1268,6 +1280,20 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       window.clearInterval(timer);
     };
   }, [followsWeather, weatherPlaceKey, mainView]);
+  // The day it is, looked at again as time passes and when the window comes back: Kanso can
+  // stay open for days, and the season or the holiday behind Home is today's
+  const [today, setToday] = useState(() => new Date().toDateString());
+  useEffect(() => {
+    const check = () => setToday(new Date().toDateString());
+    const timer = window.setInterval(check, 10 * 60 * 1000);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
   const homeAmbience = useMemo(
     () =>
       showsAmbience
@@ -1281,7 +1307,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             weather
           )
         : null,
-    [showsAmbience, weather, config.home.place, config.home.weather]
+    [showsAmbience, weather, config.home.place, config.home.weather, today]
   );
   const commitInlineConfig = (patch: Partial<AppConfig>) => {
     const previous = configRef.current;
@@ -1653,19 +1679,27 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     }
   }, [filters.tag, activeTag, activeCollectionId, games.length]);
 
-  // Showing the last hidden game again empties that pool: go back to the library
+  // Showing the last hidden game again empties that pool: go back to the library. A saved
+  // view drawn from these filters stays open, empty, as it does when its genre or tag is
+  // gone; one with advanced rules lists its games by itself, and only the filters go back
+  const simpleViewOpen = activeCollection !== null && !hasAdvancedCollectionRules(activeCollection);
   useEffect(() => {
-    if (filters.collection === "hidden" && counts.hidden === 0) {
+    if (filters.collection === "hidden" && counts.hidden === 0 && !simpleViewOpen) {
       setFilters(EMPTY_FILTERS);
     }
-  }, [filters.collection, counts.hidden]);
+  }, [filters.collection, counts.hidden, simpleViewOpen]);
 
   // Same when the last game that was not on disk gets installed (or hidden)
   useEffect(() => {
-    if (filters.collection === "notInstalled" && counts.notInstalled === 0 && games.length > 0) {
+    if (
+      filters.collection === "notInstalled" &&
+      counts.notInstalled === 0 &&
+      games.length > 0 &&
+      !simpleViewOpen
+    ) {
       setFilters(EMPTY_FILTERS);
     }
-  }, [filters.collection, counts.notInstalled, games.length]);
+  }, [filters.collection, counts.notInstalled, games.length, simpleViewOpen]);
 
   const detailGame = useMemo(
     () => allGames.find((g) => g.id === detailGameId) ?? null,
@@ -1701,11 +1735,16 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   // Global Ctrl+K / Cmd+K quick command palette shortcut
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
-        if (isUpdateModalOpen) return;
-        e.preventDefault();
-        setIsPaletteOpen((open) => !open);
-      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      // A layout without Latin letters (Russian, Greek…) names the key by its own letter:
+      // there the K of the keyboard counts. A Latin layout keeps its own K, wherever it is,
+      // and a key that only has a name (Process, when an input method took it; Dead) is
+      // nobody's K
+      if (key !== "k" && (e.code !== "KeyK" || /^[a-z]*$/.test(key))) return;
+      if (isUpdateModalOpen) return;
+      e.preventDefault();
+      setIsPaletteOpen((open) => !open);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);

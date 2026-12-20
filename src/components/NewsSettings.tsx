@@ -151,8 +151,7 @@ export function NewsSettings({ active, value, onChange, language, feeds, onFeeds
         />
         <input
           id="news-feed-url"
-          // Plain text: the dialog's own note says what is wrong with an address, and a
-          // browser "invalid field" here would silently block saving the whole dialog
+          // Plain text: the dialog's own note says what is wrong with an address
           type="text"
           inputMode="url"
           autoComplete="off"

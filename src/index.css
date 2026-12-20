@@ -159,10 +159,12 @@
   outline-offset: 2px !important;
 }
 
-/* A button that covers a whole row of a list sits in a frame that clips what is drawn
-   outside it: there the thick outline stays inside the row, whole on its four sides */
+/* A button that covers a whole row of a list, or a whole card, sits in a frame that clips
+   what is drawn outside it: there the thick outline stays inside, whole on its four sides */
 :root[data-strong-focus] .motion-row > button:focus-visible,
-:root[data-gamepad-active] .motion-row > button:focus {
+:root[data-gamepad-active] .motion-row > button:focus,
+:root[data-strong-focus] .focus-visible\:-outline-offset-2:focus-visible,
+:root[data-gamepad-active] .focus-visible\:-outline-offset-2:focus {
   outline-offset: -3px !important;
 }
 
@@ -1886,6 +1888,22 @@
   .category-card:focus-visible {
     outline: 2px solid var(--accent-color);
     outline-offset: 2px;
+  }
+
+  /* A cut tile clips its own outline: the ring is drawn inside it instead, above its layers */
+  :root:is([data-card-shape="cut"], [data-card-shape="slant"]) .category-card:focus-visible::before,
+  :root[data-gamepad-active]:is([data-card-shape="cut"], [data-card-shape="slant"]) .category-card:focus::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+    border: 2px solid var(--accent-color);
+  }
+
+  :root[data-strong-focus]:is([data-card-shape="cut"], [data-card-shape="slant"]) .category-card:focus-visible::before,
+  :root[data-gamepad-active]:is([data-card-shape="cut"], [data-card-shape="slant"]) .category-card:focus::before {
+    border-width: 3px;
   }
 
   .category-strip {

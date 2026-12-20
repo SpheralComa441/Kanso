@@ -191,6 +191,7 @@ export const es: Dictionary = {
   "settings.save": "Guardar ajustes",
   "settings.saveError": "Error al guardar los ajustes.",
   "settings.folderPickerError": "No se pudo abrir el selector de carpetas.",
+  "settings.folderInvalidPath": "Introduce la ruta completa de una carpeta local (por ejemplo D:\\Games).",
 
   "banner.title": "Clave API de SteamGridDB sin configurar.",
   "banner.body": "Opcional: los juegos de Steam ya tienen portadas; la clave añade las del resto de tiendas.",

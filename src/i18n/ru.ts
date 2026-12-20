@@ -188,6 +188,7 @@ export const ru: Dictionary = {
   "settings.save": "Сохранить настройки",
   "settings.saveError": "Не удалось сохранить настройки.",
   "settings.folderPickerError": "Не удалось открыть выбор папки.",
+  "settings.folderInvalidPath": "Введите полный путь к локальной папке (например, D:\\Games).",
 
   "banner.title": "API-ключ SteamGridDB не задан.",
   "banner.body": "Необязательно: у игр Steam обложки уже есть; ключ нужен для остальных магазинов.",

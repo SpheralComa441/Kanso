@@ -93,7 +93,8 @@ function parseReleaseNotes(raw: string): NoteBlock[] {
 /** Renders inline `**bold**`, `*italic*`, `` `code` ``, and `[label](url)` spans as plain React nodes. */
 function renderInline(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+  // Bold can hold a single asterisk, so that `**a title with an *italic* name**` is one span
+  const pattern = /(\*\*(?:[^*]|\*(?!\*))+?\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
@@ -106,7 +107,7 @@ function renderInline(text: string): ReactNode[] {
     if (token.startsWith("**") && token.endsWith("**")) {
       nodes.push(
         <strong key={key++} className="font-semibold text-zinc-100">
-          {token.slice(2, -2)}
+          {renderInline(token.slice(2, -2))}
         </strong>
       );
     } else if (token.startsWith("*") && token.endsWith("*")) {

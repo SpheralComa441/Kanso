@@ -341,9 +341,10 @@ export function StoreAccountsSettings({ isOpen, onSignedIn }: StoreAccountsSetti
                       value={pasted}
                       onChange={(e) => setPasted(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && pasted.trim() && !busy) {
+                        // Enter here signs in, when it can; it never saves the whole dialog
+                        if (e.key === "Enter") {
                           e.preventDefault();
-                          void connect(account.platform);
+                          if (pasted.trim() && !busy) void connect(account.platform);
                         }
                       }}
                       placeholder={t("accounts.codePlaceholder")}

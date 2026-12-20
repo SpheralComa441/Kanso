@@ -346,13 +346,14 @@ const GENRE_ALIAS_GROUPS: readonly (readonly string[])[] = [
     "бесплатные игры",
   ],
   ["accesso anticipato", "early access", "acceso anticipado", "ранний доступ"],
-  ["utilità", "utilita", "utilities", "utilidades", "утилиты"],
+  ["utilità", "utilita", "utilities", "utilidades", "утилиты", "accessori"],
   [
     "animazione e modellazione",
     "animation & modeling",
     "animación y modelado",
     "animacion y modelado",
     "анимация и моделирование",
+    "animazione e modellistica",
   ],
   [
     "design e illustrazione",
@@ -361,10 +362,10 @@ const GENRE_ALIAS_GROUPS: readonly (readonly string[])[] = [
     "diseno e ilustracion",
     "дизайн и иллюстрация",
   ],
-  ["produzione audio", "audio production", "producción de audio", "produccion de audio", "работа со звуком"],
-  ["produzione video", "video production", "producción de vídeo", "produccion de video", "обработка видео"],
+  ["produzione audio", "audio production", "producción de audio", "produccion de audio", "работа со звуком", "produzione di audio"],
+  ["produzione video", "video production", "producción de vídeo", "produccion de video", "обработка видео", "produzione di video", "создание видео"],
   ["fotoritocco", "photo editing", "edición fotográfica", "edicion fotografica", "обработка фото"],
-  ["sviluppo di giochi", "game development", "desarrollo de videojuegos", "разработка игр"],
+  ["sviluppo di giochi", "game development", "desarrollo de videojuegos", "разработка игр", "sviluppo di videogiochi", "desarrollo de juegos"],
   [
     "istruzione",
     "education",
@@ -374,9 +375,18 @@ const GENRE_ALIAS_GROUPS: readonly (readonly string[])[] = [
     "educacion",
     "образование",
     "образовательная",
+    "educativi",
   ],
-  ["formazione software", "software training", "formación con software", "обучение"],
-  ["pubblicazione web", "web publishing", "publicación web", "publicacion web", "веб-разработка"],
+  [
+    "formazione software",
+    "software training",
+    "formación con software",
+    "обучение",
+    "software di formazione",
+    "formación en software",
+    "обучение работе с по",
+  ],
+  ["pubblicazione web", "web publishing", "publicación web", "publicacion web", "веб-разработка", "pubblicazione su web"],
   ["contabilità", "accounting", "contabilidad", "бухгалтерия"],
   ["violenti", "violent", "violentos", "насилие"],
   ["gore", "мясо"],
@@ -1007,13 +1017,15 @@ export function countSmartCollection(
 
 /** Generates a clean slug id for a newly created Smart Collection. */
 export function slugifyCollectionId(name: string, existingIds: readonly string[]): string {
+  // The cut can leave a dash at the end: saving would strip it, and the id would be another one
   const base =
     name
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
-      .slice(0, 44) || "collection";
+      .slice(0, 44)
+      .replace(/-+$/, "") || "collection";
   const safeBase = base === "constructor" ? "collection" : base;
   if (!existingIds.includes(safeBase)) return safeBase;
   let suffix = 2;

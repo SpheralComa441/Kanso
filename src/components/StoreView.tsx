@@ -381,7 +381,11 @@ export function StoreView({
       setIsLoading(true);
       setFailed(false);
       try {
-        const answer = await fetchDeals(detectCountry(lang), forceRefresh);
+        const answer = await fetchDeals(
+          detectCountry(lang),
+          forceRefresh,
+          `${lang}|${store.hiddenStores.join("|")}`
+        );
         if (mine === latest.current) setReport(answer);
       } catch {
         if (mine === latest.current) setFailed(true);

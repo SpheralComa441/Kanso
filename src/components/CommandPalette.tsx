@@ -574,7 +574,13 @@ export function CommandPalette({
                   )}
                   <div
                     data-palette-index={idx}
-                    onMouseEnter={() => setActiveIndex(idx)}
+                    // Only a pointer that really moves selects a row: when the list scrolls or
+                    // changes under a still pointer the keyboard keeps the selection
+                    onMouseMove={(e) => {
+                      if ((e.movementX !== 0 || e.movementY !== 0) && idx !== activeIndex) {
+                        setActiveIndex(idx);
+                      }
+                    }}
                     className={`group flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition-colors ${
                       selected ? "bg-oled-elevated text-zinc-100" : "text-zinc-300"
                     }`}

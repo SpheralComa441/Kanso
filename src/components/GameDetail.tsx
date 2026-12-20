@@ -809,26 +809,39 @@ function NoteMarkdown({ text }: { text: string }) {
   );
 }
 
+/**
+ * The note being written. The layout keeps it, not the editor: the editor is mounted anew
+ * when its card moves between the rail and the cards kept in sight.
+ */
+function useNotesDraft(game: DetectedGame, editing: boolean) {
+  const [draft, setDraft] = useState(game.notes ?? "");
+
+  useEffect(() => {
+    setDraft(game.notes ?? "");
+  }, [game.id, game.notes, editing]);
+
+  return [draft, setDraft] as const;
+}
+
 function GameNotesEditor({
   game,
   editing,
+  draft,
+  onDraftChange,
   onStartEdit,
   onCancelEdit,
   onSave,
 }: {
   game: DetectedGame;
   editing: boolean;
+  draft: string;
+  onDraftChange: (next: string) => void;
   onStartEdit: () => void;
   onCancelEdit: () => void;
   onSave: (next: string | null) => Promise<void> | void;
 }) {
   const { t } = useI18n();
-  const [draft, setDraft] = useState(game.notes ?? "");
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setDraft(game.notes ?? "");
-  }, [game.id, game.notes, editing]);
 
   const commit = async () => {
     setSaving(true);
@@ -861,7 +874,7 @@ function GameNotesEditor({
           maxLength={8000}
           autoFocus
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => onDraftChange(e.target.value)}
           placeholder={t("detail.notesPlaceholder")}
           className="w-full resize-y rounded-lg border border-oled-border bg-oled-bg px-3 py-2 text-xs leading-relaxed text-zinc-100 placeholder-zinc-500 focus:border-accent/60 focus:outline-none"
         />
@@ -1437,6 +1450,7 @@ function BentoLayout(props: LayoutProps) {
   useEffect(() => {
     setEditingNotes(false);
   }, [game.id]);
+  const [notesDraft, setNotesDraft] = useNotesDraft(game, editingNotes);
   const keepPinned = (next: string[]) => {
     setPinned(next);
     writePinnedCards(next);
@@ -1475,6 +1489,8 @@ function BentoLayout(props: LayoutProps) {
         <GameNotesEditor
           game={game}
           editing={editingNotes}
+          draft={notesDraft}
+          onDraftChange={setNotesDraft}
           onStartEdit={() => setEditingNotes(true)}
           onCancelEdit={() => setEditingNotes(false)}
           onSave={(notes) => props.onSetNotes(game, notes)}
@@ -1600,6 +1616,7 @@ function SheetLayout(props: LayoutProps) {
   useEffect(() => {
     setEditingNotes(false);
   }, [game.id]);
+  const [notesDraft, setNotesDraft] = useNotesDraft(game, editingNotes);
 
   return (
     <div
@@ -1674,6 +1691,8 @@ function SheetLayout(props: LayoutProps) {
             <GameNotesEditor
               game={game}
               editing={editingNotes}
+              draft={notesDraft}
+              onDraftChange={setNotesDraft}
               onStartEdit={() => setEditingNotes(true)}
               onCancelEdit={() => setEditingNotes(false)}
               onSave={(notes) => props.onSetNotes(game, notes)}

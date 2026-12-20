@@ -1377,6 +1377,10 @@ export async function updateGameDetails(
     throw new Error("Percorso di rete UNC non consentito.");
   }
   const cleanExe = rawExe ? rawExe.slice(0, 520) : null;
+  // Like the backend: an untouched field keeps the executable the scan found, unless the user
+  // set their own
+  const keepDetectedExe =
+    cleanExe === null && !current.customLaunch && Boolean(current.executablePath);
   const nextNotes =
     payload.notes === undefined
       ? current.notes
@@ -1439,7 +1443,7 @@ export async function updateGameDetails(
   const updated: DetectedGame = {
     ...current,
     title: payload.title.trim() || current.title,
-    executablePath: cleanExe,
+    executablePath: keepDetectedExe ? current.executablePath : cleanExe,
     shortDescription: payload.shortDescription,
     genres: payload.genres,
     isFavorite: payload.isFavorite ?? current.isFavorite,
@@ -1903,16 +1907,19 @@ const dealsInFlight = new Map<string, Promise<DealsReport>>();
 
 /**
  * Current discounts on Steam, Epic and GOG. `country` (ISO code) selects regional prices;
- * the backend reuses its last answer for half an hour unless `forceRefresh`.
+ * the backend reuses its last answer for half an hour unless `forceRefresh`. A request still
+ * pending is shared only by callers with the same `scope`: the backend reads the language and
+ * the stores left out from the saved settings, so a caller for whom they changed asks again.
  */
 export async function fetchDeals(
   country: string,
-  forceRefresh = false
+  forceRefresh = false,
+  scope = ""
 ): Promise<DealsReport> {
   if (!isTauri()) {
     return { deals: PREVIEW_MOCK_DEALS, failedStores: [], fetchedAt: Date.now() };
   }
-  const key = country.trim().toUpperCase();
+  const key = `${country.trim().toUpperCase()}|${scope}`;
   if (!forceRefresh) {
     const pending = dealsInFlight.get(key);
     if (pending) return pending;
@@ -2352,12 +2359,30 @@ function withNewsSources(value: unknown): string[] | null {
 /** Most feeds a user can add by hand. */
 export const MAX_CUSTOM_FEEDS = 12;
 
+/** The last labels of host names that are not public sites, as the backend lists them. */
+const LOCAL_HOST_ENDINGS = ["localhost", "local", "localdomain", "internal", "lan", "home", "corp", "invalid", "test"];
+
 /**
  * Whether `url` can be a feed's address, as the backend judges it: `https://` in lower case,
- * a host with a dot and neither a user name nor a port, nothing odd after it.
+ * a public host name (letters, digits and dashes, ending in letters: not an address in
+ * numbers, not a local name) with neither a user name nor a port, nothing odd after it.
  */
 export function isFeedUrl(url: string): boolean {
-  return /^https:\/\/[^\s/?#@:"<>\\]+\.[^\s/?#@:"<>\\]+([/?#][^\s"<>\\]*)?$/.test(url) && url.length <= 300;
+  if (!/^https:\/\/[^\s/?#@:"<>\\]+\.[^\s/?#@:"<>\\]+([/?#][^\s"<>\\]*)?$/.test(url) || url.length > 300) {
+    return false;
+  }
+  // The host as the backend reads it: only A-Z are lowered, no other letter passes for one
+  const host = url.slice(8).split(/[/?#]/)[0].replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  const labels = host.split(".");
+  const last = labels[labels.length - 1];
+  return (
+    host.length <= 253 &&
+    labels.every((label) => /^[a-z0-9-]{1,63}$/.test(label) && !label.startsWith("-") && !label.endsWith("-")) &&
+    /^[a-z]{2,}$/.test(last) &&
+    !LOCAL_HOST_ENDINGS.includes(last) &&
+    host !== "home.arpa" &&
+    !host.endsWith(".home.arpa")
+  );
 }
 
 /** The feeds added by hand as the backend would keep them. */

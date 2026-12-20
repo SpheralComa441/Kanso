@@ -111,6 +111,7 @@
  * for dark surfaces; on a light surface they get the dark shade of the same hue.
  */
 :root[data-scheme="light"] .text-sky-300 { color: #0369a1; }
+:root[data-scheme="light"] .text-cyan-200 { color: #0e7490; }
 :root[data-scheme="light"] .text-blue-300 { color: #1d4ed8; }
 :root[data-scheme="light"] .text-indigo-300 { color: #4338ca; }
 :root[data-scheme="light"] .text-violet-300 { color: #6d28d9; }
@@ -119,8 +120,12 @@
 :root[data-scheme="light"] .text-green-300 { color: #15803d; }
 :root[data-scheme="light"] .text-emerald-300,
 :root[data-scheme="light"] .text-emerald-200 { color: #047857; }
+:root[data-scheme="light"] .text-amber-100,
 :root[data-scheme="light"] .text-amber-200 { color: #92400e; }
 :root[data-scheme="light"] .text-amber-300,
 :root[data-scheme="light"] .text-amber-400 { color: #b45309; }
+:root[data-scheme="light"] .text-yellow-300 { color: #a16207; }
 :root[data-scheme="light"] .text-red-200,
 :root[data-scheme="light"] .text-red-300 { color: #b91c1c; }
+/* A link in one of these messages turns white under the pointer: here it turns darker */
+:root[data-scheme="light"] .text-amber-100 .hover\:text-white:hover { color: #451a03; }

@@ -189,6 +189,7 @@ export const en: Dictionary = {
   "settings.save": "Save settings",
   "settings.saveError": "Saving the settings failed.",
   "settings.folderPickerError": "Could not open the folder picker.",
+  "settings.folderInvalidPath": "Enter the full path of a local folder (for example D:\\Games).",
 
   "banner.title": "SteamGridDB API key not set.",
   "banner.body": "Optional: Steam games already have covers; the key adds covers for other stores.",

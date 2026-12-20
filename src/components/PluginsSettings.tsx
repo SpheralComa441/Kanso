@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import {
   Eye,
   EyeOff,
@@ -38,10 +38,13 @@ interface PluginsSettingsProps {
   warnings: string[];
   /** The choices being edited in Settings; saved with everything else. */
   states: Record<string, PluginState>;
-  onStatesChange: (states: Record<string, PluginState>) => void;
+  onStatesChange: Dispatch<SetStateAction<Record<string, PluginState>>>;
   /** A plugin was installed or removed: the saved settings changed and the list must be re-read. */
   onInstalledChanged: (saved: AppConfig) => Promise<void>;
-  /** The plugin with this id was removed: what is being edited about it is to be forgotten. */
+  /**
+   * The plugin with this id was removed and no official one took its place: what is being
+   * edited about it is to be forgotten.
+   */
   onRemoved: (pluginId: string) => void;
   backgroundFill?: boolean;
   batchPauseMs?: number;
@@ -179,6 +182,16 @@ export function PluginsSettings({
   useEffect(() => {
     setPauseDraft(String(batchPauseMs));
   }, [batchPauseMs]);
+  /** The pause as typed, brought within its limits: when the field is left, and on Enter. */
+  const commitPause = () => {
+    const parsed = Number(pauseDraft);
+    const clamped =
+      pauseDraft.trim() && Number.isFinite(parsed)
+        ? Math.min(10_000, Math.max(150, Math.round(parsed)))
+        : batchPauseMs;
+    setPauseDraft(String(clamped));
+    onBatchPauseMsChange?.(clamped);
+  };
 
   useEffect(() => {
     let active = true;
@@ -234,8 +247,10 @@ export function PluginsSettings({
     try {
       const saved = await installPlugin(pending.path);
       const { id, name } = pending.preview.plugin;
-      // Keep whatever else is being edited; adopt the new plugin's saved state
-      if (saved.plugins[id]) onStatesChange({ ...states, [id]: saved.plugins[id] });
+      // Keep whatever else is being edited, also while this was waiting; adopt the new
+      // plugin's saved state
+      const installed = saved.plugins[id];
+      if (installed) onStatesChange((current) => ({ ...current, [id]: installed }));
       await onInstalledChanged(saved);
       setNotice({ type: "success", text: t("plugins.installedNotice", { name }) });
       setPending(null);
@@ -252,10 +267,16 @@ export function PluginsSettings({
     setNotice(null);
     try {
       const saved = await removePlugin(plugin.id);
-      const next = { ...states };
-      delete next[plugin.id];
-      onStatesChange(next);
-      onRemoved(plugin.id);
+      // Still saved: an official plugin with the same id took its place, and its choices and
+      // its part of Home were kept, so they stay in this dialog's copy too
+      if (!saved.plugins[plugin.id]) {
+        onStatesChange((current) => {
+          const next = { ...current };
+          delete next[plugin.id];
+          return next;
+        });
+        onRemoved(plugin.id);
+      }
       await onInstalledChanged(saved);
       setNotice({ type: "success", text: t("plugins.removedNotice", { name: plugin.name }) });
     } catch (error) {
@@ -317,14 +338,10 @@ export function PluginsSettings({
                   onBatchPauseMsChange?.(Math.round(parsed));
                 }
               }}
-              onBlur={() => {
-                const parsed = Number(pauseDraft);
-                const clamped =
-                  pauseDraft.trim() && Number.isFinite(parsed)
-                    ? Math.min(10_000, Math.max(150, Math.round(parsed)))
-                    : batchPauseMs;
-                setPauseDraft(String(clamped));
-                onBatchPauseMsChange?.(clamped);
+              onBlur={commitPause}
+              // Enter saves the dialog without the field being left first
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitPause();
               }}
               className="w-20 rounded-md border border-oled-border bg-oled-surface px-2 py-1 text-right font-mono text-xs text-zinc-100 focus:border-accent/60 focus:outline-none"
             />

@@ -28,6 +28,14 @@ function customId(exePath: string, taken: string[]): string {
   return id;
 }
 
+/** The extensions a typed text names: no dot, lower case, whatever separates them. */
+function parseExtensions(text: string): string[] {
+  return text
+    .split(/[\s,;]+/)
+    .map((extension) => extension.replace(/^\./, "").toLowerCase())
+    .filter((extension) => /^[a-z0-9]{1,10}$/.test(extension));
+}
+
 /**
  * Emulators in Settings: the ones Kanso found, the ones the user adds, and the folders of
  * games of each. Everything here is saved with the other settings; the scan that follows
@@ -38,6 +46,9 @@ export function EmulatorsSettings({ settings, onChange, onError }: EmulatorsSett
   const [found, setFound] = useState<EmulatorInfo[]>([]);
   // What Kanso recognised the executables picked in this dialog as
   const [picked, setPicked] = useState<Record<string, { name: string; systems: string; known: boolean }>>({});
+  // The extensions of each emulator as typed (commas, spaces, a word half written): shown
+  // only while they still name the list in `settings`
+  const [extensionsTyped, setExtensionsTyped] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let current = true;
@@ -147,6 +158,12 @@ export function EmulatorsSettings({ settings, onChange, onError }: EmulatorsSett
           {rows.map((row) => {
             const setting = settingOf(row.id);
             const folders = setting?.folders ?? [];
+            const extensions = setting?.extensions ?? [];
+            const typed = extensionsTyped[row.id];
+            const extensionsText =
+              typed !== undefined && parseExtensions(typed).join(",") === extensions.join(",")
+                ? typed
+                : extensions.join(", ");
             return (
               <li
                 key={row.id}
@@ -211,17 +228,13 @@ export function EmulatorsSettings({ settings, onChange, onError }: EmulatorsSett
                         <input
                           key={row.id}
                           data-emulator-extensions={row.id}
-                          defaultValue={(setting?.extensions ?? []).join(", ")}
+                          value={extensionsText}
                           placeholder={t("settings.emulatorExtensionsHint")}
-                          onChange={(e) =>
-                            update(row.id, (s) => ({
-                              ...s,
-                              extensions: e.target.value
-                                .split(/[\s,;]+/)
-                                .map((extension) => extension.replace(/^\./, "").toLowerCase())
-                                .filter((extension) => /^[a-z0-9]{1,10}$/.test(extension)),
-                            }))
-                          }
+                          onChange={(e) => {
+                            const text = e.target.value;
+                            setExtensionsTyped((current) => ({ ...current, [row.id]: text }));
+                            update(row.id, (s) => ({ ...s, extensions: parseExtensions(text) }));
+                          }}
                           className={field}
                         />
                       </label>

@@ -80,7 +80,8 @@ function findSpatialNext(current: HTMLElement | null, dir: Direction): HTMLEleme
 
 /**
  * Optional W3C Gamepad API navigation for couch / controller setups.
- * Sleeps with zero polling overhead while no controller is connected or the window is hidden.
+ * Sleeps with zero polling overhead while no controller is connected or the window is hidden;
+ * ignores the pad while another window has the focus.
  */
 export function useGamepadNavigation({
   enabled,
@@ -99,6 +100,8 @@ export function useGamepadNavigation({
     let rafId: number | null = null;
     let lastDir: Direction | null = null;
     let nextRepeatAt = 0;
+    // Set when the window is shown again: that first frame only records what is held
+    let resumed = false;
     const prevButtons = new Map<number, boolean[]>();
 
     const markGamepadActive = () => {
@@ -144,13 +147,14 @@ export function useGamepadNavigation({
       }
 
       const pads = navigator.getGamepads();
+      // The pad is still read here while a game in another window is played with it
+      const focused = document.hasFocus() && !resumed;
+      resumed = false;
       let activeDir: Direction | null = null;
 
       for (const pad of pads) {
         if (!pad) continue;
         const pressed = pad.buttons.map((b) => b.pressed || b.value > 0.6);
-        const prev = prevButtons.get(pad.index) ?? [];
-        const justPressed = (idx: number) => Boolean(pressed[idx] && !prev[idx]);
 
         if (!activeDir) {
           const ax = pad.axes[0] ?? 0;
@@ -160,6 +164,14 @@ export function useGamepadNavigation({
           else if (pressed[14] || ax < -STICK_DEADZONE) activeDir = "left";
           else if (pressed[15] || ax > STICK_DEADZONE) activeDir = "right";
         }
+
+        if (!focused) {
+          // Still remembered: a button held while coming back here is not a new press
+          prevButtons.set(pad.index, pressed);
+          continue;
+        }
+        const prev = prevButtons.get(pad.index) ?? [];
+        const justPressed = (idx: number) => Boolean(pressed[idx] && !prev[idx]);
 
         // A (south): activate focused control
         if (justPressed(0)) {
@@ -211,7 +223,11 @@ export function useGamepadNavigation({
         prevButtons.set(pad.index, pressed);
       }
 
-      if (activeDir) {
+      if (!focused) {
+        // Likewise a direction held while coming back: it moves nothing until let go or changed
+        lastDir = activeDir;
+        nextRepeatAt = Number.POSITIVE_INFINITY;
+      } else if (activeDir) {
         if (activeDir !== lastDir) {
           lastDir = activeDir;
           nextRepeatAt = now + INITIAL_REPEAT_MS;
@@ -234,8 +250,10 @@ export function useGamepadNavigation({
     };
 
     const handleVisibility = () => {
-      if (document.visibilityState === "visible") startLoopIfNeeded();
-      else if (rafId !== null) {
+      if (document.visibilityState === "visible") {
+        resumed = hasAnyPad();
+        startLoopIfNeeded();
+      } else if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
       }

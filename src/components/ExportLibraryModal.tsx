@@ -89,7 +89,7 @@ export function ExportLibraryModal({
     setInstalledOnly(
       activeCollectionInstalled !== undefined && activeCollectionInstalled !== null
         ? activeCollectionInstalled
-        : baseCollection === "notInstalled"
+        : baseCollection === "notInstalled" || baseCollection === "hidden"
           ? false
           : globalInstalledOnly
     );

@@ -66,6 +66,7 @@ interface CardRailProps {
  */
 export function CardRail({ cards, onPin }: CardRailProps) {
   const { t } = useI18n();
+  const railRef = useRef<HTMLElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [index, setIndex] = useState(0);
@@ -104,6 +105,12 @@ export function CardRail({ cards, onPin }: CardRailProps) {
     return () => window.clearTimeout(timer);
   }, [moves, engaged, paused, shownIndex, lastIndex]);
 
+  // What held the keyboard can go without a blur (a note's field, once the note is saved)
+  useEffect(() => {
+    const rail = railRef.current;
+    if (engaged && rail && !rail.matches(":hover") && !rail.contains(document.activeElement)) setEngaged(false);
+  });
+
   if (cards.length === 0) return null;
 
   const step = (by: number) => setIndex(Math.max(0, Math.min(lastIndex, shownIndex + by)));
@@ -118,15 +125,21 @@ export function CardRail({ cards, onPin }: CardRailProps) {
 
   return (
     <section
+      ref={railRef}
       id="detail-rail"
       aria-roledescription="carousel"
       aria-label={t("detail.more")}
       className="card-rail shrink-0"
       onMouseEnter={() => setEngaged(true)}
-      onMouseLeave={() => setEngaged(false)}
+      onMouseLeave={(event) => {
+        // The keyboard may still be on it: a note being written, a control reached with Tab
+        if (!event.currentTarget.querySelector(":focus-visible")) setEngaged(false);
+      }}
       onFocus={() => setEngaged(true)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setEngaged(false);
+        const rail = event.currentTarget;
+        // The pointer may still be on it
+        if (!rail.contains(event.relatedTarget) && !rail.matches(":hover")) setEngaged(false);
       }}
     >
       <div className="flex items-center justify-between gap-3 px-1 pb-2.5">

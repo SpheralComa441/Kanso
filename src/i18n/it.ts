@@ -196,6 +196,7 @@ export const it = {
   "settings.save": "Salva impostazioni",
   "settings.saveError": "Errore durante il salvataggio delle impostazioni.",
   "settings.folderPickerError": "Impossibile aprire il selettore cartelle.",
+  "settings.folderInvalidPath": "Inserisci il percorso completo di una cartella locale (es. D:\\Games).",
 
   "banner.title": "SteamGridDB API Key non configurata.",
   "banner.body": "Opzionale: i giochi Steam hanno già le copertine; la chiave serve per gli altri store.",

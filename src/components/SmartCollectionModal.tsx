@@ -532,6 +532,10 @@ export function SmartCollectionModal({
                     type="text"
                     value={tagFilterQuery}
                     onChange={(e) => setTagFilterQuery(e.target.value)}
+                    // The box only narrows the tags listed: Enter here never saves the collection
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.preventDefault();
+                    }}
                     placeholder={t("common.search")}
                     className="w-32 rounded-md border border-oled-border bg-oled-bg px-2 py-0.5 text-2xs text-zinc-200 placeholder-zinc-500"
                   />
