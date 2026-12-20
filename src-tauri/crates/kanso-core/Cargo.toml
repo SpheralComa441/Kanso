@@ -33,15 +33,19 @@ winreg = "0.52"
 # protect the sign-in tokens of the store accounts with the Windows user's own key (DPAPI),
 # ask Windows who signed a DLSS library before it replaces a game's own (WinTrust), and
 # launch a verified Kanso installer during an in-app update, or a game that requires
-# administrator rights (ShellExecuteW)
+# administrator rights (ShellExecuteW), and start the processes plugins run in without the
+# pointer of a program starting (CreateProcessW)
 windows-sys = { version = "0.48", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_Security_Cryptography",
     "Win32_Security_Cryptography_Catalog",
     "Win32_Security_Cryptography_Sip",
     "Win32_Security_WinTrust",
     "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

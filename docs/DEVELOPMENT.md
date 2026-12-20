@@ -91,8 +91,8 @@ What no automated test covers is in [MANUAL-TESTS.md](MANUAL-TESTS.md).
   - `*_account.rs`, `accounts.rs`, `signin.rs`, `secrets.rs` — optional sign-in to the
     stores; see [ACCOUNTS.md](ACCOUNTS.md) for what is kept and where.
   - `theme.rs` — the theme format and its validator; see [THEMES.md](THEMES.md).
-  - `plugins/` — manifest validation, the QuickJS sandbox, the request gate, the validated
-    output, caching; see [PLUGINS.md](PLUGINS.md).
+  - `plugins/` — manifest validation, the QuickJS sandbox and the processes it runs in, the
+    request gate, the validated output, caching; see [PLUGINS.md](PLUGINS.md).
   - `deals.rs`, `news.rs`, `gamepass.rs`, `weather.rs`, `dlss.rs`, `playtime.rs`,
     `achievements.rs` — what their names say.
 - **`src-tauri/src/`** — the desktop shell: the IPC commands, the tray icon, the sign-in

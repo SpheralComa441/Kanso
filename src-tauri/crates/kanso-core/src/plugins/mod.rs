@@ -5,6 +5,7 @@
 //! - [`manifest`]: `plugin.json`, including the hosts a plugin may contact;
 //! - [`registry`]: the shipped plugins and the user's plugins folder;
 //! - [`runtime`]: the sandbox the code runs in;
+//! - [`worker`]: the processes the sandbox runs in, ended when a call does not end in time;
 //! - [`http`]: the checked door to the network;
 //! - [`output`]: the plain data a plugin may return, which Kanso draws itself.
 //!
@@ -17,22 +18,26 @@ pub mod manifest;
 pub mod output;
 pub mod registry;
 pub mod runtime;
+pub mod worker;
 
 use crate::config::{AppConfig, PluginState};
 use crate::db::{LibraryDb, PluginCacheEntry};
 use crate::i18n::{Lang, T};
 use crate::models::DetectedGame;
-use http::{HttpTransport, UreqTransport};
+#[cfg(test)]
+use http::HttpTransport;
 use library::{parse_library, PluginLibraryData};
 use manifest::SettingKind;
 use output::{parse_game_data, parse_home_view, parse_view, PluginGameData, PluginView};
 use registry::{Plugin, PluginSource};
-use runtime::{run_hook, HookCall, HookOutput, RunLimits, StuckCalls};
+use runtime::{HookCall, HookOutput, RunLimits};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(test)]
+use std::sync::Arc;
+use std::sync::{Mutex, MutexGuard};
 
 /// How long a failed answer is remembered before the plugin is asked again.
 const ERROR_RETRY_MS: u64 = 30 * 60 * 1000;
@@ -353,11 +358,19 @@ pub struct BadgeEntry {
 
 /// Runs plugins against the library.
 pub struct PluginEngine {
-    transport: Arc<dyn HttpTransport>,
+    sandbox: Sandbox,
     app_version: String,
     limits: RunLimits,
-    /// The calls given up while their thread still runs: their plugin is not called meanwhile.
-    stuck: Arc<StuckCalls>,
+}
+
+/// Where calls run.
+enum Sandbox {
+    /// In worker processes, each ended if its call does not end in time.
+    Workers(worker::WorkerPool),
+    /// On a thread of this process, with a network of the tests' own: only for scripts that
+    /// end.
+    #[cfg(test)]
+    InProcess(Arc<dyn HttpTransport>),
 }
 
 fn lock(db: &Mutex<LibraryDb>) -> MutexGuard<'_, LibraryDb> {
@@ -365,17 +378,27 @@ fn lock(db: &Mutex<LibraryDb>) -> MutexGuard<'_, LibraryDb> {
 }
 
 impl PluginEngine {
-    /// An engine talking to the real network.
+    /// An engine whose calls run in workers started from this very program, which talk to the
+    /// real network: the program must hand a start with [`worker::WORKER_FLAG`] to
+    /// [`worker::serve_if_asked`], as Kanso's `main` does.
     pub fn new(app_version: &str) -> Self {
-        Self::with_transport(Arc::new(UreqTransport::new(&format!("Kanso/{app_version}"))), app_version)
+        Self::with_workers(worker::WorkerProgram::this_program(), app_version)
     }
 
-    pub fn with_transport(transport: Arc<dyn HttpTransport>, app_version: &str) -> Self {
+    pub fn with_workers(program: Result<worker::WorkerProgram, String>, app_version: &str) -> Self {
         Self {
-            transport,
+            sandbox: Sandbox::Workers(worker::WorkerPool::new(program)),
             app_version: app_version.to_string(),
             limits: RunLimits::default(),
-            stuck: Arc::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_transport(transport: Arc<dyn HttpTransport>, app_version: &str) -> Self {
+        Self {
+            sandbox: Sandbox::InProcess(transport),
+            app_version: app_version.to_string(),
+            limits: RunLimits::default(),
         }
     }
 
@@ -409,22 +432,22 @@ impl PluginEngine {
         hook: &str,
         args: &Value,
     ) -> Result<HookOutput, runtime::HookError> {
-        run_hook(
-            &HookCall {
-                plugin_id: &plugin.manifest.id,
-                code: &plugin.code,
-                hosts: &plugin.manifest.hosts,
-                settings,
-                storage,
-                locale: lang.code(),
-                app_version: &self.app_version,
-                hook,
-                args,
-            },
-            Arc::clone(&self.transport),
-            &self.limits,
-            &self.stuck,
-        )
+        let call = HookCall {
+            plugin_id: &plugin.manifest.id,
+            code: &plugin.code,
+            hosts: &plugin.manifest.hosts,
+            settings,
+            storage,
+            locale: lang.code(),
+            app_version: &self.app_version,
+            hook,
+            args,
+        };
+        match &self.sandbox {
+            Sandbox::Workers(pool) => pool.run(&call, &self.limits),
+            #[cfg(test)]
+            Sandbox::InProcess(transport) => runtime::run_hook(&call, Arc::clone(transport), &self.limits),
+        }
     }
 
     /// Calls a hook through the plugin's cache: the stored answer while it is fresh, otherwise
@@ -433,10 +456,6 @@ impl PluginEngine {
     /// answer is handed back together with the error; with nothing to fall back on, the error
     /// itself is. Either way the failure is remembered for a while (the old answer is served
     /// alone meanwhile), so that the plugin is not asked at every look.
-    ///
-    /// A plugin with a call that was given up and still runs is not called: the answer is the
-    /// last good one, if any, with an error that says so, and nothing is remembered, since the
-    /// plugin was not asked.
     ///
     /// `args` is built only if the plugin really runs. The database is locked only to read
     /// and write the cache, never while the plugin runs.
@@ -484,11 +503,6 @@ impl PluginEngine {
                     fetched_at: entry.fetched_at,
                 },
             };
-        }
-        if self.stuck.is_busy(plugin_id) {
-            let previous = cached.as_ref().and_then(|entry| Some((cached_data(entry)?, entry.fetched_at)));
-            let (data, fetched_at) = previous.map_or((None, now_ms), |(data, fetched_at)| (Some(data), fetched_at));
-            return CachedAnswer { data, error: Some(T::PluginBusy.s().to_string()), logs: Vec::new(), fetched_at };
         }
 
         match self.call(plugin, &settings, &storage, lang, call.hook, &args()) {
@@ -775,9 +789,6 @@ impl PluginEngine {
             return Err(format!("{}: {command_id}", T::PluginNotFound.s()));
         }
         let plugin_id = plugin.manifest.id.as_str();
-        if self.stuck.is_busy(plugin_id) {
-            return Err(T::PluginBusy.s().to_string());
-        }
         let settings = effective_settings(plugin, config);
         let storage = lock(db).load_plugin_storage(plugin_id).unwrap_or_default();
         let visible: Vec<&DetectedGame> = games.iter().filter(|game| !game.is_hidden).collect();
@@ -1555,63 +1566,35 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_with_a_call_given_up_is_refused_and_the_refusal_is_not_remembered() {
+    fn a_call_that_does_not_end_is_ended_with_its_worker_and_its_plugin_is_free_at_once() {
         use std::time::{Duration, Instant};
         let db = Mutex::new(LibraryDb::open_in_memory().unwrap());
-        let (let_go, held) = std::sync::mpsc::channel::<()>();
-        let held = Mutex::new(held);
-        // The host holds the request about "Slow" until the test lets go, 10 s at most
-        let transport = FakeTransport::new(move |request| {
-            if request.url.contains("Slow") {
-                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
-                return Err("the host let go".to_string());
-            }
-            ok_json(json!({"hours": 12}))
-        });
-        let mut engine = PluginEngine::with_transport(transport.clone(), "0.1.0");
-        engine.limits.time = Duration::from_millis(150);
-        engine.limits.grace = Duration::from_millis(150);
+        // In the workers of the tests, the host holds the request about "Slow" for an hour
+        let mut engine = PluginEngine::with_workers(Ok(worker::tests::test_worker()), "0.1.0");
         let plugin = test_plugin(DETAILS);
         let config = enabled(&[]);
         let (good, slow, other) = (game("epic:good", "Good"), game("epic:slow", "Slow"), game("epic:other", "Other"));
 
         let first = engine.game_data(&db, &plugin, &config, Lang::En, &good, false, 0);
         assert!(first.error.is_none() && first.data.is_some(), "{:?}", first.error);
-        let kept = lock(&db).get_plugin_cache("demo", "epic:good").unwrap().unwrap();
 
-        // The call that does not end: given up, and remembered like any failure
-        let given_up = engine.game_data(&db, &plugin, &config, Lang::En, &slow, false, 1_000);
-        assert!(given_up.error.as_deref().unwrap().contains("could not be stopped"), "{:?}", given_up.error);
-        assert!(engine.stuck.is_busy("demo"));
-        assert!(!lock(&db).get_plugin_cache("demo", "epic:slow").unwrap().unwrap().ok);
+        // Its worker, started above, takes the call: only the call is timed
+        engine.limits.time = Duration::from_secs(2);
+        let begun = Instant::now();
+        let slow = engine.game_data(&db, &plugin, &config, Lang::En, &slow, false, 1_000);
+        let waited = begun.elapsed();
+        let error = slow.error.unwrap_or_default();
+        assert!(error.ends_with(": the plugin took longer than 2 s"), "{error}");
+        assert!(waited >= Duration::from_secs(2) && waited < Duration::from_secs(5), "{waited:?}");
+        assert!(!lock(&db).get_plugin_cache("demo", "epic:slow").unwrap().unwrap().ok, "remembered like any failure");
 
-        // Meanwhile the plugin is not run: said so, with the answer of before where there is
-        // one, and with nothing written
-        let busy = Some(T::PluginBusy.s().to_string());
-        let refused = engine.game_data(&db, &plugin, &config, Lang::En, &other, false, 2_000);
-        assert_eq!((refused.data, refused.error, refused.fetched_at), (None, busy.clone(), 2_000));
-        assert!(lock(&db).get_plugin_cache("demo", "epic:other").unwrap().is_none(), "a refusal is not an answer");
-        assert!(engine.needs_game_data(&lock(&db), &plugin, &config, Lang::En, "epic:other", 2_000));
-        let forced = engine.game_data(&db, &plugin, &config, Lang::En, &good, true, 2_000);
-        assert_eq!((forced.data, forced.error, forced.fetched_at), (first.data.clone(), busy.clone(), 0));
-        assert_eq!(lock(&db).get_plugin_cache("demo", "epic:good").unwrap().unwrap(), kept);
-        let home = engine.home_data(&db, &plugin, &config, Lang::En, std::slice::from_ref(&good), false, 2_000);
-        assert_eq!((home.data, home.error), (None, busy.clone()));
-        assert!(lock(&db).get_plugin_cache("demo", HOME_CACHE_KEY).unwrap().is_none());
-        let command = engine.run_command(&db, &plugin, &config, Lang::En, "pick", std::slice::from_ref(&good), 2_000);
-        assert_eq!(command.err(), busy);
-        assert_eq!(transport.urls().len(), 2, "nothing ran meanwhile");
-
-        // The host lets go: the next look asks the plugin again
-        let_go.send(()).unwrap();
-        let started = Instant::now();
-        while engine.stuck.is_busy("demo") {
-            assert!(started.elapsed() < Duration::from_secs(30), "the call given up never ended");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let after = engine.game_data(&db, &plugin, &config, Lang::En, &other, false, 3_000);
+        // The next call of the plugin runs at once, in a new worker
+        engine.limits.time = Duration::from_secs(30);
+        let after = engine.game_data(&db, &plugin, &config, Lang::En, &other, false, 2_000);
         assert!(after.error.is_none() && after.data.is_some(), "{:?}", after.error);
-        // Nothing the call given up stored was kept: two calls ended, two are counted
+        let command = engine.run_command(&db, &plugin, &config, Lang::En, "pick", std::slice::from_ref(&good), 2_000);
+        assert!(command.is_ok(), "{:?}", command.err());
+        // Nothing the call that was ended stored was kept: two calls ended, two are counted
         assert_eq!(lock(&db).load_plugin_storage("demo").unwrap().get("calls").map(String::as_str), Some("2"));
     }
 }
