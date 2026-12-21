@@ -2,6 +2,10 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## Unreleased
+
+- **Store: every discount of Steam and GOG, a page at a time.** The Store no longer reads only the stores' showcases (about 30 Steam deals, 24 of GOG's): Steam is read through its store search filtered on discounts (with prices, end dates, pictures and genres from its store service, `IStoreBrowseService/GetItems`), GOG through its catalog (`catalog.gog.com/v1/catalog`, discounted games and packs only, in the country's currency), and the next page comes when the end of the list comes into view. After three pages in a row that add nothing to what is shown, a *Load more* button takes over. A search box, a lowest discount, a highest price and a *Featured* order join the orders there were; the search, the price and the orders Steam and GOG can do are sent to them (the lowest discount, and the orders they cannot do, apply to what was read). The tabs count what each store says it has. Each page is kept for 30 minutes; requests to a store are spaced out and asked again after a network error, a 429 or a 5xx; a store that does not answer is named, with *Retry*, and the others stay. A liked Steam deal not among the pages read is looked up on Steam when the *Liked* tab opens; a liked GOG deal not read is listed as *Not among the deals loaded*, not as over. Epic's free games and the other shops (CheapShark, prices in USD) are read whole as before. What leaves the PC: [PRIVACY.md](PRIVACY.md).
+
 ## 0.5.1
 
 - **DLSS.** *Restore the original* no longer puts an older library back over the one an update of the game brought. Kanso now notes beside each library it puts what it put, by version and size (`<name>.kanso-put`). Once another library takes that place (an update or a repair of the game, another program), that one counts as the original: *Restore the original* leaves it in place, and the next *Update* keeps it instead of the old one. Originals kept by Kanso 0.5.0 or earlier have no note and go back as before.

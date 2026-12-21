@@ -624,9 +624,32 @@ export interface StoreConfig {
   liked: LikedDeal[];
 }
 
-export interface DealsReport {
+/**
+ * The order a store is asked to list its deals in. "featured" is the store's own (what sells,
+ * what is trending). Steam cannot list by discount or end date, GOG by end date: they are
+ * asked in their own order, and the page sorts what it has read.
+ */
+export type DealSort = "featured" | "discount" | "price" | "title" | "ending";
+
+/** What the user asked of the stores read a page at a time (Steam and GOG). */
+export interface DealQuery {
+  /** Words to look for; empty for every deal. */
+  text: string;
+  sort: DealSort;
+  /** Highest final price, in whole units of the store's currency. */
+  maxPrice: number | null;
+}
+
+/** One page of a store's deals. */
+export interface DealsPage {
+  store: DealStore;
+  /** From 1. */
+  page: number;
   deals: Deal[];
-  failedStores: DealStore[];
+  /** The store has more for the same query. */
+  hasMore: boolean;
+  /** How many deals the store has for the query; null when it does not say. */
+  total: number | null;
   fetchedAt: number;
 }
 

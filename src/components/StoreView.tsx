@@ -1,14 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BellRing, ExternalLink, EyeOff, Heart, RefreshCw, SlidersHorizontal, WifiOff } from "lucide-react";
+import { BellRing, ExternalLink, EyeOff, Heart, RefreshCw, Search, SlidersHorizontal, WifiOff, X } from "lucide-react";
 import { detectCountry, useI18n, type MessageKey } from "../i18n";
-import { DEAL_STORES, fetchDeals, openStorePage } from "../lib/backend";
+import { DEAL_STORES, fetchDealsPage, fetchSteamDeals, openStorePage } from "../lib/backend";
+import {
+  MAX_PAGE,
+  NO_FILTERS,
+  addCounts,
+  canLoadMore,
+  isPaged,
+  loadsByItself,
+  noPages,
+  pagesKey,
+  passesFilters,
+  searchWords,
+  sortDeals,
+  storeCount,
+  storeQuery,
+  withPage,
+  type DealFilters,
+  type StorePages,
+  type TabCount,
+} from "../lib/dealPages";
 import { ENDING_SOON_MS, likedEndingSoon, storeLabel } from "../lib/deals";
 import { storePicks } from "../lib/storePicks";
 import type {
   Deal,
-  DealsReport,
+  DealQuery,
+  DealSort,
   DealStore,
   DetectedGame,
+  LikedDeal,
   StoreConfig,
   StoreTab,
   ThemeStore,
@@ -23,8 +44,9 @@ const STORE_BADGE: Record<DealStore, string> = {
   others: "border-emerald-500/30 bg-emerald-500/15 text-emerald-300",
 };
 
-type Sort = "discount" | "price" | "ending" | "title";
-const SORTS: [Sort, MessageKey][] = [
+/** The orders offered: Steam and GOG are asked for the ones they can do, the page sorts the rest. */
+const SORTS: [DealSort, MessageKey][] = [
+  ["featured", "store.sortFeatured"],
   ["discount", "store.sortDiscount"],
   ["price", "store.sortPrice"],
   ["ending", "store.sortEnding"],
@@ -341,16 +363,45 @@ interface StoreViewProps {
   onOpenStore?: () => void;
 }
 
+/** The lowest discounts the filter offers, in percent. */
+const MIN_DISCOUNTS = [25, 50, 75, 90];
+/** The highest prices the filter offers, in whole units of the currency. */
+const MAX_PRICES = [5, 10, 20, 40];
+/** How long typing waits before the stores are searched. */
+const SEARCH_PAUSE_MS = 400;
+/** How far below the screen the end of the list can be when the next page is read. */
+const NEAR_END_PX = 900;
+
+/** The end of the list is in view, or nearly, in the area that scrolls it. */
+function nearEnd(end: HTMLElement): boolean {
+  const area = end.closest(".scroll-area");
+  const bottom = area ? area.getBoundingClientRect().bottom : window.innerHeight;
+  return end.getBoundingClientRect().top <= bottom + NEAR_END_PX;
+}
+
+/** A liked deal as the stores list it now, or why it is not shown as a deal. */
+interface LikedNow {
+  entry: LikedDeal;
+  deal: Deal | null;
+  /** "gone": the store's whole list was read, or Steam was asked, and the deal is not in it. */
+  state: "listed" | "gone" | "unknown";
+}
+
 /**
  * The Store page: the discounts running on the stores Kanso can ask without an account, one
- * tab per store. A deal can be liked (Kanso then says when it is about to end) or hidden;
- * a store can be left out altogether. The active theme says which tabs there are and in
- * which order (the page opens on the first), whether deals are tiles or rows, and whether
- * the figures are shown; what it shows on the Home page is always a few tiles. "For you" picks, among the deals, the ones of the
- * genres the user plays the most and, for a change, some of genres they never play.
+ * tab per store. Steam and GOG have thousands: their deals are read a page at a time, the next
+ * one when the end of the list comes into view, and searched, sorted and limited in price by
+ * the stores themselves; Epic's free games and the other shops' deals are read whole. A deal
+ * can be liked (Kanso then says when it is about to end) or hidden; a store can be left out
+ * altogether. The active theme says which tabs there are and in which order (the page opens on
+ * the first), whether deals are tiles or rows, and whether the figures are shown; what it
+ * shows on the Home page is always a few tiles, from the stores' first pages. "For you" picks,
+ * among the deals read, the ones of the genres the user plays the most and, for a change,
+ * some of genres they never play.
  *
- * Nothing about the user leaves the PC for this: the stores are asked for their public list
- * of discounts, and what suits the user is worked out here from the library.
+ * What leaves the PC for this: the stores are asked for their public list of discounts, in a
+ * language and a country, and Steam and GOG for what the user types in the search. What suits
+ * the user is worked out here from the library.
  */
 export function StoreView({
   games,
@@ -364,65 +415,219 @@ export function StoreView({
   onOpenStore,
 }: StoreViewProps) {
   const { t, lang, relativePast, relativeFuture, number } = useI18n();
-  const [report, setReport] = useState<DealsReport | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const country = detectCountry(lang);
+  const [pages, setPages] = useState<Partial<Record<DealStore, StorePages>>>({});
   // The tab the user picked; until then, and whenever it is no longer offered, the first one.
   // The pick is forgotten when the Liked tab a theme leaves out goes away with its last deal
   const [pickedTab, setPickedTab] = useState<StoreTab | null>(null);
-  const [sort, setSort] = useState<Sort>("discount");
+  const [sort, setSort] = useState<DealSort>("featured");
+  /** What is in the search box; `searched`, what the stores were asked, a moment after typing stops. */
+  const [typed, setTyped] = useState("");
+  const [searched, setSearched] = useState("");
+  const [minDiscount, setMinDiscount] = useState<number | null>(null);
+  const [maxPrice, setMaxPrice] = useState<number | null>(null);
+  /** What Steam said of the liked Steam deals not among the pages read; `deals` null while asked. */
+  const [likedLookup, setLikedLookup] = useState<{ key: string; deals: Deal[] | null; failed: boolean } | null>(null);
+  /** The end of the list, and whether it is in view (or nearly). */
+  const [listEnd, setListEnd] = useState<HTMLElement | null>(null);
+  const [atEnd, setAtEnd] = useState(false);
 
-  // Only the answer to the latest request counts: a slower response from an earlier language
-  // must not overwrite deals and genre picks fetched for the current one
-  const latest = useRef(0);
+  useEffect(() => {
+    const pause = window.setTimeout(() => setSearched(typed), SEARCH_PAUSE_MS);
+    return () => window.clearTimeout(pause);
+  }, [typed]);
+
+  const hiddenStoresKey = store.hiddenStores.join("|");
+  const shownStores = useMemo(
+    () => DEAL_STORES.filter((name) => !store.hiddenStores.includes(name)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hiddenStoresKey]
+  );
+  // The Home page shows the stores' first pages, as they list them
+  const queryText = compact ? "" : searched;
+  const querySort: DealSort = compact ? "featured" : sort;
+  const queryPrice = compact ? null : maxPrice;
+  /** What each store is asked, and what its pages depend on. */
+  const asked = useMemo(() => {
+    const query: DealQuery = { text: queryText, sort: querySort, maxPrice: queryPrice };
+    return new Map(shownStores.map((name) => [name, { query: storeQuery(name, query), key: pagesKey(lang, name, query) }]));
+  }, [shownStores, lang, queryText, querySort, queryPrice]);
+  const filters: DealFilters = useMemo(
+    () => (compact ? NO_FILTERS : { words: searchWords(searched), minDiscount, maxPrice }),
+    [compact, searched, minDiscount, maxPrice]
+  );
+  const hiddenDeals = useMemo(() => new Set(store.hiddenDeals), [store.hiddenDeals]);
+  /** A deal makes it to the screen: not hidden, not over, and it passes the filters. */
+  const isShown = useCallback(
+    (deal: Deal) =>
+      !hiddenDeals.has(deal.id) &&
+      (deal.upcoming || deal.endsAt === null || deal.endsAt > Date.now()) &&
+      passesFilters(deal, filters),
+    [hiddenDeals, filters]
+  );
+
+  // Read in callbacks that outlive a render
+  const pagesNow = useRef(pages);
+  pagesNow.current = pages;
+  const isShownNow = useRef(isShown);
+  isShownNow.current = isShown;
+  /** Only the answer to a store's latest request counts. */
+  const tickets = useRef(new Map<DealStore, number>());
+
+  /** Reads a page of a store: the first one starts its list again, a later one adds to it. */
   const load = useCallback(
-    async (forceRefresh: boolean) => {
-      const mine = (latest.current += 1);
-      setIsLoading(true);
-      setFailed(false);
+    async (name: DealStore, page: number, forceRefresh = false) => {
+      const target = asked.get(name);
+      if (!target) return;
+      const ticket = (tickets.current.get(name) ?? 0) + 1;
+      tickets.current.set(name, ticket);
+      setPages((current) => {
+        // Read again, a store's list stays until the answer takes its place
+        const known = current[name];
+        const base = !known || known.key !== target.key ? noPages(target.key) : known;
+        return { ...current, [name]: { ...base, status: "loading" } };
+      });
       try {
-        const answer = await fetchDeals(
-          detectCountry(lang),
-          forceRefresh,
-          `${lang}|${store.hiddenStores.join("|")}`
-        );
-        if (mine === latest.current) setReport(answer);
+        const answer = await fetchDealsPage(name, page, target.query, country, forceRefresh, `${lang}|${hiddenStoresKey}`);
+        if (tickets.current.get(name) !== ticket) return;
+        setPages((current) => {
+          const known = current[name];
+          const base = known && known.key === target.key ? known : noPages(target.key);
+          return { ...current, [name]: withPage(base, answer, isShownNow.current) };
+        });
       } catch {
-        if (mine === latest.current) setFailed(true);
-      } finally {
-        if (mine === latest.current) setIsLoading(false);
+        if (tickets.current.get(name) !== ticket) return;
+        setPages((current) => {
+          const known = current[name];
+          return known ? { ...current, [name]: { ...known, status: "failed" } } : current;
+        });
       }
     },
-    // A store shown again is asked afresh: the backend does not ask the ones left out
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [lang, store.hiddenStores.join("|")]
+    [asked, country, lang, hiddenStoresKey]
   );
-  useEffect(() => {
-    void load(false);
-  }, [load]);
 
-  const shownStores = DEAL_STORES.filter((name) => !store.hiddenStores.includes(name));
+  // Each store shown is read for what it is asked: at first, and again when the search, the
+  // order, the price or the language change. A store left out is forgotten, and read afresh
+  // if it is shown again
+  useEffect(() => {
+    setPages((current) => {
+      const kept = Object.fromEntries(Object.entries(current).filter(([name]) => asked.has(name as DealStore)));
+      return Object.keys(kept).length === Object.keys(current).length ? current : kept;
+    });
+    for (const [name, target] of asked) {
+      if (pagesNow.current[name]?.key !== target.key) void load(name, 1);
+    }
+  }, [asked, load]);
+
+  const refresh = () => {
+    setLikedLookup(null);
+    for (const name of asked.keys()) void load(name, 1, true);
+  };
+
+  // What the page works on: the stores the user keeps, less the deals they hid or that ended
+  const read = useMemo(() => shownStores.flatMap((name) => pages[name]?.deals ?? []), [pages, shownStores]);
+  const deals = useMemo(() => {
+    const now = Date.now();
+    return read.filter((deal) => !hiddenDeals.has(deal.id) && (deal.upcoming || deal.endsAt === null || deal.endsAt > now));
+  }, [read, hiddenDeals]);
+  const picks = useMemo(() => storePicks(deals, games, ownedSteamAppIds), [deals, games, ownedSteamAppIds]);
   const likedIds = useMemo(() => new Set(store.liked.map((deal) => deal.id)), [store.liked]);
-  // The Liked tab a theme leaves out goes away with the last liked deal: the pick goes with it,
-  // or the next deal liked from another tab would bring the user back here
+
+  // The tabs the theme lists, in its order. A store the user hid has no tab, whatever the theme says
+  const shownIn = (name: DealStore) => deals.filter((deal) => deal.store === name && passesFilters(deal, filters)).length;
+  const counts = new Map(shownStores.map((name) => [name, storeCount(name, pages[name], shownIn(name), filters)]));
+  const allCount = addCounts([...counts.values()]);
+  const countLabel = (count: TabCount) => `${number(count.value)}${count.more ? "+" : ""}`;
+  const themed: [StoreTab, string, string][] = theme.tabs.flatMap((name): [StoreTab, string, string][] => {
+    switch (name) {
+      case "all":
+        return [[name, t("store.all"), countLabel(allCount)]];
+      case "picks":
+        return [[name, t("store.picks"), number(picks.alike.length + picks.different.length)]];
+      case "liked":
+        return [[name, t("store.liked"), number(store.liked.length)]];
+      default: {
+        const count = counts.get(name);
+        return count ? [[name, storeLabel(name, t), countLabel(count)]] : [];
+      }
+    }
+  });
+  // The deals the user likes are theirs: while there are any, their tab is there, last,
+  // also under a theme that leaves it out. It is the one place that lists them, where one
+  // can be taken off the list, and what the alert about deals ending leads to
+  const tabs: [StoreTab, string, string][] =
+    theme.tabs.includes("liked") || store.liked.length === 0
+      ? themed
+      : [...themed, ["liked", t("store.liked"), number(store.liked.length)]];
+  // `null` when the theme lists only stores and the user hid every one of them
+  const tab: StoreTab | null = compact ? null : tabs.some(([name]) => name === pickedTab) ? pickedTab : (tabs[0]?.[0] ?? null);
   const likedTabGone = pickedTab === "liked" && store.liked.length === 0 && !theme.tabs.includes("liked");
   useEffect(() => {
     if (likedTabGone) setPickedTab(null);
   }, [likedTabGone]);
-  // What the page works on: the stores the user keeps, less the deals they hid or that ended
-  const deals = useMemo(() => {
-    const hidden = new Set(store.hiddenDeals);
-    const now = Date.now();
-    return (report?.deals ?? []).filter(
-      (deal) =>
-        shownStores.includes(deal.store) &&
-        !hidden.has(deal.id) &&
-        (deal.upcoming || deal.endsAt === null || deal.endsAt > now)
-    );
-    // `shownStores` is derived from `store.hiddenStores`
+  /** The tab lists deals of the stores: all of them, or one. */
+  const listTab = tab !== null && tab !== "liked" && tab !== "picks";
+  /** The stores read a page at a time whose list the tab shows: where the end of the list reads more. */
+  const tabStores: DealStore[] = !listTab
+    ? []
+    : tab === "all"
+      ? shownStores.filter(isPaged)
+      : isPaged(tab)
+        ? [tab]
+        : [];
+
+  // The end of the list: in view, or nearly, the next pages are read
+  useEffect(() => {
+    if (!listEnd) {
+      setAtEnd(false);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => setAtEnd(entry.isIntersecting), {
+      root: listEnd.closest(".scroll-area"),
+      rootMargin: `0px 0px ${NEAR_END_PX}px 0px`,
+    });
+    observer.observe(listEnd);
+    return () => observer.disconnect();
+  }, [listEnd]);
+  const byItself = tabStores.filter((name) => loadsByItself(pages[name]));
+  // A page read that leaves the end in view is followed by the next one
+  const byItselfKey = byItself.map((name) => `${name}:${pages[name]?.page}`).join("|");
+  useEffect(() => {
+    // The observer may not have seen yet that the page just read pushed the end out of view
+    if (!atEnd || !listEnd || !nearEnd(listEnd)) return;
+    for (const name of byItself) void load(name, (pagesNow.current[name]?.page ?? 0) + 1);
+    // `byItself` is what `byItselfKey` says
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [report, store.hiddenDeals, store.hiddenStores]);
-  const picks = useMemo(() => storePicks(deals, games, ownedSteamAppIds), [deals, games, ownedSteamAppIds]);
+  }, [atEnd, byItselfKey, listEnd, load]);
+  const loadMore = () => {
+    for (const name of tabStores.filter((name) => canLoadMore(pages[name]))) {
+      setPages((current) => {
+        const known = current[name];
+        return known ? { ...current, [name]: { ...known, idleLoads: 0 } } : current;
+      });
+      void load(name, (pages[name]?.page ?? 0) + 1);
+    }
+  };
+
+  // The liked deals as the stores list them now. A liked Steam deal not among the pages read
+  // is asked of Steam; for GOG's, that cannot be done, and they are listed as not read
+  const readById = useMemo(() => new Map(read.map((deal) => [deal.id, deal])), [read]);
+  const lookupKey = store.liked
+    .filter((entry) => entry.store === "steam" && !readById.has(entry.id))
+    .map((entry) => entry.id.slice("steam:".length))
+    .sort()
+    .join(",");
+  const steamShown = shownStores.includes("steam");
+  useEffect(() => {
+    if (tab !== "liked" || lookupKey === "" || !steamShown || likedLookup?.key === lookupKey) return;
+    setLikedLookup({ key: lookupKey, deals: null, failed: false });
+    const settle = (deals: Deal[], failed: boolean) =>
+      setLikedLookup((current) => (current?.key === lookupKey ? { key: lookupKey, deals, failed } : current));
+    fetchSteamDeals(lookupKey.split(","), country).then(
+      (found) => settle(found, false),
+      () => settle([], true)
+    );
+  }, [tab, lookupKey, steamShown, likedLookup?.key, country]);
 
   const openDeal = async (deal: { url: string }) => {
     try {
@@ -505,50 +710,80 @@ export function StoreView({
   const endingSoon = likedEndingSoon(store.liked, now);
   const running = deals.filter((deal) => !deal.upcoming);
   const best = running.reduce<Deal | null>((top, deal) => (top === null || deal.discountPercent > top.discountPercent ? deal : top), null);
-  const sorted = (list: Deal[]) =>
-    [...list].sort((a, b) => {
-      // What has not started yet comes after what can be had now, whatever the order
-      if (a.upcoming !== b.upcoming) return a.upcoming ? 1 : -1;
-      switch (sort) {
-        case "price":
-          return a.finalPrice - b.finalPrice || a.title.localeCompare(b.title);
-        case "ending":
-          return (a.endsAt ?? Number.MAX_SAFE_INTEGER) - (b.endsAt ?? Number.MAX_SAFE_INTEGER) || a.title.localeCompare(b.title);
-        case "title":
-          return a.title.localeCompare(b.title);
-        default:
-          return b.discountPercent - a.discountPercent || a.title.localeCompare(b.title);
-      }
-    });
-  // The tabs the theme lists, in its order. A store the user hid has no tab, whatever the
-  // theme says
-  const themed: [StoreTab, string, number][] = theme.tabs.flatMap((name): [StoreTab, string, number][] => {
-    switch (name) {
-      case "all":
-        return [[name, t("store.all"), deals.length]];
-      case "picks":
-        return [[name, t("store.picks"), picks.alike.length + picks.different.length]];
-      case "liked":
-        return [[name, t("store.liked"), store.liked.length]];
-      default:
-        return shownStores.includes(name)
-          ? [[name, storeLabel(name, t), deals.filter((deal) => deal.store === name).length]]
-          : [];
-    }
+  const statusOf = (name: DealStore) => pages[name]?.status;
+  const isLoading = shownStores.some((name) => statusOf(name) === "loading");
+  const failedStores = shownStores.filter((name) => statusOf(name) === "failed");
+  const offline = deals.length === 0 && failedStores.length > 0 && !isLoading;
+  const fetchedTimes = shownStores.flatMap((name) => (pages[name]?.page ? [pages[name]?.fetchedAt ?? 0] : [])).filter((time) => time > 0);
+  const fetchedAt = fetchedTimes.length > 0 ? Math.min(...fetchedTimes) : null;
+  const retryFailed = () => {
+    for (const name of failedStores) void load(name, (pages[name]?.page ?? 0) + 1);
+  };
+
+  // The deals of a list tab, filtered and in order
+  const listed = !listTab ? [] : tab === "all" ? deals : deals.filter((deal) => deal.store === tab);
+  const ordered = sortDeals(listed.filter((deal) => passesFilters(deal, filters)), sort, filters.words);
+  const tabCount = tab === "all" ? allCount : listTab ? (counts.get(tab) ?? { value: 0, more: false }) : allCount;
+  const tabLoading = listTab && (tab === "all" ? shownStores : [tab]).some((name) => statusOf(name) === "loading");
+  /** A store's tab with nothing of it, because it did not answer. */
+  const tabFailed = listTab && tab !== "all" && statusOf(tab) === "failed" && listed.length === 0;
+  const loadingMore = tabStores.some((name) => statusOf(name) === "loading" && (pages[name]?.page ?? 0) >= 1);
+  const stalled = tabStores.some((name) => canLoadMore(pages[name]) && !loadsByItself(pages[name]));
+  const capped = tabStores.some((name) => {
+    const known = pages[name];
+    return known !== undefined && known.page >= MAX_PAGE && (known.total ?? 0) > known.deals.length;
   });
-  // The deals the user likes are theirs: while there are any, their tab is there, last,
-  // also under a theme that leaves it out. It is the one place that lists them, where one
-  // can be taken off the list, and what the alert about deals ending leads to
-  const tabs: [StoreTab, string, number][] =
-    theme.tabs.includes("liked") || store.liked.length === 0
-      ? themed
-      : [...themed, ["liked", t("store.liked"), store.liked.length]];
-  // `null` when the theme lists only stores and the user hid every one of them
-  const tab: StoreTab | null = tabs.some(([name]) => name === pickedTab) ? pickedTab : (tabs[0]?.[0] ?? null);
-  // The liked deals as the stores list them now; the ones no longer listed, as remembered
-  const likedNow = store.liked.map((entry) => ({ entry, deal: (report?.deals ?? []).find((deal) => deal.id === entry.id) ?? null }));
-  const offline = failed || (report !== null && report.deals.length === 0 && report.failedStores.length > 0);
-  const listed = tab === "all" ? deals : deals.filter((deal) => deal.store === tab);
+  const narrowed = searched.trim() !== "" || minDiscount !== null || maxPrice !== null;
+  // The currency of the prices the filter speaks of: Steam's and GOG's, the country's
+  const currency = deals.find((deal) => isPaged(deal.store))?.currency ?? deals[0]?.currency ?? "EUR";
+  const priceLimit = (amount: number) => {
+    try {
+      return new Intl.NumberFormat(lang, { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
+    } catch {
+      return `${amount} ${currency}`;
+    }
+  };
+  const control =
+    "rounded-lg border border-oled-border bg-oled-bg px-2.5 py-1 text-xs text-zinc-200 focus:border-accent/60 focus:outline-none";
+  const clearSearch = () => {
+    setTyped("");
+    setSearched("");
+  };
+
+  const lookedUp = new Map((likedLookup?.key === lookupKey ? (likedLookup.deals ?? []) : []).map((deal) => [deal.id, deal]));
+  const steamAnswered = likedLookup?.key === lookupKey && likedLookup.deals !== null && !likedLookup.failed;
+  const likedNow: LikedNow[] = store.liked.map((entry) => {
+    const deal = readById.get(entry.id) ?? lookedUp.get(entry.id) ?? null;
+    if (deal) return { entry, deal, state: "listed" };
+    // That an offer is over can be said where the store's whole list was read, or Steam was asked
+    const whole = !isPaged(entry.store) && statusOf(entry.store) === "idle" && (pages[entry.store]?.page ?? 0) >= 1;
+    const gone = entry.store === "steam" ? steamAnswered || lookupKey === "" : whole;
+    return { entry, deal: null, state: gone ? "gone" : "unknown" };
+  });
+  const likedList = (id: string, heading: MessageKey, state: LikedNow["state"]) =>
+    likedNow.some((liked) => liked.state === state) && (
+      <section id={id} className="space-y-2">
+        <h2 className="micro-label">{t(heading)}</h2>
+        <ul className="space-y-1">
+          {likedNow
+            .filter((liked) => liked.state === state)
+            .map(({ entry }) => (
+              <li key={entry.id} className="flex items-center justify-between gap-3 rounded-lg border border-oled-border bg-oled-surface/50 px-3.5 py-2 text-xs">
+                <button type="button" onClick={() => void openDeal(entry)} className="min-w-0 truncate text-left text-zinc-200 underline-offset-2 hover:underline">
+                  {entry.title} <span className="text-zinc-500">· {storeLabel(entry.store, t)}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeStore({ ...store, liked: store.liked.filter((liked) => liked.id !== entry.id) })}
+                  className="shrink-0 text-2xs text-zinc-400 underline-offset-2 hover:text-zinc-100 hover:underline"
+                >
+                  {t("store.forget")}
+                </button>
+              </li>
+            ))}
+        </ul>
+      </section>
+    );
 
   return (
     <div className="store-page space-y-5" data-store-layout={layout}>
@@ -560,8 +795,8 @@ export function StoreView({
           <p className="mt-0.5 text-xs text-zinc-400">{t("store.subtitle")}</p>
         </div>
         <div className="flex items-center gap-2.5">
-          {report && !isLoading && report.deals.length > 0 && (
-            <span className="text-2xs text-zinc-500">{t("deals.updated", { time: relativePast(report.fetchedAt) })}</span>
+          {fetchedAt !== null && !isLoading && deals.length > 0 && (
+            <span className="text-2xs text-zinc-500">{t("deals.updated", { time: relativePast(fetchedAt) })}</span>
           )}
           <button
             id="store-settings-button"
@@ -575,7 +810,7 @@ export function StoreView({
           <button
             id="refresh-store-button"
             type="button"
-            onClick={() => void load(true)}
+            onClick={refresh}
             disabled={isLoading}
             className="inline-flex items-center gap-1.5 rounded-lg border border-oled-border bg-oled-surface px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-700 hover:bg-oled-elevated disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -629,13 +864,17 @@ export function StoreView({
         </div>
       )}
 
-      {report && report.failedStores.length > 0 && report.deals.length > 0 && (
-        <p role="status" className="text-2xs text-amber-200">
-          {t("deals.failedStores", { stores: report.failedStores.map((name) => storeLabel(name, t)).join(", ") })}
+      {/* A store that does not answer is said, and can be asked again; the others stay */}
+      {failedStores.length > 0 && !offline && (
+        <p id="store-failed" role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-amber-200">
+          <span>{t("deals.failedStores", { stores: failedStores.map((name) => storeLabel(name, t)).join(", ") })}</span>
+          <button type="button" id="store-retry" onClick={retryFailed} className="font-medium underline underline-offset-2 hover:text-amber-50">
+            {t("store.retry")}
+          </button>
         </p>
       )}
 
-      {isLoading && deals.length === 0 ? (
+      {isLoading && deals.length === 0 && !narrowed ? (
         <div className="flex flex-col items-center justify-center py-24 text-center">
           <div className="mb-3 h-6 w-6 animate-spin rounded-full border-2 border-oled-border border-t-accent" />
           <p className="text-sm text-zinc-300">{t("deals.loading")}</p>
@@ -651,29 +890,8 @@ export function StoreView({
             {likedNow.some(({ deal }) => deal !== null) && (
               <Deals layout={layout}>{likedNow.flatMap(({ deal }) => (deal ? [deal] : [])).map(tile)}</Deals>
             )}
-            {likedNow.some(({ deal }) => deal === null) && (
-              <section id="store-liked-gone" className="space-y-2">
-                <h2 className="micro-label">{t("store.likedGone")}</h2>
-                <ul className="space-y-1">
-                  {likedNow
-                    .filter(({ deal }) => deal === null)
-                    .map(({ entry }) => (
-                      <li key={entry.id} className="flex items-center justify-between gap-3 rounded-lg border border-oled-border bg-oled-surface/50 px-3.5 py-2 text-xs">
-                        <button type="button" onClick={() => void openDeal(entry)} className="min-w-0 truncate text-left text-zinc-200 underline-offset-2 hover:underline">
-                          {entry.title} <span className="text-zinc-500">· {storeLabel(entry.store, t)}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onChangeStore({ ...store, liked: store.liked.filter((liked) => liked.id !== entry.id) })}
-                          className="shrink-0 text-2xs text-zinc-400 underline-offset-2 hover:text-zinc-100 hover:underline"
-                        >
-                          {t("store.forget")}
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              </section>
-            )}
+            {likedList("store-liked-gone", "store.likedGone", "gone")}
+            {likedList("store-liked-unknown", "store.likedUnknown", "unknown")}
           </div>
         )
       ) : tab === "picks" ? (
@@ -704,16 +922,16 @@ export function StoreView({
             <p className="text-2xs leading-relaxed text-zinc-500">{t("store.picksHow")}</p>
           </div>
         )
-      ) : listed.length === 0 ? (
+      ) : !listTab || shownStores.length === 0 || (offline && !narrowed) ? (
         <div id="store-empty" className="rounded-xl border border-oled-border bg-oled-surface/60 px-6 py-14 text-center">
           {offline && <WifiOff className="mx-auto mb-3 h-7 w-7 text-zinc-500" />}
-          <p className="text-sm text-zinc-300">{t(offline ? "deals.offline" : shownStores.length === 0 ? "store.noStores" : tab === null ? "store.noTabs" : "deals.empty")}</p>
+          <p className="text-sm text-zinc-300">{t(offline ? "deals.offline" : shownStores.length === 0 ? "store.noStores" : "store.noTabs")}</p>
         </div>
       ) : (
         <>
-          {tab === "all" && theme.figures && (
+          {tab === "all" && theme.figures && deals.length > 0 && (
             <div id="store-figures" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Figure id="store-count" label={t("store.figureDeals")} value={number(running.length)} note={shownStores.map((name) => storeLabel(name, t)).join(" · ")} />
+              <Figure id="store-count" label={t("store.figureDeals")} value={countLabel(allCount)} note={shownStores.map((name) => storeLabel(name, t)).join(" · ")} />
               <Figure id="store-free" label={t("store.figureFree")} value={number(running.filter((deal) => deal.finalPrice === 0).length)} />
               <Figure id="store-best" label={t("store.figureBest")} value={best ? `-${best.discountPercent}%` : "—"} note={best?.title} />
               <Figure
@@ -729,16 +947,74 @@ export function StoreView({
               {t("store.othersNote")}
             </p>
           )}
-          <div className="flex items-center justify-end gap-2">
-            <label htmlFor="store-sort" className="text-2xs text-zinc-500">
+
+          {/* Search, filters and order: the words, the price and the order go to Steam and GOG */}
+          <div id="store-toolbar" className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[12rem] flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                id="store-search"
+                type="search"
+                value={typed}
+                maxLength={80}
+                onChange={(event) => setTyped(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") setSearched(typed);
+                  if (event.key === "Escape" && typed !== "") {
+                    event.stopPropagation();
+                    clearSearch();
+                  }
+                }}
+                placeholder={t("store.search")}
+                aria-label={t("store.search")}
+                title={t("store.searchNote")}
+                className="w-full rounded-lg border border-oled-border bg-oled-bg py-1.5 pl-8 pr-8 text-xs text-zinc-200 placeholder:text-zinc-500 focus:border-accent/60 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+              />
+              {typed !== "" && (
+                <button
+                  type="button"
+                  id="store-search-clear"
+                  onClick={clearSearch}
+                  aria-label={t("store.clearSearch")}
+                  title={t("store.clearSearch")}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 transition-colors hover:text-zinc-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <select
+              id="store-min-discount"
+              aria-label={t("store.minDiscount")}
+              value={minDiscount ?? ""}
+              onChange={(event) => setMinDiscount(event.target.value === "" ? null : Number(event.target.value))}
+              className={control}
+            >
+              <option value="">{t("store.anyDiscount")}</option>
+              {MIN_DISCOUNTS.map((percent) => (
+                <option key={percent} value={percent}>
+                  {t("store.discountAtLeast", { percent })}
+                </option>
+              ))}
+            </select>
+            <select
+              id="store-max-price"
+              aria-label={t("store.maxPrice")}
+              value={maxPrice ?? ""}
+              onChange={(event) => setMaxPrice(event.target.value === "" ? null : Number(event.target.value))}
+              className={control}
+            >
+              <option value="">{t("store.anyPrice")}</option>
+              {MAX_PRICES.map((price) => (
+                <option key={price} value={price}>
+                  {t("store.priceUpTo", { price: priceLimit(price) })}
+                </option>
+              ))}
+            </select>
+            <label htmlFor="store-sort" className="ml-auto text-2xs text-zinc-500">
               {t("store.sort")}
             </label>
-            <select
-              id="store-sort"
-              value={sort}
-              onChange={(event) => setSort(event.target.value as Sort)}
-              className="rounded-lg border border-oled-border bg-oled-bg px-2.5 py-1 text-xs text-zinc-200 focus:border-accent/60 focus:outline-none"
-            >
+            <select id="store-sort" value={sort} onChange={(event) => setSort(event.target.value as DealSort)} className={control}>
               {SORTS.map(([name, label]) => (
                 <option key={name} value={name}>
                   {t(label)}
@@ -746,7 +1022,47 @@ export function StoreView({
               ))}
             </select>
           </div>
-          <Deals layout={layout}>{sorted(listed).map(tile)}</Deals>
+
+          {ordered.length > 0 ? (
+            <Deals layout={layout}>{ordered.map(tile)}</Deals>
+          ) : tabLoading ? (
+            <div className="flex flex-col items-center justify-center py-16 text-center">
+              <div className="mb-3 h-6 w-6 animate-spin rounded-full border-2 border-oled-border border-t-accent" />
+              <p className="text-sm text-zinc-300">{t("deals.loading")}</p>
+            </div>
+          ) : (
+            <div id="store-empty" className="rounded-xl border border-oled-border bg-oled-surface/60 px-6 py-14 text-center">
+              {tabFailed && <WifiOff className="mx-auto mb-3 h-7 w-7 text-zinc-500" />}
+              <p className="text-sm text-zinc-300">{t(tabFailed ? "deals.offline" : narrowed ? "store.noMatches" : "deals.empty")}</p>
+            </div>
+          )}
+
+          {/* The end of the list: coming into view, it reads the next pages */}
+          <div ref={setListEnd} aria-hidden="true" className="h-px" />
+          {loadingMore && (
+            <p id="store-loading-more" role="status" className="flex items-center justify-center gap-2 text-2xs text-zinc-500">
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-oled-border border-t-accent" />
+              {t("store.loadingMore")}
+            </p>
+          )}
+          {!loadingMore && stalled && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                id="store-load-more"
+                onClick={loadMore}
+                className="rounded-lg border border-oled-border bg-oled-surface px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-oled-elevated"
+              >
+                {t("store.loadMore")}
+              </button>
+            </div>
+          )}
+          {ordered.length > 0 && (
+            <p id="store-shown" className="text-center text-2xs text-zinc-500">
+              {t("store.shownOf", { shown: number(ordered.length), total: countLabel(tabCount) })}
+              {capped && ` · ${t("store.refine")}`}
+            </p>
+          )}
         </>
       )}
 

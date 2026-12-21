@@ -1,14 +1,33 @@
 //! Current discounts from the public, key-less endpoints of Steam, the Epic Games Store and GOG,
 //! and, for the other shops (Humble, Fanatical, GreenManGaming…), from CheapShark's public list.
 //!
-//! Nothing about the user is sent to any of them: a language and a country for the prices,
-//! nothing at all to CheapShark. A store the user left out in Settings is not asked.
+//! Steam and GOG are read a page at a time, as the user scrolls: their discounts run into the
+//! thousands. Steam's store search lists a page of discounted games, and its store service then
+//! says their prices, discounts, end dates, pictures and genres; GOG's catalog says it all at
+//! once. Epic (its free games) and CheapShark are read whole, as before.
+//!
+//! What reaches the stores: a language and a country for the prices, and, for Steam and GOG,
+//! what the user types in the Store page's search. Nothing at all goes to CheapShark. A store
+//! the user left out in Settings is not asked. Requests to one site are spaced out, and a store
+//! that is busy or does not answer is asked again a couple of times before it is reported.
+
+mod cache;
+mod net;
+
+pub use cache::{DealPageCache, PageKey};
+pub use net::FetchError;
+use net::{Pacer, Retries};
 
 use crate::i18n::Lang;
+use crate::metadata::{
+    decode_basic_html_entities, percent_encode_path_segment, steam_genres_of_item, DEFAULT_STEAM_API_BASE_URL,
+    DEFAULT_STEAM_ASSETS_BASE_URL, MAX_GAME_TAGS,
+};
 use crate::models::now_timestamp_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const DEFAULT_STEAM_STORE_BASE_URL: &str = "https://store.steampowered.com";
@@ -22,8 +41,18 @@ const CHEAPSHARK_DEALS_LIMIT: usize = 60;
 /// CheapShark's numbers for Steam, GOG and Epic, which Kanso asks itself.
 const CHEAPSHARK_OWN_STORES: [&str; 3] = ["1", "7", "25"];
 
-/// How many GOG discounts to list (its catalog has thousands at any time).
-const GOG_DEALS_LIMIT: usize = 24;
+/// Games in a page of Steam's search: as many as its store service describes in one request.
+pub const STEAM_PAGE_SIZE: u32 = 50;
+/// Games in a page of GOG's catalog, as its own site shows them.
+pub const GOG_PAGE_SIZE: u32 = 48;
+/// The deepest page asked for (some five thousand deals): past it, a narrower search is the way.
+pub const MAX_PAGE: u32 = 100;
+/// Steam's search category for games (not their DLC, soundtracks or software).
+const STEAM_GAMES_CATEGORY: &str = "998";
+/// The longest search sent to a store.
+const QUERY_TEXT_MAX_CHARS: usize = 80;
+/// The highest "up to" price a search can ask for, in whole units of the currency.
+const MAX_PRICE_LIMIT: u32 = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -46,6 +75,12 @@ impl DealStore {
             DealStore::Gog => "gog",
             DealStore::Others => "others",
         }
+    }
+
+    /// The store is read a page at a time, and searched and sorted by the store itself.
+    /// The others are read whole, in one page, whatever the search.
+    pub fn is_paged(self) -> bool {
+        matches!(self, DealStore::Steam | DealStore::Gog)
     }
 }
 
@@ -84,22 +119,109 @@ pub struct Deal {
     pub genres: Vec<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// The order a store is asked to list its deals in. Steam cannot list them by discount or by
+/// end date: for those it is asked in its own order, and the page sorts what it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DealSort {
+    /// The store's own order: what sells, what is trending.
+    #[default]
+    Featured,
+    Discount,
+    /// The cheapest first.
+    Price,
+    Title,
+    /// The soonest to end first.
+    Ending,
+}
+
+/// What the user asked of the paged stores: words in the title, an order, a highest price.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DealQuery {
+    /// Words to look for; empty for every deal.
+    pub text: String,
+    pub sort: DealSort,
+    /// Highest final price, in whole units of the store's currency.
+    pub max_price: Option<u32>,
+}
+
+impl DealQuery {
+    /// The same query as it is sent: one space between words, no control characters, at
+    /// most [`QUERY_TEXT_MAX_CHARS`]; a price of zero is no limit.
+    pub fn normalized(&self) -> DealQuery {
+        let visible: String = self.text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let text: String = visible
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(QUERY_TEXT_MAX_CHARS)
+            .collect();
+        DealQuery {
+            text: text.trim_end().to_string(),
+            sort: self.sort,
+            max_price: self.max_price.filter(|price| *price > 0).map(|price| price.min(MAX_PRICE_LIMIT)),
+        }
+    }
+}
+
+/// One page of a store's deals.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DealsReport {
+pub struct DealsPage {
+    pub store: DealStore,
+    /// From 1.
+    pub page: u32,
     pub deals: Vec<Deal>,
-    /// Stores that could not be reached; the others are still listed.
-    pub failed_stores: Vec<DealStore>,
+    /// The store has more for the same query.
+    pub has_more: bool,
+    /// How many deals the store has for the query: what Steam and GOG say, the length of the
+    /// list for the stores read whole. `None` when the store does not say.
+    pub total: Option<u64>,
     pub fetched_at: u64,
+}
+
+/// What a page of Steam's search lists, before its store service says what each game costs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SteamSearchListing {
+    /// The games of the page, in the search's order, each once.
+    pub appids: Vec<u64>,
+    /// Entries in the page, games or not: what says whether there is more.
+    pub rows: usize,
+    pub total: Option<u64>,
+}
+
+/// The pauses kept between requests to one site, shared by every client: the Home page, the
+/// Store page and the pages asked at the same time all wait their turn together.
+fn shared_pacer() -> Arc<Pacer> {
+    static PACER: OnceLock<Arc<Pacer>> = OnceLock::new();
+    Arc::clone(PACER.get_or_init(|| Arc::new(Pacer::for_stores())))
+}
+
+/// The currency Steam prices a country in, once learnt.
+type Currencies = Arc<Mutex<HashMap<String, String>>>;
+
+fn shared_currencies() -> Currencies {
+    static CURRENCIES: OnceLock<Currencies> = OnceLock::new();
+    Arc::clone(CURRENCIES.get_or_init(Currencies::default))
 }
 
 #[derive(Debug, Clone)]
 pub struct DealsClient {
     steam_store_base_url: String,
+    steam_api_base_url: String,
+    steam_assets_base_url: String,
     epic_base_url: String,
     gog_catalog_base_url: String,
     cheapshark_base_url: String,
     agent: ureq::Agent,
+    pacer: Arc<Pacer>,
+    retries: Retries,
+    steam_currencies: Currencies,
+    /// Steam may be asked about the other shops' games (their genres): not when the user left
+    /// Steam out.
+    ask_steam: bool,
 }
 
 impl Default for DealsClient {
@@ -110,25 +232,43 @@ impl Default for DealsClient {
 
 impl DealsClient {
     pub fn new() -> Self {
-        Self::with_base_urls(
+        let mut client = Self::with_base_urls(
             DEFAULT_STEAM_STORE_BASE_URL,
             DEFAULT_EPIC_BASE_URL,
             DEFAULT_GOG_CATALOG_BASE_URL,
-        )
+        );
+        client.steam_api_base_url = DEFAULT_STEAM_API_BASE_URL.to_string();
+        client.steam_assets_base_url = DEFAULT_STEAM_ASSETS_BASE_URL.to_string();
+        client.pacer = shared_pacer();
+        client.retries = Retries::for_stores();
+        client.steam_currencies = shared_currencies();
+        client
     }
 
+    /// A client for other addresses (tests): Steam's store service and pictures are asked at
+    /// `steam_store` too, nothing waits its turn and a failure is tried once more, at once.
     pub fn with_base_urls(steam_store: &str, epic: &str, gog_catalog: &str) -> Self {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(8))
             .timeout_read(Duration::from_secs(15))
             .user_agent(crate::USER_AGENT)
             .build();
+        let steam_store = steam_store.trim_end_matches('/').to_string();
         Self {
-            steam_store_base_url: steam_store.trim_end_matches('/').to_string(),
+            steam_api_base_url: steam_store.clone(),
+            steam_assets_base_url: format!("{steam_store}/store_item_assets"),
+            steam_store_base_url: steam_store,
             epic_base_url: epic.trim_end_matches('/').to_string(),
             gog_catalog_base_url: gog_catalog.trim_end_matches('/').to_string(),
             cheapshark_base_url: DEFAULT_CHEAPSHARK_BASE_URL.to_string(),
             agent,
+            pacer: Arc::new(Pacer::unpaced()),
+            retries: Retries {
+                backoff: vec![Duration::from_millis(10)],
+                max_retry_after: Duration::from_millis(50),
+            },
+            steam_currencies: Currencies::default(),
+            ask_steam: true,
         }
     }
 
@@ -137,57 +277,193 @@ impl DealsClient {
         self
     }
 
-    /// Fetches every store. `country` is an ISO 3166 code (`IT`, `US`...) that selects the
-    /// regional prices; a store that fails is reported in `failed_stores` without hiding the rest.
-    pub fn fetch_all(&self, lang: Lang, country: &str) -> DealsReport {
-        self.fetch_stores(lang, country, &DealStore::ALL)
+    /// Whether Steam may be asked about the genres of the other shops' games: not when the
+    /// user left Steam out of the Store page.
+    pub fn asking_steam(mut self, allowed: bool) -> Self {
+        self.ask_steam = allowed;
+        self
     }
 
-    /// Fetches the stores named, and only those: a store left out is not contacted.
-    pub fn fetch_stores(&self, lang: Lang, country: &str, stores: &[DealStore]) -> DealsReport {
+    fn get_json(&self, url: &str) -> Result<Value, FetchError> {
+        net::get_json(&self.agent, &self.pacer, &self.retries, url)
+    }
+
+    /// A page of a store's deals, from 1. `country` is an ISO 3166 code (`IT`, `US`...) that
+    /// selects the regional prices. The stores read whole have only a first page, and take
+    /// no query; past [`MAX_PAGE`] there is nothing.
+    pub fn fetch_page(
+        &self,
+        store: DealStore,
+        page: u32,
+        query: &DealQuery,
+        lang: Lang,
+        country: &str,
+    ) -> Result<DealsPage, FetchError> {
         let country = normalize_country(country);
-        let mut report = DealsReport {
-            fetched_at: now_timestamp_ms(),
-            ..Default::default()
-        };
-        for store in DealStore::ALL.into_iter().filter(|store| stores.contains(store)) {
-            let result = match store {
-                DealStore::Epic => self.fetch_epic_free_games(lang, &country),
-                DealStore::Steam => self.fetch_steam_specials(lang, &country),
-                DealStore::Gog => self.fetch_gog_discounts(lang, &country),
-                DealStore::Others => self.fetch_other_shops(),
-            };
-            match result {
-                Ok(deals) => report.deals.extend(deals),
-                Err(_) => report.failed_stores.push(store),
-            }
+        let page = page.max(1);
+        if page > MAX_PAGE || (!store.is_paged() && page > 1) {
+            return Ok(DealsPage {
+                store,
+                page,
+                deals: Vec::new(),
+                has_more: false,
+                total: None,
+                fetched_at: now_timestamp_ms(),
+            });
         }
-        report
+        let query = query.normalized();
+        match store {
+            DealStore::Steam => self.fetch_steam_page(lang, &country, page, &query),
+            DealStore::Gog => self.fetch_gog_page(lang, &country, page, &query),
+            DealStore::Epic => Ok(whole_list(store, self.fetch_epic_free_games(lang, &country)?)),
+            DealStore::Others => Ok(whole_list(store, self.fetch_other_shops(lang, &country)?)),
+        }
     }
 
-    fn get_json(&self, url: &str) -> Result<Value, String> {
-        self.agent
-            .get(url)
-            .set("Accept", "application/json")
-            .call()
-            .map_err(|e| e.to_string())?
-            .into_json()
-            .map_err(|e| e.to_string())
+    /// [`Self::fetch_page`], reusing a page read a short while ago. `force_refresh` reads it
+    /// afresh, and forgets the store's other pages, so that the next ones follow the new first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fetch_page_cached(
+        &self,
+        cache: &DealPageCache,
+        store: DealStore,
+        page: u32,
+        query: &DealQuery,
+        lang: Lang,
+        country: &str,
+        force_refresh: bool,
+    ) -> Result<DealsPage, FetchError> {
+        let key = PageKey {
+            store,
+            page: page.max(1),
+            // A store read whole is the same whatever the search
+            query: if store.is_paged() { query.normalized() } else { DealQuery::default() },
+            lang,
+            country: normalize_country(country),
+        };
+        if force_refresh {
+            cache.forget_store(store);
+        } else if let Some(cached) = cache.get(&key, now_timestamp_ms()) {
+            return Ok(cached);
+        }
+        let fetched = self.fetch_page(store, key.page, &key.query, lang, &key.country)?;
+        cache.put(key, fetched.clone(), now_timestamp_ms());
+        Ok(fetched)
     }
 
-    /// Steam "Specials", plus the discounted entries of its top sellers and new releases.
-    pub fn fetch_steam_specials(&self, lang: Lang, country: &str) -> Result<Vec<Deal>, String> {
-        let url = format!(
-            "{}/api/featuredcategories?l={}&cc={}",
+    /// A page of Steam's discounted games: its store search for the games on special, then
+    /// its store service for what each one costs now, until when, what it looks like and its
+    /// genres. Two requests to two sites, plus one, once a session, for the currency.
+    pub fn fetch_steam_page(&self, lang: Lang, country: &str, page: u32, query: &DealQuery) -> Result<DealsPage, FetchError> {
+        let start = (page.max(1) - 1) * STEAM_PAGE_SIZE;
+        let mut url = format!(
+            "{}/search/results/?specials=1&infinite=1&category1={STEAM_GAMES_CATEGORY}&start={start}\
+             &count={STEAM_PAGE_SIZE}&cc={country}&l={}",
             self.steam_store_base_url,
-            lang.steam_language(),
-            country
+            lang.steam_language()
         );
-        Ok(parse_steam_featured(&self.get_json(&url)?))
+        if !query.text.is_empty() {
+            url.push_str(&format!("&term={}", percent_encode_path_segment(&query.text)));
+        }
+        if let Some(price) = query.max_price {
+            url.push_str(&format!("&maxprice={price}"));
+        }
+        match query.sort {
+            DealSort::Price => url.push_str("&sort_by=Price_ASC"),
+            DealSort::Title => url.push_str("&sort_by=Name_ASC"),
+            // Steam has no order by discount or by end: its own order, sorted on the page
+            DealSort::Featured | DealSort::Discount | DealSort::Ending => {}
+        }
+        let listing = parse_steam_search_results(&self.get_json(&url)?)
+            .ok_or_else(|| FetchError::BadAnswer("Steam's search answered without its list".into()))?;
+        let deals = if listing.appids.is_empty() {
+            Vec::new()
+        } else {
+            let items = self.steam_store_items(&listing.appids, lang, country)?;
+            let currency = self.steam_currency(lang, country);
+            steam_deals_in_order(&items, &listing.appids, &currency, lang, &self.steam_assets_base_url)
+        };
+        let has_more = page < MAX_PAGE
+            && listing.rows > 0
+            && match listing.total {
+                Some(total) => u64::from(start) + (listing.rows as u64) < total,
+                None => listing.rows >= STEAM_PAGE_SIZE as usize,
+            };
+        Ok(DealsPage {
+            store: DealStore::Steam,
+            page,
+            deals,
+            has_more,
+            total: listing.total,
+            fetched_at: now_timestamp_ms(),
+        })
+    }
+
+    /// What some Steam games are on offer at now (the liked ones not among the pages read):
+    /// those no longer discounted are left out.
+    pub fn fetch_steam_deals(&self, appids: &[u64], lang: Lang, country: &str) -> Result<Vec<Deal>, FetchError> {
+        let country = normalize_country(country);
+        let mut seen = HashSet::new();
+        let appids: Vec<u64> = appids.iter().copied().filter(|id| *id > 0 && seen.insert(*id)).take(100).collect();
+        if appids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let items = self.steam_store_items(&appids, lang, &country)?;
+        let currency = self.steam_currency(lang, &country);
+        Ok(steam_deals_in_order(&items, &appids, &currency, lang, &self.steam_assets_base_url))
+    }
+
+    /// Steam's store service on some apps, fifty a request: price, discount, pictures, tags.
+    fn steam_store_items(&self, appids: &[u64], lang: Lang, country: &str) -> Result<Vec<Value>, FetchError> {
+        let mut items = Vec::with_capacity(appids.len());
+        for batch in appids.chunks(STEAM_PAGE_SIZE as usize) {
+            let input = serde_json::json!({
+                "ids": batch.iter().map(|appid| serde_json::json!({ "appid": appid })).collect::<Vec<_>>(),
+                "context": { "language": lang.steam_language(), "country_code": country },
+                "data_request": { "include_assets": true, "include_tag_count": MAX_GAME_TAGS },
+            });
+            let url = format!(
+                "{}/IStoreBrowseService/GetItems/v1/?input_json={}",
+                self.steam_api_base_url,
+                percent_encode_path_segment(&input.to_string())
+            );
+            let root = self.get_json(&url)?;
+            let answered = root
+                .pointer("/response/store_items")
+                .and_then(Value::as_array)
+                .ok_or_else(|| FetchError::BadAnswer("Steam's store service answered without its items".into()))?;
+            items.extend(answered.iter().cloned());
+        }
+        Ok(items)
+    }
+
+    /// The currency Steam prices `country` in. Its store service gives prices without saying
+    /// in what: its featured lists say it, and are asked once a session for each country.
+    /// Without them, the currency the country most likely has.
+    fn steam_currency(&self, lang: Lang, country: &str) -> String {
+        if let Some(known) = self.steam_currencies.lock().unwrap_or_else(|p| p.into_inner()).get(country) {
+            return known.clone();
+        }
+        let url = format!(
+            "{}/api/featuredcategories?l={}&cc={country}",
+            self.steam_store_base_url,
+            lang.steam_language()
+        );
+        match self.get_json(&url).ok().as_ref().and_then(steam_currency_of_featured) {
+            Some(currency) => {
+                self.steam_currencies
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(country.to_string(), currency.clone());
+                currency
+            }
+            // Not kept: asked again next time
+            None => currency_for_country(country).to_string(),
+        }
     }
 
     /// Games Epic gives away this week and the ones announced for the next.
-    pub fn fetch_epic_free_games(&self, lang: Lang, country: &str) -> Result<Vec<Deal>, String> {
+    pub fn fetch_epic_free_games(&self, lang: Lang, country: &str) -> Result<Vec<Deal>, FetchError> {
         let locale = lang.epic_locale();
         let url = format!(
             "{}/freeGamesPromotions?locale={locale}&country={country}&allowCountries={country}",
@@ -200,27 +476,90 @@ impl DealsClient {
         ))
     }
 
-    /// Trending discounted games on GOG.
-    pub fn fetch_gog_discounts(&self, lang: Lang, country: &str) -> Result<Vec<Deal>, String> {
-        let url = format!(
-            "{}/v1/catalog?limit={GOG_DEALS_LIMIT}&order=desc:trending&discounted=eq:true\
-             &productType=in:game,pack&page=1&countryCode={country}&locale={}&currencyCode={}",
+    /// A page of GOG's discounted games and packs, in the country's prices: its catalog says
+    /// how many there are and how many pages they fill.
+    pub fn fetch_gog_page(&self, lang: Lang, country: &str, page: u32, query: &DealQuery) -> Result<DealsPage, FetchError> {
+        let page = page.max(1);
+        let order = match query.sort {
+            DealSort::Discount => "desc:discount",
+            DealSort::Price => "asc:price",
+            DealSort::Title => "asc:title",
+            // GOG does not say when a discount ends
+            DealSort::Featured | DealSort::Ending => "desc:trending",
+        };
+        let mut url = format!(
+            "{}/v1/catalog?limit={GOG_PAGE_SIZE}&page={page}&order={order}&discounted=eq:true\
+             &productType=in:game,pack&countryCode={country}&locale={}&currencyCode={}",
             self.gog_catalog_base_url,
             lang.gog_locale(),
             currency_for_country(country)
         );
-        Ok(parse_gog_catalog(&self.get_json(&url)?))
+        if !query.text.is_empty() {
+            url.push_str(&format!("&query=like:{}", percent_encode_path_segment(&query.text)));
+        }
+        if let Some(price) = query.max_price {
+            url.push_str(&format!("&price=between:0,{price}"));
+        }
+        let root = self.get_json(&url)?;
+        if !root.get("products").is_some_and(Value::is_array) {
+            return Err(FetchError::BadAnswer("GOG's catalog answered without its products".into()));
+        }
+        let mut seen = HashSet::new();
+        let deals: Vec<Deal> = parse_gog_catalog(&root).into_iter().filter(|deal| seen.insert(deal.id.clone())).collect();
+        let pages = root.get("pages").and_then(Value::as_u64);
+        let total = root.get("productCount").and_then(Value::as_u64);
+        Ok(DealsPage {
+            store: DealStore::Gog,
+            page,
+            has_more: page < MAX_PAGE && pages.is_some_and(|pages| u64::from(page) < pages),
+            deals,
+            total,
+            fetched_at: now_timestamp_ms(),
+        })
     }
 
     /// The best rated discounts of the other shops, from CheapShark: the names of the shops,
     /// then the deals. Two requests that say nothing of the user; prices are the shops' US ones.
-    pub fn fetch_other_shops(&self) -> Result<Vec<Deal>, String> {
+    /// The games that are on Steam too get their genres from Steam's store service, unless
+    /// the user left Steam out; without an answer they are listed all the same.
+    pub fn fetch_other_shops(&self, lang: Lang, country: &str) -> Result<Vec<Deal>, FetchError> {
         let shops = self.get_json(&format!("{}/api/1.0/stores", self.cheapshark_base_url))?;
         let deals = self.get_json(&format!(
             "{}/api/1.0/deals?onSale=1&sortBy=DealRating&pageSize={CHEAPSHARK_DEALS_LIMIT}",
             self.cheapshark_base_url
         ))?;
-        Ok(parse_cheapshark_deals(&deals, &parse_cheapshark_shops(&shops)))
+        let mut deals = parse_cheapshark_deals(&deals, &parse_cheapshark_shops(&shops));
+        if self.ask_steam {
+            let mut appids: Vec<u64> = deals.iter().filter_map(|deal| deal.steam_appid.as_deref()?.parse().ok()).collect();
+            appids.sort_unstable();
+            appids.dedup();
+            if !appids.is_empty() {
+                let items = self.steam_store_items(&appids, lang, country).unwrap_or_default();
+                let genres: HashMap<String, Vec<String>> = items
+                    .iter()
+                    .filter(|item| item.get("success").and_then(Value::as_u64) == Some(1))
+                    .filter_map(|item| Some((item.get("appid")?.as_u64()?.to_string(), steam_genres_of_item(item, lang))))
+                    .collect();
+                for deal in &mut deals {
+                    if let Some(found) = deal.steam_appid.as_ref().and_then(|appid| genres.get(appid)) {
+                        deal.genres = found.clone();
+                    }
+                }
+            }
+        }
+        Ok(deals)
+    }
+}
+
+/// A store read whole, as its only page.
+fn whole_list(store: DealStore, deals: Vec<Deal>) -> DealsPage {
+    DealsPage {
+        store,
+        page: 1,
+        total: Some(deals.len() as u64),
+        deals,
+        has_more: false,
+        fetched_at: now_timestamp_ms(),
     }
 }
 
@@ -335,71 +674,151 @@ pub fn currency_for_country(country: &str) -> &'static str {
     }
 }
 
-pub fn parse_steam_featured(root: &Value) -> Vec<Deal> {
-    let mut deals = Vec::new();
+/// The games of a page of Steam's store search (`infinite=1`): its answer is the HTML of the
+/// rows, of which only each row's item key is read (`App_<appid>`; bundles and packages have
+/// other keys and are left out), and the number of results. `None`: not the search's answer.
+pub fn parse_steam_search_results(root: &Value) -> Option<SteamSearchListing> {
+    let html = root.get("results_html")?.as_str()?;
+    let total = match root.get("total_count") {
+        Some(Value::Number(n)) => n.as_u64(),
+        Some(Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    };
+    const KEY: &str = "data-ds-itemkey=\"";
+    let mut listing = SteamSearchListing { total, ..Default::default() };
     let mut seen = HashSet::new();
-
-    for category in ["specials", "top_sellers", "new_releases"] {
-        let Some(items) = root
-            .get(category)
-            .and_then(|c| c.get("items"))
-            .and_then(Value::as_array)
+    let mut rest = html;
+    while let Some(at) = rest.find(KEY) {
+        rest = &rest[at + KEY.len()..];
+        let Some(end) = rest.find('"') else { break };
+        let key = &rest[..end];
+        rest = &rest[end..];
+        listing.rows += 1;
+        let Some(appid) = key
+            .strip_prefix("App_")
+            .filter(|id| !id.is_empty() && id.len() <= 10 && id.chars().all(|c| c.is_ascii_digit()))
+            .and_then(|id| id.parse::<u64>().ok())
+            .filter(|id| *id > 0)
         else {
             continue;
         };
-        for item in items {
-            let discount = item
-                .get("discount_percent")
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            // type 0 = app; bundles and packages have store pages under other paths
-            if discount == 0 || item.get("type").and_then(Value::as_u64) != Some(0) {
-                continue;
-            }
-            let (Some(id), Some(name), Some(final_cents)) = (
-                item.get("id").and_then(Value::as_u64),
-                item.get("name").and_then(Value::as_str),
-                item.get("final_price").and_then(Value::as_u64),
-            ) else {
-                continue;
-            };
-            if !seen.insert(id) {
-                continue;
-            }
-            deals.push(Deal {
-                id: format!("steam:{id}"),
-                store: DealStore::Steam,
-                seller: None,
-                title: name.trim().to_string(),
-                url: format!("https://store.steampowered.com/app/{id}/"),
-                image_url: https_url(item.get("header_image"))
-                    .or_else(|| https_url(item.get("large_capsule_image"))),
-                original_price: item
-                    .get("original_price")
-                    .and_then(Value::as_u64)
-                    .map(|cents| cents as f64 / 100.0),
-                final_price: final_cents as f64 / 100.0,
-                currency: item
-                    .get("currency")
-                    .and_then(Value::as_str)
-                    .unwrap_or("USD")
-                    .to_string(),
-                discount_percent: discount.min(100) as u32,
-                upcoming: false,
-                starts_at: None,
-                ends_at: item
-                    .get("discount_expiration")
-                    .and_then(Value::as_u64)
-                    .filter(|secs| *secs > 0)
-                    .and_then(|secs| secs.checked_mul(1000)),
-                steam_appid: Some(id.to_string()),
-                genres: Vec::new(),
-            });
+        if seen.insert(appid) {
+            listing.appids.push(appid);
         }
     }
+    Some(listing)
+}
 
-    deals.sort_by_key(|deal| std::cmp::Reverse(deal.discount_percent));
-    deals
+/// The currency of the prices in Steam's featured lists (`featuredcategories`).
+pub fn steam_currency_of_featured(root: &Value) -> Option<String> {
+    ["specials", "top_sellers", "new_releases", "coming_soon"]
+        .iter()
+        .filter_map(|list| root.pointer(&format!("/{list}/items")).and_then(Value::as_array))
+        .flatten()
+        .filter_map(|item| item.get("currency").and_then(Value::as_str))
+        .map(str::trim)
+        .find(|code| code.len() == 3 && code.chars().all(|c| c.is_ascii_uppercase()))
+        .map(ToString::to_string)
+}
+
+/// The deals among a reply of Steam's store service, in the order of `appids`.
+fn steam_deals_in_order(items: &[Value], appids: &[u64], currency: &str, lang: Lang, assets_base: &str) -> Vec<Deal> {
+    let by_appid: HashMap<u64, &Value> = items
+        .iter()
+        .filter_map(|item| Some((item.get("appid")?.as_u64()?, item)))
+        .collect();
+    appids
+        .iter()
+        .filter_map(|appid| by_appid.get(appid))
+        .filter_map(|item| parse_steam_store_item(item, currency, lang, assets_base))
+        .collect()
+}
+
+/// A game as Steam's store service describes it (`IStoreBrowseService/GetItems`, asked with
+/// its pictures and tags), as a deal: only a game the store lists, on a discount the store
+/// shows as one. Prices are in the country's currency, which the reply does not name.
+pub fn parse_steam_store_item(item: &Value, currency: &str, lang: Lang, assets_base: &str) -> Option<Deal> {
+    let cents = |value: Option<&Value>| match value? {
+        Value::String(s) => s.trim().parse::<u64>().ok(),
+        Value::Number(n) => n.as_u64(),
+        _ => None,
+    };
+    let appid = item.get("appid").and_then(Value::as_u64).filter(|id| *id > 0)?;
+    // An app the store does not list comes back as a stub; type 0 is a game (4 is DLC...)
+    if item.get("success").and_then(Value::as_u64) != Some(1)
+        || item.get("visible").and_then(Value::as_bool) == Some(false)
+        || item.get("type").and_then(Value::as_u64) != Some(0)
+    {
+        return None;
+    }
+    let title: String = decode_basic_html_entities(item.get("name")?.as_str()?)
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(160)
+        .collect();
+    let offer = item.get("best_purchase_option")?;
+    let discount = offer.get("discount_pct").and_then(Value::as_u64)?;
+    let final_cents = cents(offer.get("final_price_in_cents"))?;
+    let original_cents = cents(offer.get("original_price_in_cents"))?;
+    let flag = |key: &str| offer.get(key).and_then(Value::as_bool) == Some(true);
+    if title.is_empty()
+        || discount == 0
+        || original_cents == 0
+        || final_cents >= original_cents
+        // Where the store may not call it a discount, neither does Kanso
+        || flag("price_cannot_be_displayed_as_discount")
+        || flag("hide_discount_pct_for_compliance")
+    {
+        return None;
+    }
+    // Of several discounts at once, the price lasts until the first one ends
+    let ends_at = offer
+        .get("active_discounts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|active| active.get("discount_end_date").and_then(Value::as_u64))
+        .filter(|secs| *secs > 0)
+        .min()
+        .and_then(|secs| secs.checked_mul(1000));
+    Some(Deal {
+        id: format!("steam:{appid}"),
+        store: DealStore::Steam,
+        seller: None,
+        title,
+        url: format!("https://store.steampowered.com/app/{appid}/"),
+        image_url: steam_landscape_image(item, assets_base),
+        original_price: Some(original_cents as f64 / 100.0),
+        final_price: final_cents as f64 / 100.0,
+        currency: currency.to_string(),
+        discount_percent: discount.min(100) as u32,
+        upcoming: false,
+        starts_at: None,
+        ends_at,
+        steam_appid: Some(appid.to_string()),
+        genres: steam_genres_of_item(item, lang),
+    })
+}
+
+/// The landscape header of a store item, else its main capsule, on Steam's picture servers.
+fn steam_landscape_image(item: &Value, assets_base: &str) -> Option<String> {
+    let assets = item.get("assets")?;
+    let format = assets.get("asset_url_format")?.as_str()?.trim();
+    // Only a path under the servers' own address: nothing that could make it another one
+    let plain = |part: &str| {
+        !part.is_empty()
+            && !part.contains("://")
+            && !part.starts_with('/')
+            && !part.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>' | '\\'))
+    };
+    if !plain(format) || !format.contains("${FILENAME}") {
+        return None;
+    }
+    ["header", "main_capsule"].iter().find_map(|key| {
+        let file = assets.get(*key)?.as_str()?.trim();
+        plain(file).then(|| format!("{assets_base}/{}", format.replace("${FILENAME}", file)))
+    })
 }
 
 pub fn parse_epic_free_games(root: &Value, locale: &str, now_ms: u64) -> Vec<Deal> {
@@ -681,7 +1100,9 @@ pub fn is_allowed_store_url(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_http;
     use serde_json::json;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn parses_iso_dates_from_the_store_apis() {
@@ -690,44 +1111,6 @@ mod tests {
         assert_eq!(parse_iso8601_ms("2024-02-29T23:59:59Z"), Some(1_709_251_199_000));
         assert_eq!(parse_iso8601_ms("not a date"), None);
         assert_eq!(parse_iso8601_ms("2026-13-01T00:00:00Z"), None);
-    }
-
-    #[test]
-    fn parses_steam_specials_and_discounted_entries_of_other_lists() {
-        // Shape of https://store.steampowered.com/api/featuredcategories
-        let root = json!({
-            "specials": { "name": "Offerte speciali", "items": [
-                { "id": 2406770, "type": 0, "name": "Bodycam", "discounted": true, "discount_percent": 20,
-                  "original_price": 3332, "final_price": 2665, "currency": "EUR",
-                  "header_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/2406770/b5/header.jpg?t=1",
-                  "discount_expiration": 1795208400u64 },
-                { "id": 55, "type": 1, "name": "Some Bundle", "discount_percent": 90, "final_price": 100 }
-            ]},
-            "top_sellers": { "items": [
-                { "id": 2406770, "type": 0, "name": "Bodycam", "discount_percent": 20, "final_price": 2665 },
-                { "id": 10, "type": 0, "name": "Full Price", "discount_percent": 0, "final_price": 5999 },
-                { "id": 20, "type": 0, "name": "Big Cut ", "discount_percent": 75, "original_price": 1999,
-                  "final_price": 499, "currency": "EUR", "header_image": "http://insecure.example/x.jpg",
-                  "large_capsule_image": "https://shared.akamai.steamstatic.com/capsule.jpg" }
-            ]},
-            "coming_soon": { "items": [ { "id": 30, "type": 0, "name": "Later", "discount_percent": 10, "final_price": 1 } ] }
-        });
-
-        let deals = parse_steam_featured(&root);
-        let titles: Vec<&str> = deals.iter().map(|d| d.title.as_str()).collect();
-        assert_eq!(titles, vec!["Big Cut", "Bodycam"], "sorted by discount, deduplicated, apps only");
-
-        let bodycam = &deals[1];
-        assert_eq!(bodycam.id, "steam:2406770");
-        assert_eq!(bodycam.url, "https://store.steampowered.com/app/2406770/");
-        assert_eq!(bodycam.original_price, Some(33.32));
-        assert_eq!(bodycam.final_price, 26.65);
-        assert_eq!(bodycam.currency, "EUR");
-        assert_eq!(bodycam.discount_percent, 20);
-        assert_eq!(bodycam.ends_at, Some(1_795_208_400_000));
-        assert_eq!(bodycam.steam_appid.as_deref(), Some("2406770"));
-        // Non-https artwork is dropped in favour of the next candidate
-        assert_eq!(deals[0].image_url.as_deref(), Some("https://shared.akamai.steamstatic.com/capsule.jpg"));
     }
 
     #[test]
@@ -838,26 +1221,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_store_does_not_hide_the_others() {
-        // Nothing listens on these ports: every store fails fast
-        let client = DealsClient::with_base_urls("http://127.0.0.1:9", "http://127.0.0.1:9", "http://127.0.0.1:9")
-            .with_cheapshark_base_url("http://127.0.0.1:9");
-        let report = client.fetch_all(Lang::It, "IT");
-        assert!(report.deals.is_empty());
-        assert_eq!(report.failed_stores, vec![DealStore::Epic, DealStore::Steam, DealStore::Gog, DealStore::Others]);
-        assert!(report.fetched_at > 0);
-    }
-
-    #[test]
-    fn a_store_left_out_is_not_asked() {
-        let client = DealsClient::with_base_urls("http://127.0.0.1:9", "http://127.0.0.1:9", "http://127.0.0.1:9")
-            .with_cheapshark_base_url("http://127.0.0.1:9");
-        let report = client.fetch_stores(Lang::It, "IT", &[DealStore::Others, DealStore::Gog]);
-        assert_eq!(report.failed_stores, vec![DealStore::Gog, DealStore::Others], "only the two named were tried");
-        assert!(client.fetch_stores(Lang::It, "IT", &[]).failed_stores.is_empty());
-    }
-
-    #[test]
     fn parses_the_other_shops_from_cheapshark() {
         // Cut from real answers of `/api/1.0/stores` and `/api/1.0/deals`
         let shops = parse_cheapshark_shops(&json!([
@@ -907,28 +1270,467 @@ mod tests {
         assert!(!is_allowed_store_url("https://www.cheapshark.com.evil.example/redirect?dealID=a"));
     }
 
+    // ------------------------------------------------------------------ Steam and GOG pages
+
+    /// A game as Steam's store service answers about it, with its pictures and tags.
+    fn steam_item(appid: u64, final_cents: u64, original_cents: u64, pct: u64) -> Value {
+        json!({
+            "appid": appid, "success": 1, "visible": true, "type": 0, "name": format!("Game {appid}"),
+            "assets": { "asset_url_format": format!("steam/apps/{appid}/${{FILENAME}}?t=1797596813"),
+                        "header": "ff6a/header.jpg", "main_capsule": "d5f8/capsule_616x353.jpg" },
+            "tags": [ { "tagid": 4182, "weight": 1300 }, { "tagid": 122, "weight": 1200 }, { "tagid": 19, "weight": 900 } ],
+            "best_purchase_option": {
+                "packageid": 1, "final_price_in_cents": final_cents.to_string(),
+                "original_price_in_cents": original_cents.to_string(), "formatted_final_price": "x",
+                "discount_pct": pct,
+                "active_discounts": [ { "discount_amount": "1", "discount_end_date": 1_799_085_600u64 } ]
+            }
+        })
+    }
+
+    /// The answer of Steam's store search for these games.
+    fn search_answer(appids: &[u64], total: Value) -> String {
+        let rows: String = appids
+            .iter()
+            .map(|id| {
+                format!(
+                    "<a href=\"https://store.steampowered.com/app/{id}/x/?snr=1\" data-ds-appid=\"{id}\" \
+                     data-ds-itemkey=\"App_{id}\" class=\"search_result_row\"><span class=\"title\">Game {id}</span></a>\n"
+                )
+            })
+            .collect();
+        json!({ "success": 1, "results_html": rows, "total_count": total, "start": 0 }).to_string()
+    }
+
+    fn query_value<'a>(path: &'a str, name: &str) -> Option<&'a str> {
+        path.split_once('?')?
+            .1
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+    }
+
+    fn percent_decode(raw: &str) -> String {
+        let bytes = raw.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' && i + 2 < bytes.len() {
+                if let Ok(byte) = u8::from_str_radix(&raw[i + 1..i + 3], 16) {
+                    out.push(byte);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[i]);
+            i += 1;
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    /// The JSON a request to Steam's store service carries.
+    fn store_service_input(path: &str) -> Value {
+        serde_json::from_str(&percent_decode(query_value(path, "input_json").unwrap())).unwrap()
+    }
+
+    type Requests = Arc<Mutex<Vec<String>>>;
+
+    /// A Steam with `total` games on special, numbered from 1, each a little dearer than the
+    /// one before; game 999 is listed but not discounted.
+    fn mock_steam(total: u64, requests: Requests) -> String {
+        test_http::spawn(move |request| {
+            requests.lock().unwrap().push(request.path.clone());
+            let path = request.path.as_str();
+            if path.starts_with("/search/results/") {
+                let number = |name: &str| query_value(path, name).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                let (start, count) = (number("start"), number("count"));
+                let ids: Vec<u64> = (start + 1..=(start + count).min(total)).collect();
+                (200, search_answer(&ids, json!(total)))
+            } else if path.starts_with("/IStoreBrowseService/GetItems/v1/") {
+                let input = store_service_input(path);
+                let items: Vec<Value> = input["ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|id| id["appid"].as_u64().unwrap())
+                    .map(|id| if id == 999 { steam_item(id, 4000, 4000, 0) } else { steam_item(id, 1000 + id, 4000, 75) })
+                    .collect();
+                (200, json!({ "response": { "store_items": items } }).to_string())
+            } else if path.starts_with("/api/featuredcategories") {
+                (200, json!({ "specials": { "items": [ { "id": 1, "currency": "EUR" } ] } }).to_string())
+            } else {
+                (404, "{}".into())
+            }
+        })
+    }
+
+    fn gog_product(id: u64) -> Value {
+        json!({ "id": id.to_string(), "title": format!("GOG {id}"), "storeLink": format!("https://www.gog.com/en/game/g{id}"),
+                "coverHorizontal": "https://images.gog-statics.com/x.png",
+                "price": { "final": "€4.99", "base": "€9.99", "discount": "-50%",
+                           "finalMoney": { "amount": "4.99", "currency": "EUR" }, "baseMoney": { "amount": "9.99", "currency": "EUR" } },
+                "genres": [ { "name": "Role-playing", "slug": "rpg" } ] })
+    }
+
+    /// A GOG catalog with `total` discounted products; the first page lists its first one twice.
+    fn mock_gog(total: u64, requests: Requests) -> String {
+        test_http::spawn(move |request| {
+            requests.lock().unwrap().push(request.path.clone());
+            let path = request.path.as_str();
+            let number = |name: &str| query_value(path, name).and_then(|v| v.parse::<u64>().ok()).unwrap_or(1);
+            let (page, limit) = (number("page"), number("limit"));
+            let pages = total.div_ceil(limit);
+            let mut products: Vec<Value> = ((page - 1) * limit + 1..=(page * limit).min(total)).map(gog_product).collect();
+            if page == 1 {
+                products.push(gog_product(1));
+            }
+            (200, json!({ "pages": pages, "productCount": total, "products": products }).to_string())
+        })
+    }
+
+    fn closed() -> &'static str {
+        // Nothing listens there: whatever is asked fails at once
+        "http://127.0.0.1:9"
+    }
+
     #[test]
-    fn guards_against_timestamp_overflows() {
-        assert_eq!(parse_iso8601_ms("99999999999999-01-01T00:00:00Z"), None);
-        assert_eq!(parse_iso8601_ms("1969-12-31T23:59:59Z"), None);
-        assert!(parse_iso8601_ms("2026-12-13T20:00:00Z").is_some());
-        let huge = json!({
-            "specials": {
-                "items": [{
-                    "id": 10,
-                    "type": 0,
-                    "name": "Overflow Test",
-                    "discounted": true,
-                    "discount_percent": 50,
-                    "original_price": 1000,
-                    "final_price": 500,
-                    "currency": "EUR",
-                    "discount_expiration": u64::MAX
-                }]
+    fn parses_a_page_of_steams_search() {
+        let html = [
+            "<a data-ds-appid=\"10\" data-ds-itemkey=\"App_10\" class=\"search_result_row\">",
+            "<a data-ds-packageid=\"5\" data-ds-itemkey=\"Sub_5\" class=\"search_result_row\">",
+            "<a data-ds-bundleid=\"7\" data-ds-itemkey=\"Bundle_7\" class=\"search_result_row\">",
+            "<a data-ds-appid=\"10\" data-ds-itemkey=\"App_10\" class=\"search_result_row\">",
+            "<a data-ds-appid=\"20\" data-ds-itemkey=\"App_20\" class=\"search_result_row\">",
+            "<a data-ds-itemkey=\"App_\" class=\"search_result_row\">",
+            "<a data-ds-itemkey=\"App_1x\" class=\"search_result_row\">",
+        ]
+        .concat();
+        let listing = parse_steam_search_results(&json!({ "success": 1, "results_html": html, "total_count": "1234" })).unwrap();
+        assert_eq!(listing.appids, vec![10, 20], "games only, each once, in the search's order");
+        assert_eq!(listing.rows, 7);
+        assert_eq!(listing.total, Some(1234));
+        let empty = parse_steam_search_results(&json!({ "success": 1, "results_html": "", "total_count": 0 })).unwrap();
+        assert_eq!(empty, SteamSearchListing { appids: vec![], rows: 0, total: Some(0) });
+        assert_eq!(parse_steam_search_results(&json!({ "success": 2 })), None, "not the search's answer");
+    }
+
+    #[test]
+    fn parses_steams_store_service_into_deals() {
+        let base = "https://shared.akamai.steamstatic.com/store_item_assets";
+        let mut game = steam_item(1091500, 1799, 5999, 70);
+        game["name"] = json!(" Cyberpunk 2077\u{7} &amp; More ");
+        game["best_purchase_option"]["active_discounts"] =
+            json!([ { "discount_end_date": 1_799_085_600u64 }, { "discount_end_date": 1_798_000_000u64 } ]);
+        let deal = parse_steam_store_item(&game, "EUR", Lang::It, base).unwrap();
+        assert_eq!(deal.id, "steam:1091500");
+        assert_eq!(deal.title, "Cyberpunk 2077 & More");
+        assert_eq!(deal.url, "https://store.steampowered.com/app/1091500/");
+        assert!(is_allowed_store_url(&deal.url));
+        assert_eq!((deal.final_price, deal.original_price, deal.discount_percent), (17.99, Some(59.99), 70));
+        assert_eq!(deal.currency, "EUR");
+        assert_eq!(deal.ends_at, Some(1_798_000_000_000), "the first of two discounts to end");
+        assert_eq!(deal.steam_appid.as_deref(), Some("1091500"));
+        assert_eq!(
+            deal.image_url.as_deref(),
+            Some("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1091500/ff6a/header.jpg?t=1797596813")
+        );
+        assert_eq!(deal.genres, vec!["GDR", "Azione"], "the tags that are genres, most relevant first");
+        assert!(!deal.upcoming);
+
+        // Free to keep for a while: a deal at no cost
+        let free = parse_steam_store_item(&steam_item(5, 0, 1999, 100), "EUR", Lang::En, base).unwrap();
+        assert_eq!((free.final_price, free.discount_percent), (0.0, 100));
+        assert_eq!(free.genres, vec!["RPG", "Action"]);
+
+        let refused = |change: &dyn Fn(&mut Value)| {
+            let mut item = steam_item(7, 999, 1999, 50);
+            change(&mut item);
+            parse_steam_store_item(&item, "EUR", Lang::It, base).is_none()
+        };
+        assert!(refused(&|item| item["best_purchase_option"]["discount_pct"] = json!(0)), "not discounted");
+        assert!(refused(&|item| item["best_purchase_option"]["final_price_in_cents"] = json!("1999")), "same price");
+        assert!(refused(&|item| item["success"] = json!(2)), "not listed");
+        assert!(refused(&|item| item["visible"] = json!(false)), "hidden");
+        assert!(refused(&|item| item["type"] = json!(4)), "DLC");
+        assert!(refused(&|item| item["name"] = json!("  ")), "no name");
+        assert!(refused(&|item| item["best_purchase_option"] = Value::Null), "nothing to buy");
+        assert!(refused(&|item| item["best_purchase_option"]["price_cannot_be_displayed_as_discount"] = json!(true)));
+        assert!(refused(&|item| item["best_purchase_option"]["hide_discount_pct_for_compliance"] = json!(true)));
+
+        // Odd parts are dropped, not the deal
+        let mut odd = steam_item(8, 999, 1999, 50);
+        odd["assets"]["asset_url_format"] = json!("https://evil.example/${FILENAME}");
+        odd["best_purchase_option"]["active_discounts"] = json!([ { "discount_end_date": u64::MAX } ]);
+        odd["best_purchase_option"]["final_price_in_cents"] = json!(999);
+        let odd = parse_steam_store_item(&odd, "EUR", Lang::It, base).unwrap();
+        assert_eq!(odd.image_url, None, "a picture elsewhere than Steam's servers");
+        assert_eq!(odd.ends_at, None, "an end date that overflows");
+        assert_eq!(odd.final_price, 9.99, "cents as a number too");
+    }
+
+    #[test]
+    fn reads_the_currency_off_steams_featured_lists() {
+        let root = json!({ "specials": { "items": [ { "id": 1 }, { "id": 2, "currency": "pln" } ] },
+                           "top_sellers": { "items": [ { "id": 3, "currency": "PLN" } ] } });
+        assert_eq!(steam_currency_of_featured(&root).as_deref(), Some("PLN"));
+        assert_eq!(steam_currency_of_featured(&json!({})), None);
+    }
+
+    #[test]
+    fn steam_is_read_a_page_at_a_time() {
+        let requests = Requests::default();
+        let steam = mock_steam(120, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(&steam, closed(), closed());
+        let query = DealQuery::default();
+
+        let first = client.fetch_page(DealStore::Steam, 1, &query, Lang::It, "it").unwrap();
+        assert_eq!(first.deals.len(), 50);
+        assert_eq!(first.deals[0].id, "steam:1");
+        assert_eq!(first.deals[49].id, "steam:50", "in the search's order");
+        assert_eq!((first.page, first.has_more, first.total), (1, true, Some(120)));
+        assert!(first.deals.iter().all(|deal| deal.currency == "EUR" && deal.ends_at.is_some()));
+
+        let second = client.fetch_page(DealStore::Steam, 2, &query, Lang::It, "IT").unwrap();
+        assert_eq!(second.deals.first().map(|d| d.id.as_str()), Some("steam:51"));
+        assert!(second.has_more);
+        let last = client.fetch_page(DealStore::Steam, 3, &query, Lang::It, "IT").unwrap();
+        assert_eq!(last.deals.len(), 20);
+        assert!(!last.has_more, "the last page says so");
+
+        let paths = requests.lock().unwrap().clone();
+        let searches: Vec<&String> = paths.iter().filter(|p| p.starts_with("/search/results/")).collect();
+        assert_eq!(searches.len(), 3);
+        for wanted in ["specials=1", "infinite=1", "category1=998", "start=50", "count=50", "cc=IT", "l=italian"] {
+            assert!(searches[1].contains(wanted), "{wanted} in {}", searches[1]);
+        }
+        let service = paths.iter().find(|p| p.starts_with("/IStoreBrowseService/")).unwrap();
+        let input = store_service_input(service);
+        assert_eq!(input["context"]["country_code"], "IT");
+        assert_eq!(input["ids"].as_array().unwrap().len(), 50);
+        assert_eq!(
+            paths.iter().filter(|p| p.starts_with("/api/featuredcategories")).count(),
+            1,
+            "the currency is asked once"
+        );
+    }
+
+    #[test]
+    fn a_steam_search_carries_the_query() {
+        let requests = Requests::default();
+        let steam = mock_steam(3, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(&steam, closed(), closed());
+        let query = DealQuery { text: "  the \n witcher ".into(), sort: DealSort::Price, max_price: Some(10) };
+        client.fetch_page(DealStore::Steam, 1, &query, Lang::En, "US").unwrap();
+        let by_discount = DealQuery { sort: DealSort::Discount, ..Default::default() };
+        client.fetch_page(DealStore::Steam, 1, &by_discount, Lang::En, "US").unwrap();
+        let searches: Vec<String> =
+            requests.lock().unwrap().iter().filter(|p| p.starts_with("/search/results/")).cloned().collect();
+        assert!(searches[0].contains("&term=the%20witcher&maxprice=10&sort_by=Price_ASC"), "{}", searches[0]);
+        assert!(!searches[1].contains("sort_by") && !searches[1].contains("term="), "{}", searches[1]);
+    }
+
+    #[test]
+    fn gog_is_read_a_page_at_a_time() {
+        let requests = Requests::default();
+        let gog = mock_gog(100, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(closed(), closed(), &gog);
+        let first = client.fetch_page(DealStore::Gog, 1, &DealQuery::default(), Lang::It, "IT").unwrap();
+        assert_eq!(first.deals.len(), 48, "a product listed twice is one deal");
+        assert_eq!((first.has_more, first.total), (true, Some(100)));
+        assert_eq!(first.deals[0].genres, vec!["Role-playing"]);
+        let last = client.fetch_page(DealStore::Gog, 3, &DealQuery::default(), Lang::It, "IT").unwrap();
+        assert_eq!(last.deals.len(), 4);
+        assert!(!last.has_more);
+        let searched = DealQuery { text: "witcher 3".into(), sort: DealSort::Price, max_price: Some(5) };
+        client.fetch_page(DealStore::Gog, 2, &searched, Lang::It, "IT").unwrap();
+
+        let paths = requests.lock().unwrap().clone();
+        for wanted in [
+            "limit=48", "page=1", "order=desc:trending", "discounted=eq:true", "productType=in:game,pack",
+            "countryCode=IT", "currencyCode=EUR",
+        ] {
+            assert!(paths[0].contains(wanted), "{wanted} in {}", paths[0]);
+        }
+        assert!(paths[2].contains("page=2&order=asc:price"), "{}", paths[2]);
+        assert!(paths[2].contains("&query=like:witcher%203&price=between:0,5"), "{}", paths[2]);
+    }
+
+    #[test]
+    fn pages_are_kept_and_asked_again_only_when_needed() {
+        let requests = Requests::default();
+        let gog = mock_gog(100, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(closed(), closed(), &gog);
+        let cache = DealPageCache::default();
+        let asked = || requests.lock().unwrap().len();
+        let plain = DealQuery::default();
+
+        let first = client.fetch_page_cached(&cache, DealStore::Gog, 1, &plain, Lang::It, "IT", false).unwrap();
+        let again = client.fetch_page_cached(&cache, DealStore::Gog, 1, &plain, Lang::It, "it", false).unwrap();
+        assert_eq!(first, again);
+        assert_eq!(asked(), 1, "the second time comes from the cache");
+        client.fetch_page_cached(&cache, DealStore::Gog, 2, &plain, Lang::It, "IT", false).unwrap();
+        assert_eq!(asked(), 2, "another page is asked");
+        let spaced = DealQuery { text: "  rpg ".into(), ..Default::default() };
+        let tidy = DealQuery { text: "rpg".into(), ..Default::default() };
+        client.fetch_page_cached(&cache, DealStore::Gog, 1, &spaced, Lang::It, "IT", false).unwrap();
+        client.fetch_page_cached(&cache, DealStore::Gog, 1, &tidy, Lang::It, "IT", false).unwrap();
+        assert_eq!(asked(), 3, "another search is asked, the same search written differently is not");
+
+        client.fetch_page_cached(&cache, DealStore::Gog, 1, &plain, Lang::It, "IT", true).unwrap();
+        assert_eq!(asked(), 4, "a refresh asks again");
+        client.fetch_page_cached(&cache, DealStore::Gog, 2, &plain, Lang::It, "IT", false).unwrap();
+        assert_eq!(asked(), 5, "and the later pages follow the new first one");
+
+        // A failure is not kept
+        let broken = DealsClient::with_base_urls(closed(), closed(), closed());
+        assert!(broken.fetch_page_cached(&cache, DealStore::Steam, 1, &plain, Lang::It, "IT", false).is_err());
+        assert!(cache.get(
+            &PageKey { store: DealStore::Steam, page: 1, query: plain, lang: Lang::It, country: "IT".into() },
+            now_timestamp_ms()
+        ).is_none());
+    }
+
+    #[test]
+    fn a_failing_store_does_not_hide_the_others() {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        // Steam's search answers, its store service does not
+        let steam = test_http::spawn(move |request| {
+            if request.path.starts_with("/search/results/") {
+                (200, search_answer(&[1, 2], json!(2)))
+            } else {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                (500, "{}".into())
             }
         });
-        let parsed = parse_steam_featured(&huge);
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].ends_at, None);
+        let gog = mock_gog(10, Requests::default());
+        let client = DealsClient::with_base_urls(&steam, closed(), &gog).with_cheapshark_base_url(closed());
+        let plain = DealQuery::default();
+        assert_eq!(client.fetch_page(DealStore::Steam, 1, &plain, Lang::It, "IT").unwrap_err(), FetchError::Status(500));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2, "tried again before giving up");
+        assert!(matches!(client.fetch_page(DealStore::Epic, 1, &plain, Lang::It, "IT"), Err(FetchError::Network(_))));
+        assert!(client.fetch_page(DealStore::Others, 1, &plain, Lang::It, "IT").is_err());
+        let gog_page = client.fetch_page(DealStore::Gog, 1, &plain, Lang::It, "IT").unwrap();
+        assert_eq!(gog_page.deals.len(), 10, "GOG is listed all the same");
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_list_is_an_error_not_an_empty_page() {
+        let odd = test_http::spawn(|request| {
+            if request.path.starts_with("/search/results/") {
+                (200, r#"{"success": 2}"#.into())
+            } else {
+                (200, r#"{"error": "busy"}"#.into())
+            }
+        });
+        let client = DealsClient::with_base_urls(&odd, closed(), &odd);
+        let plain = DealQuery::default();
+        assert!(matches!(client.fetch_page(DealStore::Steam, 1, &plain, Lang::It, "IT"), Err(FetchError::BadAnswer(_))));
+        assert!(matches!(client.fetch_page(DealStore::Gog, 1, &plain, Lang::It, "IT"), Err(FetchError::BadAnswer(_))));
+    }
+
+    #[test]
+    fn a_page_with_nothing_on_it_ends_the_list() {
+        let steam = mock_steam(0, Requests::default());
+        let client = DealsClient::with_base_urls(&steam, closed(), closed());
+        let page = client.fetch_page(DealStore::Steam, 1, &DealQuery::default(), Lang::It, "IT").unwrap();
+        assert!(page.deals.is_empty());
+        assert!(!page.has_more);
+        assert_eq!(page.total, Some(0));
+    }
+
+    #[test]
+    fn nothing_is_asked_past_the_last_page_or_of_a_store_read_whole() {
+        let requests = Requests::default();
+        let steam = mock_steam(10_000, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(&steam, &steam, &steam).with_cheapshark_base_url(&steam);
+        let plain = DealQuery::default();
+        let beyond = client.fetch_page(DealStore::Steam, MAX_PAGE + 1, &plain, Lang::It, "IT").unwrap();
+        assert!(beyond.deals.is_empty() && !beyond.has_more);
+        let deepest = client.fetch_page(DealStore::Steam, MAX_PAGE, &plain, Lang::It, "IT").unwrap();
+        assert!(!deepest.has_more, "the deepest page is the last one asked");
+        let epic_two = client.fetch_page(DealStore::Epic, 2, &plain, Lang::It, "IT").unwrap();
+        assert!(epic_two.deals.is_empty() && !epic_two.has_more);
+        let asked = requests.lock().unwrap().iter().filter(|p| p.starts_with("/search/results/")).count();
+        assert_eq!(asked, 1, "only the deepest page");
+        assert!(!requests.lock().unwrap().iter().any(|p| p.contains("freeGamesPromotions")));
+    }
+
+    #[test]
+    fn stores_read_whole_are_one_page_whatever_the_search() {
+        let epic = test_http::spawn(|_| {
+            let offer = json!({ "promotionalOffers": [ { "startDate": "2026-01-01T00:00:00.000Z", "endDate": "2999-01-01T00:00:00.000Z",
+                                 "discountSetting": { "discountType": "PERCENTAGE", "discountPercentage": 0 } } ] });
+            let element = json!({ "title": "Gift", "id": "g1", "productSlug": "gift",
+                                  "price": { "totalPrice": { "originalPrice": 999, "currencyCode": "EUR", "currencyInfo": { "decimals": 2 } } },
+                                  "promotions": { "promotionalOffers": [offer], "upcomingPromotionalOffers": [] } });
+            (200, json!({ "data": { "Catalog": { "searchStore": { "elements": [element] } } } }).to_string())
+        });
+        let client = DealsClient::with_base_urls(closed(), &epic, closed());
+        let cache = DealPageCache::default();
+        let searched = DealQuery { text: "zzz".into(), ..Default::default() };
+        let page = client.fetch_page_cached(&cache, DealStore::Epic, 1, &searched, Lang::It, "IT", false).unwrap();
+        assert_eq!((page.deals.len(), page.total, page.has_more), (1, Some(1), false));
+        assert_eq!(page.deals[0].title, "Gift", "the search is the page's to apply");
+        // Kept under no search at all: any search finds it
+        let again = client.fetch_page_cached(&cache, DealStore::Epic, 1, &DealQuery::default(), Lang::It, "IT", false).unwrap();
+        assert_eq!(again, page);
+    }
+
+    #[test]
+    fn the_other_shops_get_their_genres_from_steam_unless_steam_is_left_out() {
+        let cheapshark = test_http::spawn(|request| {
+            if request.path.starts_with("/api/1.0/stores") {
+                (200, json!([ { "storeID": "3", "storeName": "GreenManGaming", "isActive": 1 } ]).to_string())
+            } else {
+                (200, json!([ { "title": "Ashes", "dealID": "abc", "storeID": "3", "gameID": "9", "salePrice": "5.00",
+                               "normalPrice": "10.00", "steamAppID": "42" } ]).to_string())
+            }
+        });
+        let requests = Requests::default();
+        let steam = mock_steam(0, Arc::clone(&requests));
+        let plain = DealQuery::default();
+        let with_steam = DealsClient::with_base_urls(&steam, closed(), closed()).with_cheapshark_base_url(&cheapshark);
+        let page = with_steam.fetch_page(DealStore::Others, 1, &plain, Lang::En, "IT").unwrap();
+        assert_eq!(page.deals[0].genres, vec!["RPG", "Action"]);
+        assert_eq!(page.deals[0].currency, "USD");
+        assert_eq!(requests.lock().unwrap().len(), 1, "one request to Steam's store service");
+
+        requests.lock().unwrap().clear();
+        let without = DealsClient::with_base_urls(&steam, closed(), closed())
+            .with_cheapshark_base_url(&cheapshark)
+            .asking_steam(false);
+        let page = without.fetch_page(DealStore::Others, 1, &plain, Lang::En, "IT").unwrap();
+        assert!(page.deals[0].genres.is_empty());
+        assert!(requests.lock().unwrap().is_empty(), "Steam is not asked");
+    }
+
+    #[test]
+    fn liked_steam_games_are_looked_up_by_appid() {
+        let requests = Requests::default();
+        let steam = mock_steam(0, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(&steam, closed(), closed());
+        let deals = client.fetch_steam_deals(&[30, 999, 30, 0, 12], Lang::It, "IT").unwrap();
+        let ids: Vec<&str> = deals.iter().map(|deal| deal.id.as_str()).collect();
+        assert_eq!(ids, vec!["steam:30", "steam:12"], "the ones still discounted, in the order asked");
+        assert!(client.fetch_steam_deals(&[], Lang::It, "IT").unwrap().is_empty());
+        assert_eq!(requests.lock().unwrap().iter().filter(|p| p.contains("GetItems")).count(), 1);
+    }
+
+    #[test]
+    fn queries_are_sent_tidy() {
+        let query = DealQuery {
+            text: format!("  half\tlife \u{0}  {}", "x".repeat(200)),
+            sort: DealSort::Title,
+            max_price: Some(0),
+        };
+        let tidy = query.normalized();
+        assert!(tidy.text.starts_with("half life x"));
+        assert_eq!(tidy.text.chars().count(), QUERY_TEXT_MAX_CHARS);
+        assert_eq!(tidy.max_price, None, "no limit");
+        assert_eq!(DealQuery { max_price: Some(1_000_000), ..Default::default() }.normalized().max_price, Some(MAX_PRICE_LIMIT));
+        // What the interface sends
+        let sent: DealQuery = serde_json::from_value(json!({ "text": "rpg", "sort": "price", "maxPrice": 20 })).unwrap();
+        assert_eq!(sent, DealQuery { text: "rpg".into(), sort: DealSort::Price, max_price: Some(20) });
+        assert_eq!(serde_json::from_value::<DealQuery>(json!({})).unwrap(), DealQuery::default());
     }
 }

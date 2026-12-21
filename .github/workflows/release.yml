@@ -81,6 +81,9 @@ jobs:
       - name: Verify TypeScript & frontend bundle
         run: npm run build
 
+      - name: Run frontend unit tests (Store pages, filters, order)
+        run: npm run test:web
+
       - name: Run workspace unit tests on Windows
         run: cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
 

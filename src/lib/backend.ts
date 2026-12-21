@@ -14,7 +14,9 @@ import type {
   BadgeEntry,
   CollectionMatchMode,
   CustomCollection,
-  DealsReport,
+  Deal,
+  DealQuery,
+  DealsPage,
   DetectedGame,
   EmulatorIdentity,
   EmulatorInfo,
@@ -65,6 +67,7 @@ import {
   PREVIEW_NEWS,
   PREVIEW_NEWS_SOURCES,
   PREVIEW_MOCK_DEALS,
+  previewDealsPage,
   PREVIEW_MOCK_EMULATED_GAMES,
   PREVIEW_MOCK_EMULATORS,
   PREVIEW_MOCK_GAMES,
@@ -1903,28 +1906,33 @@ export async function pickCoverImageFile(): Promise<string | null> {
 
 /* ------------------------------------------------------------------ deals */
 
-const dealsInFlight = new Map<string, Promise<DealsReport>>();
+const dealsInFlight = new Map<string, Promise<DealsPage>>();
 
 /**
- * Current discounts on Steam, Epic and GOG. `country` (ISO code) selects regional prices;
- * the backend reuses its last answer for half an hour unless `forceRefresh`. A request still
- * pending is shared only by callers with the same `scope`: the backend reads the language and
- * the stores left out from the saved settings, so a caller for whom they changed asks again.
+ * A page of a store's current discounts, from 1: Steam and GOG a page at a time, for `query`;
+ * Epic and the other shops whole, as their only page. `country` (ISO code) selects regional
+ * prices; the backend reuses a page for half an hour unless `forceRefresh`, which also reads
+ * the store's later pages afresh. A request still pending is shared only by callers with the
+ * same `scope`: the backend reads the language and the stores left out from the saved
+ * settings, so a caller for whom they changed asks again.
  */
-export async function fetchDeals(
+export async function fetchDealsPage(
+  store: DealStore,
+  page: number,
+  query: DealQuery,
   country: string,
   forceRefresh = false,
   scope = ""
-): Promise<DealsReport> {
+): Promise<DealsPage> {
   if (!isTauri()) {
-    return { deals: PREVIEW_MOCK_DEALS, failedStores: [], fetchedAt: Date.now() };
+    return previewDealsPage(store, page, query);
   }
-  const key = `${country.trim().toUpperCase()}|${scope}`;
+  const key = JSON.stringify([store, page, query, country.trim().toUpperCase(), scope]);
   if (!forceRefresh) {
     const pending = dealsInFlight.get(key);
     if (pending) return pending;
   }
-  const request = invoke<DealsReport>("fetch_deals", { country, forceRefresh }).finally(() => {
+  const request = invoke<DealsPage>("fetch_deals_page", { store, page, query, country, forceRefresh }).finally(() => {
     if (dealsInFlight.get(key) === request) {
       dealsInFlight.delete(key);
     }
@@ -1933,6 +1941,14 @@ export async function fetchDeals(
     dealsInFlight.set(key, request);
   }
   return request;
+}
+
+/** What some liked Steam games are on offer at now: the ones no longer discounted are left out. */
+export async function fetchSteamDeals(appids: string[], country: string): Promise<Deal[]> {
+  if (!isTauri()) {
+    return PREVIEW_MOCK_DEALS.filter((deal) => deal.steamAppid !== null && appids.includes(deal.steamAppid));
+  }
+  return invoke<Deal[]>("fetch_steam_deals", { appids, country });
 }
 
 /** Opens a deal's store page in the default browser. */

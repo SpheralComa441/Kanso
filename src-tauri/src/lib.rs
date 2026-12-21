@@ -21,7 +21,7 @@ use kanso_core::{
     is_unc_path_str, list_auto_backups, now_timestamp_ms, resolve_auto_backup_dir,
     run_auto_backup_from_snapshot, sanitize_collections, sanitize_launch_uri, scan_library,
     set_language, split_launch_args, write_library_export, AppConfig, AutoBackupEntry,
-    BackupImportReport, BackupSummary, DealStore, DealsClient, DealsReport, DetectedGame,
+    BackupImportReport, BackupSummary, Deal, DealPageCache, DealQuery, DealStore, DealsClient, DealsPage, DetectedGame,
     ExportLibraryOptions, GameManualUpdate, GamePlatform, GameStatus, Lang, LaunchProfile,
     LibraryDb, LibraryStore, MetadataClient, ScanReport, SgdbGameMatch, Theme, T,
 };
@@ -47,22 +47,13 @@ const STORE_SEARCH_PAUSE: std::time::Duration = std::time::Duration::from_millis
 /// never across network requests.
 pub(crate) type SharedDb = Arc<Mutex<LibraryDb>>;
 
-/// How long fetched deals are reused before the stores are asked again.
-const DEALS_CACHE_TTL_MS: u64 = 30 * 60 * 1000;
-
-struct CachedDeals {
-    lang: Lang,
-    country: String,
-    /// The stores that were asked: a store shown again asks afresh.
-    stores: Vec<DealStore>,
-    report: DealsReport,
-}
 
 pub(crate) struct AppState {
     pub(crate) db: SharedDb,
     /// Problems found while opening the library at startup, reported with the first scan.
     startup_warnings: Mutex<Vec<String>>,
-    deals_cache: Arc<Mutex<Option<CachedDeals>>>,
+    /// The pages of deals read in the last half hour, for the Home page and the Store page.
+    deals_cache: Arc<DealPageCache>,
     /// The last answer about the weather for the Home page.
     weather_cache: weather::WeatherCache,
     /// What is known about DLSS while Kanso runs: NVIDIA's newest version, the games that carry it.
@@ -1365,73 +1356,70 @@ fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Current discounts on Steam, Epic, GOG and, through CheapShark, the other shops. A store
-/// the user left out of the Store page is not asked. Results are reused for half an hour
-/// unless `force_refresh`; `country` (ISO code) selects the regional prices.
+/// The language of the interface and the stores the user left out of the Store page, as saved.
+fn deals_settings(app: &AppHandle) -> (Lang, Vec<String>) {
+    let config = resolve_config_path(app).ok().and_then(|p| AppConfig::load_from_file(&p).ok());
+    let lang = config.as_ref().and_then(|c| c.lang()).unwrap_or(FALLBACK_LANGUAGE);
+    (lang, config.map(|c| c.store.hidden_stores).unwrap_or_default())
+}
+
+/// A page of a store's current discounts, from 1: Steam and GOG a page at a time, for what the
+/// user searched, in the order asked; Epic (its free games) and the other shops (through
+/// CheapShark) whole, as their only page. Pages are reused for half an hour unless
+/// `force_refresh`, which also reads the store's later pages afresh; `country` (ISO code)
+/// selects the regional prices. A store the user left out of the Store page is not asked:
+/// its page is empty.
 #[tauri::command]
-async fn fetch_deals(
+async fn fetch_deals_page(
     app: AppHandle,
     state: State<'_, AppState>,
+    store: DealStore,
+    page: u32,
+    query: DealQuery,
     country: String,
     force_refresh: bool,
-) -> Result<DealsReport, String> {
-    let config = resolve_config_path(&app).ok().and_then(|p| AppConfig::load_from_file(&p).ok());
-    let lang = config.as_ref().and_then(|c| c.lang()).unwrap_or(FALLBACK_LANGUAGE);
-    let hidden = config.map(|c| c.store.hidden_stores).unwrap_or_default();
-    let stores: Vec<DealStore> = DealStore::ALL
-        .into_iter()
-        .filter(|store| !hidden.iter().any(|name| name == store.name()))
-        .collect();
-    let country = kanso_core::deals::normalize_country(&country);
-    let cache = Arc::clone(&state.deals_cache);
-
-    if !force_refresh {
-        let cached = cache.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(entry) = cached.as_ref() {
-            let fresh = now_timestamp_ms().saturating_sub(entry.report.fetched_at) < DEALS_CACHE_TTL_MS;
-            if fresh && entry.lang == lang && entry.country == country && entry.stores == stores {
-                return Ok(entry.report.clone());
-            }
-        }
+) -> Result<DealsPage, String> {
+    let (lang, hidden) = deals_settings(&app);
+    let shown = |store: DealStore| !hidden.iter().any(|name| name == store.name());
+    if !shown(store) {
+        return Ok(DealsPage {
+            store,
+            page: page.max(1),
+            deals: Vec::new(),
+            has_more: false,
+            total: Some(0),
+            fetched_at: now_timestamp_ms(),
+        });
     }
-
+    let ask_steam = shown(DealStore::Steam);
+    let cache = Arc::clone(&state.deals_cache);
     tauri::async_runtime::spawn_blocking(move || {
-        let mut report = DealsClient::new().fetch_stores(lang, &country, &stores);
-        // Steam's list of discounts does not say what kind of game each one is: its store
-        // service does, for all of them in one request (and for the games of the other shops
-        // that are on Steam too). Without an answer the deals are listed all the same, just
-        // not among the suggestions by genre. With Steam left out, Steam is not asked this
-        // either.
-        let mut steam_ids: Vec<u64> = report
-            .deals
-            .iter()
-            .filter_map(|deal| deal.steam_appid.as_deref()?.parse().ok())
-            .collect();
-        steam_ids.sort_unstable();
-        steam_ids.dedup();
-        if !steam_ids.is_empty() && stores.contains(&DealStore::Steam) {
-            let details = MetadataClient::new().with_language(lang).fetch_steam_app_details(&steam_ids);
-            for detail in details.unwrap_or_default() {
-                let appid = detail.appid.to_string();
-                for deal in report.deals.iter_mut().filter(|deal| deal.steam_appid.as_deref() == Some(appid.as_str())) {
-                    deal.genres = detail.genres.clone();
-                }
-            }
-        }
-        // A fully failed fetch (offline) is not worth caching, and an older fetch for a
-        // previous language must not replace a fresher cache entry
-        if !report.deals.is_empty() && lang == current_language() {
-            *cache.lock().unwrap_or_else(|p| p.into_inner()) = Some(CachedDeals {
-                lang,
-                country,
-                stores,
-                report: report.clone(),
-            });
-        }
-        report
+        DealsClient::new()
+            .asking_steam(ask_steam)
+            .fetch_page_cached(&cache, store, page, &query, lang, &country, force_refresh)
+            .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
     })
     .await
-    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?
+}
+
+/// What some liked Steam games are on offer at now, for the ones not among the pages read:
+/// the games no longer discounted are not in the answer. Nothing is asked when the user left
+/// Steam out.
+#[tauri::command]
+async fn fetch_steam_deals(app: AppHandle, appids: Vec<String>, country: String) -> Result<Vec<Deal>, String> {
+    let (lang, hidden) = deals_settings(&app);
+    if hidden.iter().any(|name| name == DealStore::Steam.name()) {
+        return Ok(Vec::new());
+    }
+    let appids: Vec<u64> = appids.iter().filter_map(|id| id.trim().parse().ok()).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        DealsClient::new()
+            .fetch_steam_deals(&appids, lang, &country)
+            .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
+    })
+    .await
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?
 }
 
 /// Opens a deal's store page in the default browser. Only `https` pages on the stores' own
@@ -2033,7 +2021,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
     app.manage(AppState {
         db: Arc::clone(&db),
         startup_warnings: Mutex::new(startup_warnings),
-        deals_cache: Arc::new(Mutex::new(None)),
+        deals_cache: Arc::default(),
         weather_cache: Arc::default(),
         dlss_cache: Arc::default(),
         news_cache: Arc::default(),
@@ -2209,7 +2197,8 @@ pub fn run() {
             weather::home_weather,
             weather::search_weather_places,
             weather::open_weather_source,
-            fetch_deals,
+            fetch_deals_page,
+            fetch_steam_deals,
             open_store_page,
             list_themes,
             import_theme,
