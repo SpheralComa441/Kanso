@@ -39,13 +39,14 @@ macro_rules! bundled {
 }
 
 /// The official plugins, from the repository's `plugins/` folder, in the order they are listed.
-const BUNDLED: [(&str, &str); 10] = [
+const BUNDLED: [(&str, &str); 11] = [
     bundled!("howlongtobeat"),
     bundled!("steam-reviews"),
     bundled!("steam-news"),
     bundled!("pcgamingwiki"),
     bundled!("nexus-mods"),
     bundled!("price-history"),
+    bundled!("gg-deals"),
     bundled!("play-tonight"),
     bundled!("daily-pick"),
     bundled!("itch-library"),
@@ -218,6 +219,7 @@ mod tests {
                 "pcgamingwiki",
                 "nexus-mods",
                 "price-history",
+                "gg-deals",
                 "play-tonight",
                 "daily-pick",
                 "itch-library",

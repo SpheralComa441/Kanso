@@ -18,6 +18,7 @@ aggiungere qualcosa alla Home),
 [`protondb`](../plugins/protondb/) (compatibilità Linux e Steam Deck),
 [`howlongtobeat`](../plugins/howlongtobeat/) (più richieste, `kanso.storage`),
 [`price-history`](../plugins/price-history/) (impostazioni con chiave API),
+[`gg-deals`](../plugins/gg-deals/) (chiave API che il servizio vuole nell'indirizzo, prezzi per regione),
 [`itch-library`](../plugins/itch-library/) (una libreria di giochi: quelli dell'account di
 itch.io, letti con la chiave API dell'utente).
 *The official plugins in [`plugins/`](../plugins/) are the best starting point;
