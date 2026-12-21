@@ -611,8 +611,8 @@ export function StoreView({
   };
 
   // The liked deals as the stores list them now. A liked Steam deal not among the pages read
-  // is asked of Steam; for GOG's and the Microsoft Store's, that cannot be done, and they are
-  // listed as not read
+  // is asked of Steam; for Epic's, GOG's and the Microsoft Store's, that cannot be done, and
+  // they are listed as not read
   const readById = useMemo(() => new Map(read.map((deal) => [deal.id, deal])), [read]);
   const lookupKey = store.liked
     .filter((entry) => entry.store === "steam" && !readById.has(entry.id))

@@ -653,7 +653,7 @@ export const es: Dictionary = {
   "settings.storeStores": "Tiendas que mostrar",
   "settings.storeStoresHelp": "Una tienda apagada no aparece ni en la página ni en Inicio.",
   "settings.storeFrom.steam": "Todos los juegos con descuento, leídos página a página de store.steampowered.com.",
-  "settings.storeFrom.epic": "Los juegos gratis de la semana y los anunciados, del sitio de Epic Games.",
+  "settings.storeFrom.epic": "Los juegos gratis de la semana, los anunciados y todos los juegos con descuento, leídos página a página de la tienda de Epic Games.",
   "settings.storeFrom.gog": "Todos los juegos con descuento, leídos página a página del catálogo de GOG.",
   "settings.storeFrom.microsoft": "Juegos con descuento para Windows y Xbox, de apps.microsoft.com (precios en la moneda de tu país).",
   "settings.storeFrom.others": "Humble, Fanatical, GreenManGaming y más vía CheapShark (precios en USD).",

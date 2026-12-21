@@ -175,9 +175,12 @@ describe("what each store is asked", () => {
     }
   });
 
-  it("reads the Microsoft Store a page at a time but asks it nothing", () => {
-    assert.equal(isPaged("microsoft"), true);
-    assert.equal(isSearched("microsoft"), false);
+  it("reads Epic and the Microsoft Store a page at a time but asks them nothing", () => {
+    for (const store of ["epic", "microsoft"] as DealStore[]) {
+      assert.equal(isPaged(store), true);
+      assert.equal(isSearched(store), false);
+    }
+    assert.equal(isPaged("others"), false);
     assert.deepEqual(storeQuery("microsoft", { text: "forza", sort: "price", maxPrice: 10 }), QUERY);
     // A search, a price or an order does not read its pages again
     assert.equal(pagesKey("it", "microsoft", { text: "forza", sort: "title", maxPrice: 5 }), pagesKey("it", "microsoft", QUERY));
@@ -301,7 +304,9 @@ describe("counts on the tabs", () => {
   });
 
   it("counts what is shown of the stores read whole", () => {
-    assert.deepEqual(storeCount("epic", undefined, 2, NO_FILTERS), { value: 2, more: false });
+    assert.deepEqual(storeCount("others", undefined, 2, NO_FILTERS), { value: 2, more: false });
+    const whole = withPage(noPages("k"), page("others", 1, ["others:1", "others:2"], { hasMore: false, total: 2 }));
+    assert.deepEqual(storeCount("others", whole, 2, NO_FILTERS), { value: 2, more: false });
   });
 
   it("claims nothing more of a store not read yet, or that did not answer", () => {

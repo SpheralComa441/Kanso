@@ -648,7 +648,7 @@ export const ru: Dictionary = {
   "settings.storeStores": "Какие магазины показывать",
   "settings.storeStoresHelp": "Выключенный магазин не показывается ни на странице, ни на главной.",
   "settings.storeFrom.steam": "Все игры со скидкой, постранично с store.steampowered.com.",
-  "settings.storeFrom.epic": "Бесплатные игры недели и объявленные заранее, с сайта Epic Games.",
+  "settings.storeFrom.epic": "Бесплатные игры недели, объявленные заранее и все игры со скидкой, постранично из магазина Epic Games.",
   "settings.storeFrom.gog": "Все игры со скидкой, постранично из каталога GOG.",
   "settings.storeFrom.microsoft": "Игры со скидкой для Windows и Xbox, с apps.microsoft.com (цены в валюте вашей страны).",
   "settings.storeFrom.others": "Humble, Fanatical, GreenManGaming и другие через CheapShark (цены в USD).",

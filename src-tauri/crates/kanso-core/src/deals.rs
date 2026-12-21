@@ -2,16 +2,17 @@
 //! the Microsoft Store, and, for the other shops (Fanatical, GreenManGaming…), from CheapShark's
 //! public list.
 //!
-//! Steam, GOG and the Microsoft Store are read a page at a time, as the user scrolls: their
-//! discounts run into the hundreds or thousands. Steam's store search lists a page of
+//! Steam, Epic, GOG and the Microsoft Store are read a page at a time, as the user scrolls:
+//! their discounts run into the hundreds or thousands. Steam's store search lists a page of
 //! discounted games, and its store service then says their prices, discounts, end dates,
-//! pictures and genres; GOG's catalog says it all at once; the Microsoft Store's list of deals
-//! says prices, pictures and genres, and its product catalog the currency and the end dates.
-//! Epic (its free games) and CheapShark are read whole, as before.
+//! pictures and genres; Epic's store search (GraphQL) and GOG's catalog say it all at once,
+//! Epic's free games coming first from the list of its giveaways; the Microsoft Store's list of
+//! deals says prices, pictures and genres, and its product catalog the currency and the end
+//! dates. CheapShark is read whole, as before.
 //!
 //! What reaches the stores: a language and a country for the prices, and, for Steam and GOG,
-//! what the user types in the Store page's search (the Microsoft Store is not searched: the
-//! page looks among what it read). Nothing at all goes to CheapShark. A store
+//! what the user types in the Store page's search (Epic and the Microsoft Store are not
+//! searched: the page looks among what it read). Nothing at all goes to CheapShark. A store
 //! the user left out in Settings is not asked. Requests to one site are spaced out, and a store
 //! that is busy or does not answer is asked again a couple of times before it is reported.
 
@@ -36,6 +37,8 @@ use std::time::Duration;
 
 const DEFAULT_STEAM_STORE_BASE_URL: &str = "https://store.steampowered.com";
 const DEFAULT_EPIC_BASE_URL: &str = "https://store-site-backend-static.ak.epicgames.com";
+/// Epic's store, whose GraphQL search lists the games on sale.
+const DEFAULT_EPIC_STORE_BASE_URL: &str = "https://store.epicgames.com";
 const DEFAULT_GOG_CATALOG_BASE_URL: &str = "https://catalog.gog.com";
 const DEFAULT_CHEAPSHARK_BASE_URL: &str = "https://www.cheapshark.com";
 const DEFAULT_MICROSOFT_STORE_BASE_URL: &str = "https://apps.microsoft.com";
@@ -55,6 +58,19 @@ pub const STEAM_PAGE_SIZE: u32 = 50;
 pub const GOG_PAGE_SIZE: u32 = 48;
 /// Games in a page of the Microsoft Store's deals: two requests to its product catalog.
 pub const MICROSOFT_PAGE_SIZE: u32 = 40;
+/// Games in a page of Epic's games on sale, as its own store shows them.
+pub const EPIC_PAGE_SIZE: u32 = 40;
+/// The search Epic's store makes for its games on sale, asked as its site asks it (seen
+/// answering in December 2026). Bundles come in it without a price, and are left out.
+const EPIC_SALE_QUERY: &str = "query searchStoreQuery($country: String!, $locale: String, $count: Int, $start: Int, \
+    $onSale: Boolean, $category: String) { Catalog { searchStore(country: $country, locale: $locale, count: $count, \
+    start: $start, onSale: $onSale, category: $category) { elements { title id namespace effectiveDate productSlug \
+    urlSlug keyImages { type url } categories { path } catalogNs { mappings(pageType: \"productHome\") { pageSlug \
+    pageType } } offerMappings { pageSlug pageType } price(country: $country) { totalPrice { discountPrice \
+    originalPrice currencyCode currencyInfo { decimals } } lineOffers { appliedRules { id endDate } } } } \
+    paging { count total } } } }";
+/// What Epic's search is narrowed to: games, not their add-ons.
+const EPIC_SALE_CATEGORY: &str = "games/edition/base";
 /// Products the Microsoft Store's product catalog describes in one request.
 const MICROSOFT_PRODUCTS_PER_REQUEST: usize = 20;
 /// The deepest page asked for (some five thousand deals): past it, a narrower search is the way.
@@ -94,7 +110,7 @@ impl DealStore {
 
     /// The store is read a page at a time. The others are read whole, in one page.
     pub fn is_paged(self) -> bool {
-        matches!(self, DealStore::Steam | DealStore::Gog | DealStore::Microsoft)
+        matches!(self, DealStore::Steam | DealStore::Epic | DealStore::Gog | DealStore::Microsoft)
     }
 
     /// The store itself is asked the search, the highest price and the order: Steam and GOG.
@@ -233,6 +249,7 @@ pub struct DealsClient {
     steam_api_base_url: String,
     steam_assets_base_url: String,
     epic_base_url: String,
+    epic_store_base_url: String,
     gog_catalog_base_url: String,
     cheapshark_base_url: String,
     microsoft_store_base_url: String,
@@ -260,6 +277,7 @@ impl DealsClient {
             DEFAULT_GOG_CATALOG_BASE_URL,
         );
         client.steam_api_base_url = DEFAULT_STEAM_API_BASE_URL.to_string();
+        client.epic_store_base_url = DEFAULT_EPIC_STORE_BASE_URL.to_string();
         client.steam_assets_base_url = DEFAULT_STEAM_ASSETS_BASE_URL.to_string();
         client.pacer = shared_pacer();
         client.retries = Retries::for_stores();
@@ -268,7 +286,8 @@ impl DealsClient {
     }
 
     /// A client for other addresses (tests): Steam's store service and pictures are asked at
-    /// `steam_store` too, nothing waits its turn and a failure is tried once more, at once.
+    /// `steam_store` too, Epic's store search at `epic`, nothing waits its turn and a failure
+    /// is tried once more, at once.
     pub fn with_base_urls(steam_store: &str, epic: &str, gog_catalog: &str) -> Self {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(8))
@@ -281,6 +300,7 @@ impl DealsClient {
             steam_assets_base_url: format!("{steam_store}/store_item_assets"),
             steam_store_base_url: steam_store,
             epic_base_url: epic.trim_end_matches('/').to_string(),
+            epic_store_base_url: epic.trim_end_matches('/').to_string(),
             gog_catalog_base_url: gog_catalog.trim_end_matches('/').to_string(),
             cheapshark_base_url: DEFAULT_CHEAPSHARK_BASE_URL.to_string(),
             microsoft_store_base_url: DEFAULT_MICROSOFT_STORE_BASE_URL.to_string(),
@@ -319,6 +339,10 @@ impl DealsClient {
         net::get_json(&self.agent, &self.pacer, &self.retries, url)
     }
 
+    fn post_json(&self, url: &str, body: &Value) -> Result<Value, FetchError> {
+        net::post_json(&self.agent, &self.pacer, &self.retries, url, body)
+    }
+
     /// A page of a store's deals, from 1. `country` is an ISO 3166 code (`IT`, `US`...) that
     /// selects the regional prices. The stores read whole have only a first page, and take
     /// no query; past [`MAX_PAGE`] there is nothing.
@@ -347,7 +371,7 @@ impl DealsClient {
             DealStore::Steam => self.fetch_steam_page(lang, &country, page, &query),
             DealStore::Gog => self.fetch_gog_page(lang, &country, page, &query),
             DealStore::Microsoft => self.fetch_microsoft_page(lang, &country, page),
-            DealStore::Epic => Ok(whole_list(store, self.fetch_epic_free_games(lang, &country)?)),
+            DealStore::Epic => self.fetch_epic_page(lang, &country, page),
             DealStore::Others => Ok(whole_list(store, self.fetch_other_shops(lang, &country)?)),
         }
     }
@@ -492,6 +516,65 @@ impl DealsClient {
             // Not kept: asked again next time
             None => currency_for_country(country).to_string(),
         }
+    }
+
+    /// A page of Epic's deals. The first has the games Epic gives away this week and the ones
+    /// announced for the next, then its first games on sale; the next ones, more games on sale,
+    /// in the store's order. Epic's store answers some networks with a challenge for browsers
+    /// (seen from a data center, December 2026), where its free games still come: a first page
+    /// keeps what of the two answered, and fails only when neither did.
+    pub fn fetch_epic_page(&self, lang: Lang, country: &str, page: u32) -> Result<DealsPage, FetchError> {
+        let page = page.max(1);
+        let sale = self.fetch_epic_sale(lang, country, page);
+        let (deals, has_more) = if page == 1 {
+            match (self.fetch_epic_free_games(lang, country), sale) {
+                (Err(error), Err(_)) => return Err(error),
+                (free, sale) => {
+                    let mut deals = free.unwrap_or_default();
+                    let (on_sale, has_more) = sale.unwrap_or_default();
+                    // A game given away is listed once, as a gift
+                    let given: HashSet<String> = deals.iter().map(|deal| deal.id.clone()).collect();
+                    deals.extend(on_sale.into_iter().filter(|deal| !given.contains(&deal.id)));
+                    (deals, has_more)
+                }
+            }
+        } else {
+            sale?
+        };
+        Ok(DealsPage {
+            store: DealStore::Epic,
+            page,
+            deals,
+            has_more: has_more && page < MAX_PAGE,
+            // Each page is filtered here of the bundles without a price: the store's count is not what is listed
+            total: None,
+            fetched_at: now_timestamp_ms(),
+        })
+    }
+
+    /// A page of Epic's games on sale, and whether its store has more.
+    fn fetch_epic_sale(&self, lang: Lang, country: &str, page: u32) -> Result<(Vec<Deal>, bool), FetchError> {
+        let start = (page.max(1) - 1) * EPIC_PAGE_SIZE;
+        let body = serde_json::json!({
+            "query": EPIC_SALE_QUERY,
+            "variables": {
+                "country": country,
+                "locale": lang.epic_locale(),
+                "count": EPIC_PAGE_SIZE,
+                "start": start,
+                "onSale": true,
+                "category": EPIC_SALE_CATEGORY,
+            }
+        });
+        let root = self.post_json(&format!("{}/graphql", self.epic_store_base_url), &body)?;
+        let rows = root
+            .pointer("/data/Catalog/searchStore/elements")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .ok_or_else(|| FetchError::BadAnswer("Epic's store search answered without its list".into()))?;
+        let total = root.pointer("/data/Catalog/searchStore/paging/total").and_then(Value::as_u64);
+        let has_more = rows > 0 && total.is_none_or(|total| u64::from(start) + (rows as u64) < total);
+        Ok((parse_epic_sale(&root, lang.epic_locale(), country, now_timestamp_ms()), has_more))
     }
 
     /// Games Epic gives away this week and the ones announced for the next.
@@ -1002,6 +1085,101 @@ pub fn parse_epic_free_games(root: &Value, locale: &str, now_ms: u64) -> Vec<Dea
     // Available now first, then by start date
     deals.sort_by_key(|deal| (deal.upcoming, deal.starts_at.unwrap_or(0)));
     deals
+}
+
+/// Epic's games on sale, from a page of its store search: each with its price now, the one
+/// before, and when the sale ends. A bundle comes without a price and an element without a
+/// game page has nowhere to open: both are left out.
+pub fn parse_epic_sale(root: &Value, locale: &str, country: &str, now_ms: u64) -> Vec<Deal> {
+    let Some(elements) = root.pointer("/data/Catalog/searchStore/elements").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    // A sale said to end years from now has no end worth showing
+    let far = now_ms.saturating_add(2 * 365 * 24 * 3600 * 1000);
+    let mut deals = Vec::new();
+    for element in elements {
+        let Some(title) = element.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) else {
+            continue;
+        };
+        let Some(id) = element
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric()))
+        else {
+            continue;
+        };
+        let Some(total) = element.pointer("/price/totalPrice") else {
+            continue;
+        };
+        let decimals = total
+            .pointer("/currencyInfo/decimals")
+            .and_then(Value::as_u64)
+            .unwrap_or(2)
+            .min(4) as i32;
+        let minor = |key: &str| total.get(key).and_then(Value::as_u64);
+        let (Some(original), Some(now)) = (minor("originalPrice"), minor("discountPrice")) else {
+            continue;
+        };
+        if original == 0 || now >= original {
+            continue;
+        }
+        // When the sale ends: the first of its rules to end; one that ended has an old price
+        let ends: Vec<u64> = element
+            .pointer("/price/lineOffers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|line| line.get("appliedRules").and_then(Value::as_array))
+            .flatten()
+            .filter_map(|rule| rule.get("endDate").and_then(Value::as_str).and_then(parse_iso8601_ms))
+            .collect();
+        if !ends.is_empty() && ends.iter().all(|end| *end <= now_ms) {
+            continue;
+        }
+        let ends_at = ends.into_iter().filter(|end| *end > now_ms).min().filter(|end| *end <= far);
+        let Some(slug) = epic_product_slug(element) else {
+            continue;
+        };
+        let scale = 10f64.powi(decimals);
+        let (original_price, final_price) = (original as f64 / scale, now as f64 / scale);
+        let currency = total
+            .get("currencyCode")
+            .and_then(Value::as_str)
+            .filter(|code| code.len() == 3 && code.chars().all(|c| c.is_ascii_uppercase()))
+            .map_or_else(|| currency_for_country(country).to_string(), ToString::to_string);
+        deals.push(Deal {
+            id: format!("epic:{id}"),
+            store: DealStore::Epic,
+            seller: None,
+            title: title.to_string(),
+            url: format!("https://store.epicgames.com/{locale}/p/{slug}"),
+            image_url: epic_image(element),
+            original_price: Some(original_price),
+            final_price,
+            currency,
+            discount_percent: ((1.0 - final_price / original_price) * 100.0).round().clamp(1.0, 100.0) as u32,
+            upcoming: false,
+            starts_at: None,
+            ends_at,
+            steam_appid: None,
+            genres: Vec::new(),
+        });
+    }
+    deals
+}
+
+/// The slug of an element's game page (`/p/<slug>`): a bundle's or an add-on's page is
+/// somewhere else, and a sale without one is not opened at a wrong address.
+fn epic_product_slug(element: &Value) -> Option<String> {
+    ["/catalogNs/mappings", "/offerMappings"]
+        .iter()
+        .filter_map(|pointer| element.pointer(pointer).and_then(Value::as_array))
+        .flatten()
+        .filter(|mapping| mapping.get("pageType").and_then(Value::as_str) == Some("productHome"))
+        .filter_map(|mapping| mapping.get("pageSlug").and_then(Value::as_str))
+        .map(str::trim)
+        .find(|slug| !slug.is_empty() && slug.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+        .map(ToString::to_string)
 }
 
 fn epic_page_slug(element: &Value) -> Option<String> {
@@ -1901,32 +2079,214 @@ mod tests {
         assert!(beyond.deals.is_empty() && !beyond.has_more);
         let deepest = client.fetch_page(DealStore::Steam, MAX_PAGE, &plain, Lang::It, "IT").unwrap();
         assert!(!deepest.has_more, "the deepest page is the last one asked");
-        let epic_two = client.fetch_page(DealStore::Epic, 2, &plain, Lang::It, "IT").unwrap();
-        assert!(epic_two.deals.is_empty() && !epic_two.has_more);
+        let others_two = client.fetch_page(DealStore::Others, 2, &plain, Lang::It, "IT").unwrap();
+        assert!(others_two.deals.is_empty() && !others_two.has_more);
+        let epic_beyond = client.fetch_page(DealStore::Epic, MAX_PAGE + 1, &plain, Lang::It, "IT").unwrap();
+        assert!(epic_beyond.deals.is_empty() && !epic_beyond.has_more);
         let asked = requests.lock().unwrap().iter().filter(|p| p.starts_with("/search/results/")).count();
         assert_eq!(asked, 1, "only the deepest page");
-        assert!(!requests.lock().unwrap().iter().any(|p| p.contains("freeGamesPromotions")));
+        assert!(!requests.lock().unwrap().iter().any(|p| p.contains("freeGamesPromotions") || p.contains("/graphql") || p.contains("/api/1.0/")));
+    }
+
+    /// A game on sale in Epic's store search, as it answers (December 2026), trimmed.
+    fn epic_sale_element(id: &str, original: u64, now: u64, end: &str, slug: &str) -> Value {
+        json!({
+            "title": format!("Game {id}"), "id": id, "namespace": "ns", "effectiveDate": "2026-12-21T16:00:00.000Z",
+            "productSlug": null, "urlSlug": "c8cf914d087241f9",
+            "keyImages": [ { "type": "OfferImageTall", "url": format!("https://cdn1.epicgames.com/{id}-tall.png") },
+                           { "type": "OfferImageWide", "url": format!("https://cdn1.epicgames.com/{id}-wide.jpg") },
+                           { "type": "heroCarouselVideo", "url": "com.epicgames.video.qs://x?cover=y" } ],
+            "categories": [ { "path": "games/edition/base" }, { "path": "games" } ],
+            "catalogNs": { "mappings": [ { "pageSlug": slug, "pageType": "productHome" } ] },
+            "offerMappings": [ { "pageSlug": slug, "pageType": "productHome" } ],
+            "price": { "totalPrice": { "discountPrice": now, "originalPrice": original, "currencyCode": "EUR", "currencyInfo": { "decimals": 2 } },
+                       "lineOffers": [ { "appliedRules": [ { "id": "r1", "endDate": end } ] } ] }
+        })
     }
 
     #[test]
-    fn stores_read_whole_are_one_page_whatever_the_search() {
-        let epic = test_http::spawn(|_| {
-            let offer = json!({ "promotionalOffers": [ { "startDate": "2026-01-01T00:00:00.000Z", "endDate": "2999-01-01T00:00:00.000Z",
-                                 "discountSetting": { "discountType": "PERCENTAGE", "discountPercentage": 0 } } ] });
-            let element = json!({ "title": "Gift", "id": "g1", "productSlug": "gift",
-                                  "price": { "totalPrice": { "originalPrice": 999, "currencyCode": "EUR", "currencyInfo": { "decimals": 2 } } },
-                                  "promotions": { "promotionalOffers": [offer], "upcomingPromotionalOffers": [] } });
-            (200, json!({ "data": { "Catalog": { "searchStore": { "elements": [element] } } } }).to_string())
+    fn epics_search_for_its_sales_is_the_one_tried_on_the_store() {
+        // Sent from a PC to store.epicgames.com/graphql on 21 December 2026: it answered
+        assert_eq!(
+            EPIC_SALE_QUERY,
+            "query searchStoreQuery($country: String!, $locale: String, $count: Int, $start: Int, $onSale: Boolean, $category: String) { Catalog { searchStore(country: $country, locale: $locale, count: $count, start: $start, onSale: $onSale, category: $category) { elements { title id namespace effectiveDate productSlug urlSlug keyImages { type url } categories { path } catalogNs { mappings(pageType: \"productHome\") { pageSlug pageType } } offerMappings { pageSlug pageType } price(country: $country) { totalPrice { discountPrice originalPrice currencyCode currencyInfo { decimals } } lineOffers { appliedRules { id endDate } } } } paging { count total } } } }"
+        );
+    }
+
+    #[test]
+    fn parses_epics_games_on_sale() {
+        let now = parse_iso8601_ms("2026-12-21T18:00:00.000Z").unwrap();
+        let mut bundle = epic_sale_element("b1", 4999, 1999, "2027-01-01T00:00:00.000Z", "bundle");
+        bundle["price"] = Value::Null;
+        bundle["catalogNs"] = json!({ "mappings": [] });
+        bundle["offerMappings"] = json!([ { "pageSlug": "mafia-trilogy-bundle", "pageType": "offer" } ]);
+        let mut addon_page = epic_sale_element("o1", 999, 499, "2027-01-01T00:00:00.000Z", "x");
+        addon_page["catalogNs"] = json!({ "mappings": [] });
+        addon_page["offerMappings"] = json!([ { "pageSlug": "some-addon", "pageType": "offer" } ]);
+        let mut far = epic_sale_element("f1", 1000, 500, "2099-12-15T03:00:00.000Z", "far-away");
+        far["price"]["totalPrice"]["currencyCode"] = json!("eur");
+        let mut whole_units = epic_sale_element("w1", 1500, 1000, "2027-01-01T00:00:00.000Z", "whole-units");
+        whole_units["price"]["totalPrice"]["currencyInfo"]["decimals"] = json!(0);
+        whole_units["price"]["totalPrice"]["currencyCode"] = json!("JPY");
+        let root = json!({ "data": { "Catalog": { "searchStore": { "elements": [
+            epic_sale_element("87085ffb434c46afa60463396b1a4794", 2899, 2029, "2027-01-07T16:00:00.000Z", "palworld-e691bb"),
+            bundle,
+            epic_sale_element("g1", 1529, 0, "2026-12-22T16:00:00.000Z", "demonic-mahjong-b2778d"),
+            epic_sale_element("n1", 999, 999, "2027-01-01T00:00:00.000Z", "not-on-sale"),
+            epic_sale_element("e1", 999, 499, "2026-12-20T00:00:00.000Z", "sale-over"),
+            addon_page,
+            epic_sale_element("../x", 999, 499, "2027-01-01T00:00:00.000Z", "bad-id"),
+            epic_sale_element("s1", 999, 499, "2027-01-01T00:00:00.000Z", "bad/slug"),
+            far,
+            whole_units,
+        ], "paging": { "count": 10, "total": 2333 } } } } });
+        let deals = parse_epic_sale(&root, "it", "IT", now);
+        let ids: Vec<&str> = deals.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["epic:87085ffb434c46afa60463396b1a4794", "epic:g1", "epic:f1", "epic:w1"]);
+
+        let palworld = &deals[0];
+        assert_eq!(palworld.store, DealStore::Epic);
+        assert_eq!(palworld.title, "Game 87085ffb434c46afa60463396b1a4794");
+        assert_eq!(palworld.url, "https://store.epicgames.com/it/p/palworld-e691bb");
+        assert!(is_allowed_store_url(&palworld.url));
+        assert_eq!(palworld.image_url.as_deref(), Some("https://cdn1.epicgames.com/87085ffb434c46afa60463396b1a4794-wide.jpg"));
+        assert_eq!((palworld.original_price, palworld.final_price), (Some(28.99), 20.29));
+        assert_eq!((palworld.currency.as_str(), palworld.discount_percent), ("EUR", 30));
+        assert_eq!(palworld.ends_at, parse_iso8601_ms("2027-01-07T16:00:00.000Z"));
+        assert!(!palworld.upcoming && palworld.starts_at.is_none());
+
+        // Given away for a day: a sale like the others, at nothing
+        assert_eq!((deals[1].final_price, deals[1].discount_percent), (0.0, 100));
+        // An end decades away is no end; a currency not written as one is the country's
+        assert_eq!((deals[2].ends_at, deals[2].currency.as_str()), (None, "EUR"));
+        assert_eq!((deals[3].original_price, deals[3].final_price, deals[3].currency.as_str()), (Some(1500.0), 1000.0, "JPY"));
+        assert!(parse_epic_sale(&json!({ "data": null, "errors": [ { "message": "x" } ] }), "it", "IT", now).is_empty());
+    }
+
+    /// An Epic with `count` games on sale (`sale1`, `sale2`...), giving `sale1` away this week
+    /// and announcing a gift for the next; its search answers when `search_up`.
+    fn mock_epic(count: usize, search_up: bool, requests: Requests) -> String {
+        test_http::spawn(move |request| {
+            let path = request.path.as_str();
+            requests.lock().unwrap().push(format!("{} {path} {}", request.method, request.body));
+            if path.starts_with("/freeGamesPromotions") {
+                let offer = |start: &str, end: &str| {
+                    json!([ { "promotionalOffers": [ { "startDate": start, "endDate": end,
+                               "discountSetting": { "discountType": "PERCENTAGE", "discountPercentage": 0 } } ] } ])
+                };
+                let gift = |id: &str, slug: &str, now: bool| {
+                    let window = offer("2026-01-01T00:00:00.000Z", "2999-01-01T00:00:00.000Z");
+                    json!({ "title": format!("Gift {id}"), "id": id, "productSlug": slug,
+                            "price": { "totalPrice": { "originalPrice": 999, "currencyCode": "EUR", "currencyInfo": { "decimals": 2 } } },
+                            "promotions": if now { json!({ "promotionalOffers": window, "upcomingPromotionalOffers": [] }) }
+                                          else { json!({ "promotionalOffers": [], "upcomingPromotionalOffers": window }) } })
+                };
+                let elements = json!([gift("sale1", "sale-1", true), gift("next", "next-gift", false)]);
+                return (200, json!({ "data": { "Catalog": { "searchStore": { "elements": elements } } } }).to_string());
+            }
+            if path == "/graphql" && request.method == "POST" {
+                if !search_up {
+                    return (403, "<html>challenge</html>".into());
+                }
+                let asked: Value = serde_json::from_str(&request.body).unwrap_or_default();
+                let start = asked.pointer("/variables/start").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let size = asked.pointer("/variables/count").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let elements: Vec<Value> = (start..count.min(start + size))
+                    .map(|n| epic_sale_element(&format!("sale{}", n + 1), 2000, 1000, "2999-01-01T00:00:00.000Z", &format!("sale-{}", n + 1)))
+                    .collect();
+                let page = json!({ "elements": elements, "paging": { "count": size, "total": count } });
+                return (200, json!({ "data": { "Catalog": { "searchStore": page } } }).to_string());
+            }
+            (404, "{}".into())
+        })
+    }
+
+    #[test]
+    fn epic_is_read_a_page_at_a_time_after_its_gifts() {
+        let requests = Requests::default();
+        let epic = mock_epic(85, true, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(closed(), &epic, closed());
+        let plain = DealQuery::default();
+        let first = client.fetch_page(DealStore::Epic, 1, &plain, Lang::It, "IT").unwrap();
+        // The two gifts, then the 40 on sale but the one given away, listed once, as a gift
+        assert_eq!(first.deals.len(), 41);
+        assert_eq!(first.deals[0].id, "epic:sale1");
+        assert_eq!(first.deals[0].discount_percent, 100);
+        assert!(first.deals[1].upcoming);
+        assert_eq!(first.deals.iter().filter(|d| d.id == "epic:sale1").count(), 1);
+        assert_eq!(first.deals[2].id, "epic:sale2");
+        assert!(first.has_more);
+        assert_eq!(first.total, None);
+        let second = client.fetch_page(DealStore::Epic, 2, &plain, Lang::It, "IT").unwrap();
+        assert_eq!((second.deals.len(), second.has_more), (40, true));
+        assert_eq!(second.deals[0].id, "epic:sale41");
+        let third = client.fetch_page(DealStore::Epic, 3, &plain, Lang::It, "IT").unwrap();
+        assert_eq!((third.deals.len(), third.has_more), (5, false));
+
+        let asked = requests.lock().unwrap().clone();
+        assert_eq!(asked.iter().filter(|r| r.contains("freeGamesPromotions")).count(), 1, "the gifts are on the first page only");
+        let searches: Vec<Value> = asked
+            .iter()
+            .filter_map(|r| r.strip_prefix("POST /graphql "))
+            .map(|body| serde_json::from_str(body).unwrap())
+            .collect();
+        assert_eq!(searches.len(), 3);
+        for (n, search) in searches.iter().enumerate() {
+            assert_eq!(search["query"], EPIC_SALE_QUERY);
+            assert_eq!(
+                search["variables"],
+                json!({ "country": "IT", "locale": "it", "count": 40, "start": n * 40, "onSale": true, "category": "games/edition/base" })
+            );
+        }
+    }
+
+    #[test]
+    fn epics_gifts_stay_when_its_search_does_not_answer() {
+        let requests = Requests::default();
+        let challenged = mock_epic(85, false, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(closed(), &challenged, closed());
+        let plain = DealQuery::default();
+        let first = client.fetch_page(DealStore::Epic, 1, &plain, Lang::It, "IT").unwrap();
+        assert_eq!(first.deals.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["epic:sale1", "epic:next"]);
+        assert!(!first.has_more, "nothing more to read");
+        assert_eq!(client.fetch_page(DealStore::Epic, 2, &plain, Lang::It, "IT").unwrap_err(), FetchError::Status(403));
+        assert_eq!(requests.lock().unwrap().iter().filter(|r| r.starts_with("POST /graphql")).count(), 2, "a refusal is not asked again");
+
+        // The gifts not answering, the sales are listed all the same
+        let search_only = test_http::spawn(|request| {
+            if request.path == "/graphql" {
+                let elements = json!([epic_sale_element("a1", 2000, 1000, "2999-01-01T00:00:00.000Z", "a-1")]);
+                (200, json!({ "data": { "Catalog": { "searchStore": { "elements": elements, "paging": { "total": 1 } } } } }).to_string())
+            } else {
+                (500, "{}".into())
+            }
         });
+        let client = DealsClient::with_base_urls(closed(), &search_only, closed());
+        let page = client.fetch_page(DealStore::Epic, 1, &plain, Lang::It, "IT").unwrap();
+        assert_eq!((page.deals.len(), page.has_more), (1, false));
+        // An answer that is not a list is an error; with neither, the page is one
+        let odd = test_http::spawn(|request| {
+            if request.path == "/graphql" { (200, r#"{"data": null, "errors": [{"message": "x"}]}"#.into()) } else { (500, "{}".into()) }
+        });
+        let client = DealsClient::with_base_urls(closed(), &odd, closed());
+        assert!(matches!(client.fetch_page(DealStore::Epic, 2, &plain, Lang::It, "IT"), Err(FetchError::BadAnswer(_))));
+        assert_eq!(client.fetch_page(DealStore::Epic, 1, &plain, Lang::It, "IT").unwrap_err(), FetchError::Status(500));
+    }
+
+    #[test]
+    fn stores_not_searched_are_one_list_whatever_the_search() {
+        let requests = Requests::default();
+        let epic = mock_epic(3, true, Arc::clone(&requests));
         let client = DealsClient::with_base_urls(closed(), &epic, closed());
         let cache = DealPageCache::default();
         let searched = DealQuery { text: "zzz".into(), ..Default::default() };
         let page = client.fetch_page_cached(&cache, DealStore::Epic, 1, &searched, Lang::It, "IT", false).unwrap();
-        assert_eq!((page.deals.len(), page.total, page.has_more), (1, Some(1), false));
-        assert_eq!(page.deals[0].title, "Gift", "the search is the page's to apply");
+        assert_eq!((page.deals.len(), page.total, page.has_more), (4, None, false));
+        assert!(page.deals.iter().all(|d| !d.title.contains("zzz")), "the search is the page's to apply");
         // Kept under no search at all: any search finds it
         let again = client.fetch_page_cached(&cache, DealStore::Epic, 1, &DealQuery::default(), Lang::It, "IT", false).unwrap();
         assert_eq!(again, page);
+        assert_eq!(requests.lock().unwrap().len(), 2, "one read of the gifts and one of the sales");
     }
 
     /// A product of the Microsoft Store's list of deals, as it answers (December 2026), trimmed.
