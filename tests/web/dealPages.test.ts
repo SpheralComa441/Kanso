@@ -8,6 +8,8 @@ import {
   NO_FILTERS,
   addCounts,
   canLoadMore,
+  isPaged,
+  isSearched,
   loadsByItself,
   noPages,
   pagesKey,
@@ -173,6 +175,15 @@ describe("what each store is asked", () => {
     }
   });
 
+  it("reads the Microsoft Store a page at a time but asks it nothing", () => {
+    assert.equal(isPaged("microsoft"), true);
+    assert.equal(isSearched("microsoft"), false);
+    assert.deepEqual(storeQuery("microsoft", { text: "forza", sort: "price", maxPrice: 10 }), QUERY);
+    // A search, a price or an order does not read its pages again
+    assert.equal(pagesKey("it", "microsoft", { text: "forza", sort: "title", maxPrice: 5 }), pagesKey("it", "microsoft", QUERY));
+    assert.notEqual(pagesKey("en", "microsoft", QUERY), pagesKey("it", "microsoft", QUERY));
+  });
+
   it("sends a search tidy, and no price limit of zero", () => {
     const asked = storeQuery("gog", { text: "  the   witcher\t3 ", sort: "featured", maxPrice: 0 });
     assert.equal(asked.text, "the witcher 3");
@@ -199,6 +210,13 @@ describe("filters", () => {
     assert.equal(passesFilters(deal("steam:1", { title: "Gwent" }), { ...NO_FILTERS, words }), true);
     assert.equal(passesFilters(deal("others:1", { title: "Gwent" }), { ...NO_FILTERS, words }), false);
     assert.equal(passesFilters(deal("others:2", { title: "The Witcher 3" }), { ...NO_FILTERS, words }), true);
+  });
+
+  it("searches here what was read of the Microsoft Store, which takes no search", () => {
+    const words = searchWords("forza");
+    assert.equal(passesFilters(deal("microsoft:9A", { title: "Forza Horizon 5" }), { ...NO_FILTERS, words }), true);
+    assert.equal(passesFilters(deal("microsoft:9B", { title: "Halo Infinite" }), { ...NO_FILTERS, words }), false);
+    assert.equal(passesFilters(deal("microsoft:9C", { finalPrice: 30 }), { ...NO_FILTERS, maxPrice: 20 }), false);
   });
 
   it("finds words in any order, case and accents aside", () => {
@@ -294,6 +312,16 @@ describe("counts on the tabs", () => {
   it("counts what is shown, and that there is more, while the store has said no total", () => {
     const untold = withPage(noPages("k"), page("gog", 1, ["gog:1"], { total: null }));
     assert.deepEqual(storeCount("gog", untold, 1, NO_FILTERS), { value: 1, more: true });
+  });
+
+  it("counts what is shown of the Microsoft Store, which gives no total, with more while it has pages", () => {
+    const listed = withPage(noPages("k"), page("microsoft", 1, ["microsoft:9A", "microsoft:9B"], { total: null }));
+    assert.deepEqual(storeCount("microsoft", listed, 2, NO_FILTERS), { value: 2, more: true });
+    // A total it said would not stand for a search done here
+    const told = withPage(noPages("k"), page("microsoft", 1, ["microsoft:9A"], { total: 500 }));
+    assert.deepEqual(storeCount("microsoft", told, 1, { ...NO_FILTERS, words: ["halo"] }), { value: 1, more: true });
+    const ended = withPage(listed, page("microsoft", 2, [], { hasMore: false, total: null }));
+    assert.deepEqual(storeCount("microsoft", ended, 2, NO_FILTERS), { value: 2, more: false });
   });
 
   it("adds the counts up, with more if one has more", () => {

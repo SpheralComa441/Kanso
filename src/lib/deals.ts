@@ -5,6 +5,7 @@ const STORE_NAMES: Record<Exclude<DealStore, "others">, string> = {
   steam: "Steam",
   epic: "Epic Games",
   gog: "GOG",
+  microsoft: "Microsoft Store",
 };
 
 /** A store's name; the "others" are a group, named in the user's language. */

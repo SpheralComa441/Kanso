@@ -11,8 +11,17 @@ export const MAX_PAGE = 100;
 /** Pages read in a row that add nothing the page shows, before the end of the list stops reading by itself. */
 export const MAX_IDLE_LOADS = 3;
 
-/** Steam and GOG are read a page at a time, searched and sorted by the store itself; the others are read whole. */
+/** Steam, GOG and the Microsoft Store are read a page at a time; the others are read whole. */
 export function isPaged(store: DealStore): boolean {
+  return store === "steam" || store === "gog" || store === "microsoft";
+}
+
+/**
+ * Steam and GOG are asked the search, the highest price and the order, and say how many deals
+ * they have for it. The Microsoft Store lists its deals in its own order and takes no search:
+ * the page filters and sorts the pages it has read of it, as it does the stores read whole.
+ */
+export function isSearched(store: DealStore): boolean {
   return store === "steam" || store === "gog";
 }
 
@@ -75,11 +84,11 @@ export function loadsByItself(pages: StorePages | undefined): boolean {
 /**
  * The query as a store is asked it: Steam sorts only by price and by title, GOG also by
  * discount; for the rest each is asked in its own order (the page sorts what it has), so that
- * choosing an order the store cannot do does not read the same pages again. The stores read
- * whole take no query.
+ * choosing an order the store cannot do does not read the same pages again. The stores not
+ * searched take no query.
  */
 export function storeQuery(store: DealStore, query: DealQuery): DealQuery {
-  if (!isPaged(store)) return { text: "", sort: "featured", maxPrice: null };
+  if (!isSearched(store)) return { text: "", sort: "featured", maxPrice: null };
   const asked: DealSort[] = store === "steam" ? ["price", "title"] : ["price", "title", "discount"];
   return {
     text: query.text.split(/\s+/).filter(Boolean).join(" ").slice(0, 80),
@@ -129,7 +138,7 @@ export function filtersHere(filters: DealFilters): boolean {
 
 /** Whether a deal passes the filters. A free game upcoming on Epic has no discount yet: a lowest discount leaves it out. */
 export function passesFilters(deal: Deal, filters: DealFilters): boolean {
-  if (!isPaged(deal.store) && !titleHasWords(deal.title, filters.words)) return false;
+  if (!isSearched(deal.store) && !titleHasWords(deal.title, filters.words)) return false;
   if (filters.minDiscount !== null && (deal.upcoming || deal.discountPercent < filters.minDiscount)) return false;
   if (filters.maxPrice !== null && !deal.upcoming && deal.finalPrice > filters.maxPrice) return false;
   return true;
@@ -179,11 +188,12 @@ export interface TabCount {
 
 /**
  * What a store's tab counts. For Steam and GOG, the number the store gives for the search,
- * while the page filters nothing more; otherwise (and for the stores read whole) what the page
- * shows, with "more" while the store has pages not read yet (once one is read).
+ * while the page filters nothing more; otherwise (the Microsoft Store, which gives no number,
+ * and the stores read whole) what the page shows, with "more" while the store has pages not
+ * read yet (once one is read).
  */
 export function storeCount(store: DealStore, pages: StorePages | undefined, shown: number, filters: DealFilters): TabCount {
-  if (isPaged(store) && !filtersHere(filters) && pages?.total != null) {
+  if (isSearched(store) && !filtersHere(filters) && pages?.total != null) {
     return { value: pages.total, more: false };
   }
   // Before the store's first page, nothing is known of what it has

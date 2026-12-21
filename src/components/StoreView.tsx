@@ -41,6 +41,7 @@ const STORE_BADGE: Record<DealStore, string> = {
   steam: "border-sky-500/30 bg-sky-500/15 text-sky-300",
   epic: "border-zinc-500/30 bg-zinc-500/20 text-zinc-200",
   gog: "border-fuchsia-500/30 bg-fuchsia-500/15 text-fuchsia-300",
+  microsoft: "border-indigo-500/30 bg-indigo-500/15 text-indigo-300",
   others: "border-emerald-500/30 bg-emerald-500/15 text-emerald-300",
 };
 
@@ -610,7 +611,8 @@ export function StoreView({
   };
 
   // The liked deals as the stores list them now. A liked Steam deal not among the pages read
-  // is asked of Steam; for GOG's, that cannot be done, and they are listed as not read
+  // is asked of Steam; for GOG's and the Microsoft Store's, that cannot be done, and they are
+  // listed as not read
   const readById = useMemo(() => new Map(read.map((deal) => [deal.id, deal])), [read]);
   const lookupKey = store.liked
     .filter((entry) => entry.store === "steam" && !readById.has(entry.id))
@@ -734,7 +736,7 @@ export function StoreView({
     return known !== undefined && known.page >= MAX_PAGE && (known.total ?? 0) > known.deals.length;
   });
   const narrowed = searched.trim() !== "" || minDiscount !== null || maxPrice !== null;
-  // The currency of the prices the filter speaks of: Steam's and GOG's, the country's
+  // The currency of the prices the filter speaks of: Steam's, GOG's and the Microsoft Store's, the country's
   const currency = deals.find((deal) => isPaged(deal.store))?.currency ?? deals[0]?.currency ?? "EUR";
   const priceLimit = (amount: number) => {
     try {

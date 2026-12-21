@@ -1629,7 +1629,7 @@ export async function openWeatherSource(): Promise<void> {
 }
 
 /** The stores whose deals the Store page lists. */
-export const DEAL_STORES: DealStore[] = ["steam", "epic", "gog", "others"];
+export const DEAL_STORES: DealStore[] = ["steam", "epic", "gog", "microsoft", "others"];
 
 /** The Store settings as the backend would keep them. */
 export function withStoreConfig(value: unknown): StoreConfig {

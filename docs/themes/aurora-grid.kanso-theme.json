@@ -98,7 +98,7 @@
     "pagesPosition": "bottom"
   },
   "store": {
-    "tabs": ["picks", "all", "steam", "epic", "gog", "others", "liked"],
+    "tabs": ["picks", "all", "steam", "epic", "gog", "microsoft", "others", "liked"],
     "layout": "grid",
     "figures": true
   },
