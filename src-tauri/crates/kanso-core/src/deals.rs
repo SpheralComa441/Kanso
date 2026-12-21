@@ -436,7 +436,7 @@ impl DealsClient {
             Vec::new()
         } else {
             let items = self.steam_store_items(&listing.appids, lang, country)?;
-            let currency = self.steam_currency(lang, country);
+            let currency = self.steam_currency(lang, country)?;
             steam_deals_in_order(&items, &listing.appids, &currency, lang, &self.steam_assets_base_url)
         };
         let has_more = page < MAX_PAGE
@@ -465,7 +465,7 @@ impl DealsClient {
             return Ok(Vec::new());
         }
         let items = self.steam_store_items(&appids, lang, &country)?;
-        let currency = self.steam_currency(lang, &country);
+        let currency = self.steam_currency(lang, &country)?;
         Ok(steam_deals_in_order(&items, &appids, &currency, lang, &self.steam_assets_base_url))
     }
 
@@ -495,26 +495,30 @@ impl DealsClient {
 
     /// The currency Steam prices `country` in. Its store service gives prices without saying
     /// in what: its featured lists say it, and are asked once a session for each country.
-    /// Without them, the currency the country most likely has.
-    fn steam_currency(&self, lang: Lang, country: &str) -> String {
+    /// Without them, the currency Kanso knows Steam sells in there; else an error, not a guess.
+    fn steam_currency(&self, lang: Lang, country: &str) -> Result<String, FetchError> {
         if let Some(known) = self.steam_currencies.lock().unwrap_or_else(|p| p.into_inner()).get(country) {
-            return known.clone();
+            return Ok(known.clone());
         }
         let url = format!(
             "{}/api/featuredcategories?l={}&cc={country}",
             self.steam_store_base_url,
             lang.steam_language()
         );
-        match self.get_json(&url).ok().as_ref().and_then(steam_currency_of_featured) {
-            Some(currency) => {
+        let said = self.get_json(&url).and_then(|root| {
+            steam_currency_of_featured(&root)
+                .ok_or_else(|| FetchError::BadAnswer("Steam did not say what currency its prices are in".into()))
+        });
+        match said {
+            Ok(currency) => {
                 self.steam_currencies
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .insert(country.to_string(), currency.clone());
-                currency
+                Ok(currency)
             }
             // Not kept: asked again next time
-            None => currency_for_country(country).to_string(),
+            Err(error) => known_steam_currency(country).map(str::to_string).ok_or(error),
         }
     }
 
@@ -852,6 +856,16 @@ pub fn normalize_country(raw: &str) -> String {
 /// country's own where Kanso knows it, else US dollars.
 pub fn currency_for_country(country: &str) -> &'static str {
     known_currency(country).unwrap_or("USD")
+}
+
+/// The currency Steam sells in in a country, for those Kanso knows it of: the country's own,
+/// but the euro in Sweden and Denmark (seen on all the countries of [`known_currency`],
+/// December 2026).
+fn known_steam_currency(country: &str) -> Option<&'static str> {
+    match country {
+        "SE" | "DK" => Some("EUR"),
+        _ => known_currency(country),
+    }
 }
 
 /// The currency of a country, for those Kanso knows it of.
@@ -1971,6 +1985,41 @@ mod tests {
             1,
             "the currency is asked once"
         );
+    }
+
+    #[test]
+    fn steam_prices_are_never_in_a_guessed_currency() {
+        // Its featured lists do not answer at first, then answer without a currency, then say it
+        let featured = Arc::new(Mutex::new((503, json!({}))));
+        let answer = Arc::clone(&featured);
+        let steam = test_http::spawn(move |request| {
+            if request.path.starts_with("/search/results/") {
+                (200, search_answer(&[7], json!(1)))
+            } else if request.path.starts_with("/IStoreBrowseService/GetItems/v1/") {
+                (200, json!({ "response": { "store_items": [steam_item(7, 1000, 4000, 75)] } }).to_string())
+            } else {
+                let (status, body) = answer.lock().unwrap().clone();
+                (status, body.to_string())
+            }
+        });
+        let client = DealsClient::with_base_urls(&steam, closed(), closed());
+        let page = |country| client.fetch_page(DealStore::Steam, 1, &DealQuery::default(), Lang::En, country);
+        let liked = |country| client.fetch_steam_deals(&[7], Lang::En, country);
+        // Steam sells in euro in Sweden and Denmark, whatever their own currency
+        for (country, currency) in [("IT", "EUR"), ("US", "USD"), ("GB", "GBP"), ("SE", "EUR"), ("DK", "EUR"), ("NO", "NOK")] {
+            assert_eq!(page(country).unwrap().deals[0].currency, currency, "{country}");
+        }
+        assert!(matches!(page("JP"), Err(FetchError::Status(503))));
+        assert!(matches!(liked("JP"), Err(FetchError::Status(503))));
+
+        *featured.lock().unwrap() = (200, json!({ "specials": { "items": [] } }));
+        assert!(matches!(page("JP"), Err(FetchError::BadAnswer(_))));
+
+        // What was not known is asked again, and what Steam says comes before what Kanso knows
+        *featured.lock().unwrap() = (200, json!({ "specials": { "items": [ { "id": 7, "currency": "JPY" } ] } }));
+        assert_eq!(page("JP").unwrap().deals[0].currency, "JPY");
+        assert_eq!(liked("JP").unwrap()[0].currency, "JPY");
+        assert_eq!(page("NO").unwrap().deals[0].currency, "JPY");
     }
 
     #[test]
