@@ -115,7 +115,7 @@ Una volta installato, Kanso controlla automaticamente le nuove versioni su GitHu
 SHA-256 e installare gli aggiornamenti direttamente in app, con una finestra in linea con il
 tema attivo.
 
-![La finestra di aggiornamento in app coordinata con il tema attivo, con le novità di Kanso 0.5.0 e verifica SHA-256](docs/screenshots/updater.webp)
+![La finestra di aggiornamento in app coordinata con il tema attivo, con le novità di Kanso 0.5.1 e verifica SHA-256](docs/screenshots/updater.webp)
 
 ## Temi e plugin
 
