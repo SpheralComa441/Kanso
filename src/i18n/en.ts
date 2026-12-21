@@ -648,7 +648,7 @@ export const en: Dictionary = {
   "settings.storeStores": "Stores to show",
   "settings.storeStoresHelp": "A store turned off appears neither on the page nor on Home.",
   "settings.storeFrom.steam": "Every discounted game, read a page at a time from store.steampowered.com.",
-  "settings.storeFrom.epic": "This week's free games and the announced ones, from Epic Games' site.",
+  "settings.storeFrom.epic": "This week's free games, the announced ones and every discounted game, read a page at a time from Epic Games' store.",
   "settings.storeFrom.gog": "Every discounted game, read a page at a time from GOG's catalog.",
   "settings.storeFrom.microsoft": "Discounted games for Windows and Xbox, from apps.microsoft.com (prices in your country's currency).",
   "settings.storeFrom.others": "Humble, Fanatical, GreenManGaming and more via CheapShark (USD prices).",

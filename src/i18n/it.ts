@@ -658,7 +658,7 @@ export const it = {
   "settings.storeStores": "Store da mostrare",
   "settings.storeStoresHelp": "Uno store spento non compare né nella pagina né sulla Home.",
   "settings.storeFrom.steam": "Tutti i giochi scontati, letti una pagina alla volta da store.steampowered.com.",
-  "settings.storeFrom.epic": "I giochi gratis della settimana e quelli annunciati, dal sito di Epic Games.",
+  "settings.storeFrom.epic": "I giochi gratis della settimana, quelli annunciati e tutti i giochi scontati, letti una pagina alla volta dallo store di Epic Games.",
   "settings.storeFrom.gog": "Tutti i giochi scontati, letti una pagina alla volta dal catalogo di GOG.",
   "settings.storeFrom.microsoft": "Giochi scontati per Windows e Xbox, da apps.microsoft.com (prezzi nella valuta del tuo paese).",
   "settings.storeFrom.others": "Humble, Fanatical, GreenManGaming e altri tramite CheapShark (prezzi in USD).",

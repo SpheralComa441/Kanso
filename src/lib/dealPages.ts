@@ -11,15 +11,16 @@ export const MAX_PAGE = 100;
 /** Pages read in a row that add nothing the page shows, before the end of the list stops reading by itself. */
 export const MAX_IDLE_LOADS = 3;
 
-/** Steam, GOG and the Microsoft Store are read a page at a time; the others are read whole. */
+/** Steam, Epic, GOG and the Microsoft Store are read a page at a time; the other shops are read whole. */
 export function isPaged(store: DealStore): boolean {
-  return store === "steam" || store === "gog" || store === "microsoft";
+  return store === "steam" || store === "epic" || store === "gog" || store === "microsoft";
 }
 
 /**
  * Steam and GOG are asked the search, the highest price and the order, and say how many deals
- * they have for it. The Microsoft Store lists its deals in its own order and takes no search:
- * the page filters and sorts the pages it has read of it, as it does the stores read whole.
+ * they have for it. Epic and the Microsoft Store list their deals in their own order and take
+ * no search: the page filters and sorts the pages it has read of them, as it does the stores
+ * read whole.
  */
 export function isSearched(store: DealStore): boolean {
   return store === "steam" || store === "gog";
@@ -188,8 +189,8 @@ export interface TabCount {
 
 /**
  * What a store's tab counts. For Steam and GOG, the number the store gives for the search,
- * while the page filters nothing more; otherwise (the Microsoft Store, which gives no number,
- * and the stores read whole) what the page shows, with "more" while the store has pages not
+ * while the page filters nothing more; otherwise (Epic and the Microsoft Store, which give no
+ * number, and the stores read whole) what the page shows, with "more" while the store has pages not
  * read yet (once one is read).
  */
 export function storeCount(store: DealStore, pages: StorePages | undefined, shown: number, filters: DealFilters): TabCount {

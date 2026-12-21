@@ -692,14 +692,15 @@ export const PREVIEW_MOCK_DEALS: Deal[] = [
   }
 ];
 
-/** How the preview's made-up Steam, GOG and Microsoft Store fill their pages, as the stores do. */
+/** How the preview's made-up Steam, Epic, GOG and Microsoft Store fill their pages, as the stores do. */
 const PREVIEW_PAGED = {
   steam: { pageSize: 50, count: 180 },
+  epic: { pageSize: 40, count: 60 },
   gog: { pageSize: 48, count: 100 },
   microsoft: { pageSize: 40, count: 90 },
 } as const;
 type PreviewPaged = keyof typeof PREVIEW_PAGED;
-const PREVIEW_PAGED_COLOR: Record<PreviewPaged, string> = { steam: "#2b4a6b", gog: "#5a2b6b", microsoft: "#2b336b" };
+const PREVIEW_PAGED_COLOR: Record<PreviewPaged, string> = { steam: "#2b4a6b", epic: "#3a3a3f", gog: "#5a2b6b", microsoft: "#2b336b" };
 const PREVIEW_TITLE_WORDS = ["Iron", "Hollow", "Neon", "Echo", "Ember", "Frost", "Atlas", "Rune", "Drift", "Tide"];
 const PREVIEW_TITLE_NOUNS = ["Knight", "Protocol", "Valley", "Odyssey", "Garden", "Signal", "Harbor", "Legacy", "Frontier", "Circuit"];
 const PREVIEW_DEAL_GENRES = [["Azione"], ["GDR", "Avventura"], ["Strategia"], ["Simulazione", "Indie"], ["Corse"], ["Avventura", "Indie"]];
@@ -712,7 +713,14 @@ function previewPagedDeal(store: PreviewPaged, n: number): Deal {
   const discountPercent = PREVIEW_DISCOUNTS[(n * 3) % PREVIEW_DISCOUNTS.length];
   const appid = String(900000 + n);
   return {
-    id: store === "steam" ? `steam:${appid}` : store === "gog" ? `gog:preview-${n}` : `microsoft:9PREVIEW${String(n).padStart(4, "0")}`,
+    id:
+      store === "steam"
+        ? `steam:${appid}`
+        : store === "gog"
+          ? `gog:preview-${n}`
+          : store === "epic"
+            ? `epic:preview${n}`
+            : `microsoft:9PREVIEW${String(n).padStart(4, "0")}`,
     store,
     seller: null,
     title,
@@ -721,7 +729,9 @@ function previewPagedDeal(store: PreviewPaged, n: number): Deal {
         ? `https://store.steampowered.com/app/${appid}/`
         : store === "gog"
           ? `https://www.gog.com/en/game/preview_${n}`
-          : `https://apps.microsoft.com/detail/9preview${String(n).padStart(4, "0")}?gl=IT&hl=it-IT`,
+          : store === "epic"
+            ? `https://store.epicgames.com/it/p/preview-${n}`
+            : `https://apps.microsoft.com/detail/9preview${String(n).padStart(4, "0")}?gl=IT&hl=it-IT`,
     imageUrl: previewBanner(title, PREVIEW_PAGED_COLOR[store], "#10141c"),
     originalPrice,
     finalPrice: Math.round(originalPrice * (100 - discountPercent)) / 100,
@@ -730,7 +740,8 @@ function previewPagedDeal(store: PreviewPaged, n: number): Deal {
     upcoming: false,
     startsAt: null,
     // GOG does not say when its discounts end; the Microsoft Store, for most of them
-    endsAt: store === "steam" || (store === "microsoft" && n % 3 === 0) ? Date.now() + ((n % 9) + 1) * (DAY_MS / 2) : null,
+    endsAt:
+      store === "steam" || store === "epic" || (store === "microsoft" && n % 3 === 0) ? Date.now() + ((n % 9) + 1) * (DAY_MS / 2) : null,
     steamAppid: store === "steam" ? appid : null,
     genres: PREVIEW_DEAL_GENRES[n % PREVIEW_DEAL_GENRES.length],
   };
@@ -738,8 +749,8 @@ function previewPagedDeal(store: PreviewPaged, n: number): Deal {
 
 /**
  * A page of the preview's deals, a moment later, as the backend would answer: Steam and GOG
- * by pages, searched, limited in price and sorted as asked of them; the Microsoft Store by
- * pages in its own order, with no total; the others whole. With
+ * by pages, searched, limited in price and sorted as asked of them; Epic (its gifts first)
+ * and the Microsoft Store by pages in their own order, with no total; the others whole. With
  * `?previewDealsFail=<store>` in the address, that store does not answer (to see how the page
  * copes).
  */
@@ -749,16 +760,19 @@ export async function previewDealsPage(store: DealStore, page: number, query: De
     throw new Error(`${store} did not answer`);
   }
   const fetchedAt = Date.now();
-  if (store !== "steam" && store !== "gog" && store !== "microsoft") {
+  if (store !== "steam" && store !== "epic" && store !== "gog" && store !== "microsoft") {
     const deals = page === 1 ? PREVIEW_MOCK_DEALS.filter((deal) => deal.store === store) : [];
     return { store, page, deals, hasMore: false, total: deals.length, fetchedAt };
   }
   const { pageSize, count } = PREVIEW_PAGED[store];
-  if (store === "microsoft") {
+  if (store === "epic" || store === "microsoft") {
     // Searched by nobody and with no count: the page filters what it has read
     const start = (page - 1) * pageSize;
-    const deals = Array.from({ length: Math.max(0, Math.min(pageSize, count - start)) }, (_, n) => previewPagedDeal(store, start + n));
-    return { store, page, deals, hasMore: deals.length > 0, total: null, fetchedAt };
+    const deals = [
+      ...(page === 1 ? PREVIEW_MOCK_DEALS.filter((deal) => deal.store === store) : []),
+      ...Array.from({ length: Math.max(0, Math.min(pageSize, count - start)) }, (_, n) => previewPagedDeal(store, start + n)),
+    ];
+    return { store, page, deals, hasMore: start + pageSize < count || (store === "microsoft" && deals.length > 0), total: null, fetchedAt };
   }
   const words = query.text.toLowerCase().split(/\s+/).filter(Boolean);
   const all = [

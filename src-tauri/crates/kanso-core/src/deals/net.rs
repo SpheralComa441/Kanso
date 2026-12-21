@@ -122,10 +122,38 @@ impl Retries {
 /// answer is cut short or broken, or the store says it is busy (429) or in trouble (5xx).
 /// Any other refusal (404, 403...) is final: asking again would get the same.
 pub(crate) fn get_json(agent: &ureq::Agent, pacer: &Pacer, retries: &Retries, url: &str) -> Result<Value, FetchError> {
+    ask_json(agent, pacer, retries, url, None)
+}
+
+/// [`get_json`] for a store that is asked with a JSON document (`POST`), such as a GraphQL
+/// query: only questions that change nothing at the store, so asking again is harmless.
+pub(crate) fn post_json(
+    agent: &ureq::Agent,
+    pacer: &Pacer,
+    retries: &Retries,
+    url: &str,
+    body: &Value,
+) -> Result<Value, FetchError> {
+    ask_json(agent, pacer, retries, url, Some(body))
+}
+
+/// Asks `url` for a JSON document: with `body`, posting it; without, a plain `GET`.
+fn ask_json(
+    agent: &ureq::Agent,
+    pacer: &Pacer,
+    retries: &Retries,
+    url: &str,
+    body: Option<&Value>,
+) -> Result<Value, FetchError> {
     let mut tries = 0;
     loop {
         pacer.wait_turn(url);
-        let (error, asked_wait) = match agent.get(url).set("Accept", "application/json").call() {
+        let request = agent.request(if body.is_some() { "POST" } else { "GET" }, url).set("Accept", "application/json");
+        let answer = match body {
+            Some(body) => request.send_json(body),
+            None => request.call(),
+        };
+        let (error, asked_wait) = match answer {
             Ok(response) => match response.into_json::<Value>() {
                 Ok(value) => return Ok(value),
                 Err(e) => (FetchError::Network(e.to_string()), None),
