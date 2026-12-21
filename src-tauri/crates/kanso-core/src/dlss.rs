@@ -9,8 +9,10 @@
 //! the user's games, from a file the user chose, or, when the user turned that on, downloaded
 //! from NVIDIA's own public repository ([`NvidiaDlss`]). Kanso ships no library and hosts
 //! none: the files are NVIDIA's, under NVIDIA's licence. The original is kept beside the new
-//! file (`<name>.kanso-original`) and put back by [`restore`]; it is never overwritten by a
-//! later replacement, so what comes back is always what the game shipped with.
+//! file (`<name>.kanso-original`) and put back by [`restore`]; a later replacement keeps it.
+//! What Kanso put is noted beside it too (`<name>.kanso-put`): a library written in its place
+//! afterwards, by an update or a repair of the game, is what the game has now, so the old
+//! original is not put back over it and the next replacement keeps that library instead.
 
 use crate::pe_version::{file_version, FileVersion};
 use serde::{Deserialize, Serialize};
@@ -29,6 +31,10 @@ const MAX_ENTRIES: usize = 60_000;
 pub const BACKUP_SUFFIX: &str = ".kanso-original";
 /// What a library is written as before it takes the place of the old one.
 const INCOMING_SUFFIX: &str = ".kanso-new";
+/// The note beside a library of what Kanso put in its place.
+const PUT_SUFFIX: &str = ".kanso-put";
+/// The largest note read: one is a few dozen bytes.
+const MAX_NOTE_BYTES: u64 = 4096;
 /// The largest library accepted from the network: NVIDIA's are under 100 MB.
 const MAX_DOWNLOAD_BYTES: u64 = 300 * 1024 * 1024;
 
@@ -94,7 +100,8 @@ pub struct DlssFile {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DlssFiles {
     pub libraries: Vec<DlssFile>,
-    /// Each original kept: the part, and the file (`<library>.kanso-original`).
+    /// Each original to put back: the part, and the file (`<library>.kanso-original`). One
+    /// whose library the game has replaced since is not among them.
     pub originals: Vec<(DlssPart, PathBuf)>,
 }
 
@@ -103,6 +110,69 @@ pub fn original_path(library: &Path) -> PathBuf {
     let mut name = library.file_name().unwrap_or_default().to_os_string();
     name.push(BACKUP_SUFFIX);
     library.with_file_name(name)
+}
+
+/// The library an original was kept for: its name without `.kanso-original`.
+fn library_of(original: &Path) -> Option<PathBuf> {
+    original
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(BACKUP_SUFFIX))
+        .filter(|name| !name.is_empty())
+        .map(|name| original.with_file_name(name))
+}
+
+/// The file beside a library that notes what Kanso put in its place.
+fn put_path(library: &Path) -> PathBuf {
+    let mut name = library.file_name().unwrap_or_default().to_os_string();
+    name.push(PUT_SUFFIX);
+    library.with_file_name(name)
+}
+
+/// What Kanso put in a library's place: what tells it from a library written there afterwards.
+#[derive(Serialize, Deserialize)]
+struct Put {
+    version: [u16; 4],
+    size: u64,
+}
+
+/// What Kanso noted it put in `library`'s place. A note that cannot be read is no note.
+fn put_of(library: &Path) -> Option<Put> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(put_path(library)).ok()?.take(MAX_NOTE_BYTES).read_to_end(&mut bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Notes beside `library` that Kanso just put it there, at `version`. A note that cannot be
+/// written leaves the original taken to hold, as with no note at all.
+fn note_put(library: &Path, version: FileVersion) {
+    let Ok(meta) = std::fs::metadata(library) else { return };
+    if let Ok(bytes) = serde_json::to_vec(&Put { version: version.0, size: meta.len() }) {
+        let _ = crate::models::write_bytes_atomic(&put_path(library), &bytes);
+    }
+}
+
+/// Whether the original kept beside `library` is still the one to put back. It is while the
+/// library Kanso put is in its place. Once another one took that place (an update or a repair
+/// of the game, another program), that one is what the game has now, and the original is not
+/// put back over it. An original kept with no note of what was put (by Kanso 0.5.0 or before)
+/// is taken to hold, as it was then.
+fn original_holds(library: &Path) -> bool {
+    let Some(put) = put_of(library) else { return true };
+    match (file_version(library), std::fs::metadata(library)) {
+        (Some(version), Ok(meta)) => version.0 == put.version && meta.len() == put.size,
+        // No library there, or none with a version: nothing stands in the original's way
+        _ => true,
+    }
+}
+
+/// Removes a file, if there is one.
+fn remove_if_there(path: &Path) -> std::io::Result<()> {
+    clear_readonly(path);
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        outcome => outcome,
+    }
 }
 
 /// Looks through a game's folder for the three libraries and the originals kept beside them.
@@ -145,6 +215,8 @@ pub fn find_dlss_files(install_dir: &Path) -> DlssFiles {
             }
         }
     }
+    // An original whose library the game has replaced since is not one to put back
+    found.originals.retain(|(_, original)| library_of(original).is_none_or(|library| original_holds(&library)));
     // The same order on every run, whatever order the disk lists its entries in
     found.libraries.sort_by(|a, b| a.path.cmp(&b.path));
     found.originals.sort();
@@ -229,8 +301,10 @@ pub fn check_part(files: &DlssFiles, part: DlssPart, source: &Path) -> Result<()
 }
 
 /// Replaces every copy of `part` in a game that is older than `source` with `source`, keeping
-/// each original beside it. Copies of DLSS 1, which newer libraries do not stand in for, and
-/// copies already as new are left alone. Returns how many copies were replaced.
+/// each original beside it, and noting what was put. A copy replaced before keeps the original
+/// it has, unless the game has replaced the library since: that library is then the one kept.
+/// Copies of DLSS 1, which newer libraries do not stand in for, and copies already as new are
+/// left alone. Returns how many copies were replaced.
 ///
 /// Nothing is replaced unless every copy can be written. Each copy is then replaced whole or
 /// not at all: the new file is written beside the old one and takes its place in one step.
@@ -247,11 +321,19 @@ pub fn replace_part(files: &DlssFiles, part: DlssPart, source: &Path) -> Result<
     let mut replaced = 0;
     for file in older {
         let original = original_path(&file.path);
+        let put = put_path(&file.path);
         let incoming = {
             let mut name = file.path.file_name().unwrap_or_default().to_os_string();
             name.push(INCOMING_SUFFIX);
             file.path.with_file_name(name)
         };
+        // An original whose library the game has replaced since is not what the game has any
+        // more: the library in its place is, and is kept instead. The old one goes even if
+        // the replacement then fails, as it is of no use either way.
+        if original.exists() && !original_holds(&file.path) {
+            remove_if_there(&original).map_err(|error| DlssError::Busy(error.to_string()))?;
+            let _ = remove_if_there(&put);
+        }
         // The original is kept once: a second replacement must not put a replaced file in its place
         let kept_now = !original.exists();
         let outcome = (|| -> std::io::Result<()> {
@@ -261,6 +343,9 @@ pub fn replace_part(files: &DlssFiles, part: DlssPart, source: &Path) -> Result<
             }
             std::fs::copy(source, &incoming)?;
             clear_readonly(&incoming);
+            // The note of what was put before goes first: once the library is replaced it would
+            // say that something else is in place, and the original would be taken for outdated
+            remove_if_there(&put)?;
             clear_readonly(&file.path);
             std::fs::rename(&incoming, &file.path)
         })();
@@ -272,12 +357,15 @@ pub fn replace_part(files: &DlssFiles, part: DlssPart, source: &Path) -> Result<
             }
             return Err(DlssError::Busy(error.to_string()));
         }
+        note_put(&file.path, new_version);
         replaced += 1;
     }
     Ok(replaced)
 }
 
 /// Puts back the originals Kanso kept, for one part or for all. Returns how many came back.
+/// An original whose library the game has replaced since is not put back: [`find_dlss_files`]
+/// leaves it out, and the next replacement takes its place.
 pub fn restore(files: &DlssFiles, part: Option<DlssPart>) -> Result<u32, DlssError> {
     let mut going_back = Vec::new();
     for (kept_part, original) in &files.originals {
@@ -285,13 +373,7 @@ pub fn restore(files: &DlssFiles, part: Option<DlssPart>) -> Result<u32, DlssErr
             continue;
         }
         // "<library>.kanso-original" goes back to "<library>"
-        let Some(library) = original
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| name.strip_suffix(BACKUP_SUFFIX))
-            .filter(|name| !name.is_empty())
-            .map(|name| original.with_file_name(name))
-        else {
+        let Some(library) = library_of(original) else {
             continue;
         };
         going_back.push((original, library));
@@ -307,6 +389,8 @@ pub fn restore(files: &DlssFiles, part: Option<DlssPart>) -> Result<u32, DlssErr
         clear_readonly(original);
         clear_readonly(library);
         std::fs::rename(original, library).map_err(|error| DlssError::Busy(error.to_string()))?;
+        // What is in place is the game's own again: nothing Kanso put is left to note
+        let _ = remove_if_there(&put_path(library));
         restored += 1;
     }
     Ok(restored)
@@ -528,6 +612,71 @@ mod tests {
         // No stray file is left in the game's folder
         let names: Vec<String> = std::fs::read_dir(game.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert!(names.iter().all(|name| !name.contains("kanso")), "{names:?}");
+    }
+
+    #[test]
+    fn an_original_whose_library_the_game_replaced_since_is_not_put_back_and_gives_way() {
+        let game = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let copy = game.path().join("nvngx_dlss.dll");
+        write_versioned_file(&copy, [3, 5, 0, 0]);
+        let newer = other.path().join("nvngx_dlss.dll");
+        write_versioned_file(&newer, [310, 2, 1, 0]);
+        assert_eq!(replace_part(&find_dlss_files(game.path()), DlssPart::SuperResolution, &newer), Ok(1));
+
+        // An update of the game writes its own library over the one Kanso put
+        write_versioned_file(&copy, [310, 5, 0, 0]);
+        let updated = std::fs::read(&copy).unwrap();
+        assert_eq!(find_dlss(game.path()), [library(DlssPart::SuperResolution, "310.5", 1, false)], "the sheet does not take it for Kanso's");
+        assert_eq!(restore(&find_dlss_files(game.path()), None), Ok(0));
+        assert_eq!(std::fs::read(&copy).unwrap(), updated, "the old original is not put back over it");
+        assert!(original_path(&copy).exists(), "nor thrown away by a restore");
+
+        // The next update keeps the game's library as the original, and that is what comes back
+        let newest = other.path().join("newest.dll");
+        write_versioned_file(&newest, [310, 9, 16, 0]);
+        assert_eq!(replace_part(&find_dlss_files(game.path()), DlssPart::SuperResolution, &newest), Ok(1));
+        assert_eq!(std::fs::read(original_path(&copy)).unwrap(), updated);
+        assert_eq!(find_dlss(game.path()), [library(DlssPart::SuperResolution, "310.9.16", 1, true)]);
+        assert_eq!(restore(&find_dlss_files(game.path()), None), Ok(1));
+        assert_eq!(std::fs::read(&copy).unwrap(), updated);
+        let names: Vec<String> = std::fs::read_dir(game.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|name| !name.contains("kanso")), "{names:?}");
+    }
+
+    #[test]
+    fn a_library_written_again_at_the_version_kanso_put_is_told_apart_by_its_size() {
+        let game = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let copy = game.path().join("nvngx_dlss.dll");
+        write_versioned_file(&copy, [3, 5, 0, 0]);
+        let newer = other.path().join("nvngx_dlss.dll");
+        write_versioned_file(&newer, [310, 2, 1, 0]);
+        assert_eq!(replace_part(&find_dlss_files(game.path()), DlssPart::SuperResolution, &newer), Ok(1));
+
+        // Another build of the same version, as a repair of the game could write
+        let mut rebuilt = program_with_version([310, 2, 1, 0], true);
+        rebuilt.extend_from_slice(&[0; 512]);
+        std::fs::write(&copy, &rebuilt).unwrap();
+        assert_eq!(version_at(&copy), Some([310, 2, 1, 0]));
+        assert_eq!(restore(&find_dlss_files(game.path()), None), Ok(0));
+        assert_eq!(std::fs::read(&copy).unwrap(), rebuilt);
+    }
+
+    #[test]
+    fn an_original_kept_with_no_note_of_what_was_put_goes_back_as_before() {
+        // As Kanso 0.5.0 and before left a game: the original beside the library, and no note
+        let game = tempfile::tempdir().unwrap();
+        let copy = game.path().join("nvngx_dlss.dll");
+        write_versioned_file(&original_path(&copy), [3, 5, 0, 0]);
+        write_versioned_file(&copy, [310, 5, 0, 0]);
+        assert_eq!(find_dlss(game.path()), [library(DlssPart::SuperResolution, "310.5", 1, true)]);
+        // A note cut short says nothing either
+        std::fs::write(put_path(&copy), b"{\"version\":[310,5").unwrap();
+        assert_eq!(find_dlss(game.path()), [library(DlssPart::SuperResolution, "310.5", 1, true)]);
+        assert_eq!(restore(&find_dlss_files(game.path()), None), Ok(1));
+        assert_eq!(version_at(&copy), Some([3, 5, 0, 0]));
+        assert!(!put_path(&copy).exists());
     }
 
     #[test]

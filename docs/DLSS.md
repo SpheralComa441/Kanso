@@ -15,8 +15,13 @@ the Italian one.*
   Generation), `nvngx_dlssd.dll` (Ray Reconstruction) — e ne legge la versione.
 - **Una libreria viene sostituita solo se lo chiedi tu**, gioco per gioco, con un clic.
 - **L'originale è sempre conservato** accanto al file nuovo (`<nome>.kanso-original`) e
-  *Ripristina l'originale* lo rimette. Un secondo aggiornamento non sovrascrive mai
-  l'originale conservato: ciò che torna è sempre ciò con cui il gioco è stato installato.
+  *Ripristina l'originale* lo rimette. Un secondo aggiornamento non sovrascrive l'originale
+  conservato. Accanto c'è anche un file piccolo (`<nome>.kanso-put`) con la versione e la
+  dimensione della libreria messa da Kanso. Se in seguito al suo posto ne arriva un'altra (un
+  aggiornamento o una riparazione del gioco, un altro programma), Kanso considera quella
+  l'originale: *Ripristina l'originale* non le rimette sopra il file vecchio, e il prossimo
+  aggiornamento conserva lei al posto del vecchio. Un originale conservato da Kanso 0.5.0 o
+  precedente non ha quel file, e viene rimesso come prima.
 - **Entra in un gioco solo un file firmato da NVIDIA**: lo conferma Windows, non Kanso.
 - **Kanso non contiene e non distribuisce nessuna libreria di NVIDIA.** Non sono nel
   repository né nell'installer.
@@ -90,7 +95,7 @@ accanto al pulsante, e *Ripristina l'originale* rimette tutto com'era.
 Dall'ambiente di sviluppo (Linux) non si è potuto provare: il controllo della firma, che usa
 funzioni di Windows; il download fatto dall'app stessa (gli indirizzi sono stati provati a
 mano, e la libreria scaricata è risultata firmata da NVIDIA); la sostituzione in una cartella
-di gioco vera.
+di gioco vera; un aggiornamento vero del gioco dopo una sostituzione.
 
 ---
 
@@ -101,8 +106,12 @@ di gioco vera.
   Generation), `nvngx_dlssd.dll` (Ray Reconstruction) — and reads each one's version.
 - **A library is replaced only when you ask**, game by game, with a click.
 - **The original is always kept** beside the new file (`<name>.kanso-original`) and *Restore
-  the original* puts it back. A second update never overwrites the original kept: what comes
-  back is always what the game was installed with.
+  the original* puts it back. A second update does not overwrite the original kept. A small
+  file beside it (`<name>.kanso-put`) holds the version and size of the library Kanso put. If
+  another one takes its place later (an update or a repair of the game, another program),
+  Kanso counts that one as the original: *Restore the original* does not put the old file
+  back over it, and the next update keeps it instead of the old one. An original kept by
+  Kanso 0.5.0 or earlier has no such file, and goes back as before.
 - **Only a file signed by NVIDIA goes into a game**: Windows confirms it, not Kanso.
 - **Kanso neither contains nor distributes any NVIDIA library.** They are not in the
   repository or in the installer.
@@ -157,4 +166,5 @@ levels below the game's folder.
 
 From the development environment (Linux) these could not be tried: the signature check, which
 uses Windows functions; the download made by the app itself (the addresses were tried by
-hand, and the library downloaded was signed by NVIDIA); a replacement in a real game folder.
+hand, and the library downloaded was signed by NVIDIA); a replacement in a real game folder;
+a real update of the game after a replacement.

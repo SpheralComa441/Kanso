@@ -2,6 +2,10 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## Unreleased
+
+- **DLSS.** *Restore the original* no longer puts an older library back over the one an update of the game brought. Kanso now notes beside each library it puts what it put, by version and size (`<name>.kanso-put`). Once another library takes that place (an update or a repair of the game, another program), that one counts as the original: *Restore the original* leaves it in place, and the next *Update* keeps it instead of the old one. Originals kept by Kanso 0.5.0 or earlier have no note and go back as before.
+
 ## 0.5.0
 
 - **Plugins in a process of their own.** Each plugin in use runs in a copy of Kanso with no window, which ends about a minute after the plugin's last call, and with Kanso however Kanso ends. A call that has not ended at the 30 s limit is ended with that process, whatever kept it going (one long built-in operation, a promise that swallows the stop, a full memory, a request a host holds): before, it could run on for minutes or until Kanso was quit, and Kanso waited behind it, the background labels of every plugin, the update of the plugins' libraries and installing or removing a plugin among them. Nothing a call answers or stores after its 30 s is kept.
