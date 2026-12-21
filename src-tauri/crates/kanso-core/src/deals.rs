@@ -659,6 +659,7 @@ impl DealsClient {
             .collect();
         let ids: Vec<&str> = deals.iter().filter_map(|deal| deal.id.strip_prefix("microsoft:")).collect();
         let mut offers: HashMap<String, Vec<MicrosoftOffer>> = HashMap::new();
+        let mut unanswered = None;
         for chunk in ids.chunks(MICROSOFT_PRODUCTS_PER_REQUEST) {
             match self.get_json(&format!(
                 "{}/v7.0/products?bigIds={}&market={country}&languages={locale}",
@@ -667,20 +668,40 @@ impl DealsClient {
             )) {
                 Ok(answer) => offers.extend(parse_microsoft_offers(&answer)),
                 // What was learnt stays; the rest of the page goes without
-                Err(_) => break,
+                Err(error) => {
+                    unanswered = Some(error);
+                    break;
+                }
             }
         }
+        // The list gives its prices without saying in what. A country's are all in one currency:
+        // the one the catalog says of a game is that of the whole page
+        let mut said: Option<String> = None;
+        let mut unsaid = Vec::new();
         for deal in &mut deals {
-            let Some(found) = deal.id.strip_prefix("microsoft:").and_then(|id| offers.get(id)) else {
-                continue;
-            };
+            let found = deal.id.strip_prefix("microsoft:").and_then(|id| offers.get(id));
             // The catalog's offer at the price the list shows: the sale, not the Game Pass one
-            if let Some(offer) = found.iter().find(|offer| {
+            let offer = found.into_iter().flatten().find(|offer| {
                 (offer.price - deal.final_price).abs() < 0.005
                     && deal.original_price.is_some_and(|msrp| (offer.msrp - msrp).abs() < 0.005)
-            }) {
+            });
+            if let Some(offer) = offer {
                 deal.currency = offer.currency.clone();
                 deal.ends_at = offer.ends_at;
+                said.get_or_insert_with(|| offer.currency.clone());
+            } else {
+                unsaid.push(deal);
+            }
+        }
+        if !unsaid.is_empty() {
+            // Not a guess: yen shown as dollars are worse than a page to ask again
+            let Some(currency) = said.or_else(|| known_currency(country).map(str::to_string)) else {
+                return Err(unanswered.unwrap_or_else(|| {
+                    FetchError::BadAnswer("the Microsoft Store did not say what currency its prices are in".into())
+                }));
+            };
+            for deal in unsaid {
+                deal.currency.clone_from(&currency);
             }
         }
         Ok(DealsPage {
@@ -827,14 +848,21 @@ pub fn normalize_country(raw: &str) -> String {
     }
 }
 
-/// Currency GOG prices are requested in for a country (GOG requires one explicitly).
+/// Currency GOG prices are requested in for a country (GOG requires one explicitly): the
+/// country's own where Kanso knows it, else US dollars.
 pub fn currency_for_country(country: &str) -> &'static str {
+    known_currency(country).unwrap_or("USD")
+}
+
+/// The currency of a country, for those Kanso knows it of.
+fn known_currency(country: &str) -> Option<&'static str> {
     const EUROZONE: &[&str] = &[
         "AT", "BE", "BG", "HR", "CY", "EE", "FI", "FR", "DE", "GR", "IE", "IT", "LV", "LT", "LU",
         "MT", "NL", "PT", "SK", "SI", "ES",
     ];
-    match country {
+    Some(match country {
         c if EUROZONE.contains(&c) => "EUR",
+        "US" => "USD",
         "GB" => "GBP",
         "PL" => "PLN",
         "CH" => "CHF",
@@ -845,8 +873,8 @@ pub fn currency_for_country(country: &str) -> &'static str {
         "AU" => "AUD",
         "BR" => "BRL",
         "CN" => "CNY",
-        _ => "USD",
-    }
+        _ => return None,
+    })
 }
 
 /// The games of a page of Steam's store search (`infinite=1`): its answer is the HTML of the
@@ -1287,8 +1315,8 @@ pub fn parse_gog_catalog(root: &Value) -> Vec<Deal> {
 
 /// The deals of a page of the Microsoft Store's list: games on sale for less than their usual
 /// price, with the store's page, the picture that suits a tile, scaled by the store's picture
-/// server, and the store's categories as genres. The currency is the country's usual one until
-/// the product catalog says it.
+/// server, and the store's categories as genres. The list does not say the currency: it is the
+/// one of [`currency_for_country`] until the product catalog says it.
 pub fn parse_microsoft_deals(root: &Value, lang: Lang, country: &str) -> Vec<Deal> {
     let Some(products) = root.get("productsList").and_then(Value::as_array) else {
         return Vec::new();
@@ -1649,6 +1677,7 @@ mod tests {
         assert_eq!(currency_for_country("IT"), "EUR");
         assert_eq!(currency_for_country("GB"), "GBP");
         assert_eq!(currency_for_country("RU"), "USD");
+        assert_eq!((known_currency("US"), known_currency("MX")), (Some("USD"), None));
     }
 
     #[test]
@@ -2440,10 +2469,56 @@ mod tests {
         // Kept under no search at all: any search finds it
         let again = client.fetch_page_cached(&cache, DealStore::Microsoft, 1, &DealQuery::default(), Lang::It, "IT", false).unwrap();
         assert_eq!(again, page);
+        // The list does not say its currency: where Kanso does not know the country's, there is
+        // nothing to show, and nothing to keep either
+        for _ in 0..2 {
+            let unknown = client.fetch_page_cached(&cache, DealStore::Microsoft, 1, &DealQuery::default(), Lang::Es, "MX", false);
+            assert!(matches!(unknown, Err(FetchError::Status(503))), "{unknown:?}");
+        }
+        // Past the end there is no price to say the currency of
+        let past = client.fetch_page(DealStore::Microsoft, 2, &DealQuery::default(), Lang::Es, "MX").unwrap();
+        assert_eq!((past.deals.len(), past.has_more), (0, false));
         // A list that is not one is an error, not an empty page
         let broken = test_http::spawn(|_| (200, json!({ "title": "Deal" }).to_string()));
         let client = DealsClient::with_base_urls(closed(), closed(), closed()).with_microsoft_base_url(&broken);
         assert!(matches!(client.fetch_page(DealStore::Microsoft, 1, &DealQuery::default(), Lang::It, "IT"), Err(FetchError::BadAnswer(_))));
+    }
+
+    #[test]
+    fn a_microsoft_page_is_in_the_one_currency_its_catalog_says() {
+        // The catalog knows one game of the page, in pesos; of another it has only another price
+        let microsoft = test_http::spawn(|request| {
+            if request.path.starts_with("/api/Reco/GetComputedProductsList") {
+                let products: Vec<Value> = ["9A", "9B", "9C"].iter().map(|id| microsoft_product(id, 1399.0, 979.3)).collect();
+                return (200, json!({ "productsList": products }).to_string());
+            }
+            let known = microsoft_catalog_product("9B", 1399.0, 979.3, "2027-01-02T23:59:59.0000000Z");
+            let other = microsoft_catalog_product("9C", 70.0, 60.0, "2027-01-02T23:59:59.0000000Z");
+            let answer = json!({ "Products": [known, other] }).to_string();
+            (200, answer.replace("\"EUR\"", if request.path.contains("market=MX") { "\"MXN\"" } else { "\"PLN\"" }))
+        });
+        let client = DealsClient::with_base_urls(closed(), closed(), closed()).with_microsoft_base_url(&microsoft);
+        for (country, currency) in [("MX", "MXN"), ("IT", "PLN")] {
+            let page = client.fetch_page(DealStore::Microsoft, 1, &DealQuery::default(), Lang::Es, country).unwrap();
+            let read: Vec<_> = page.deals.iter().map(|deal| (deal.id.as_str(), deal.currency.as_str(), deal.ends_at.is_some())).collect();
+            assert_eq!(
+                read,
+                vec![("microsoft:9A", currency, false), ("microsoft:9B", currency, true), ("microsoft:9C", currency, false)],
+                "what the catalog says comes before what Kanso knows of the country"
+            );
+        }
+
+        // It answers, and has none of the page's prices: the currency stays unknown
+        let silent = test_http::spawn(|request| {
+            if request.path.starts_with("/api/Reco/GetComputedProductsList") {
+                return (200, json!({ "productsList": [microsoft_product("9A", 1399.0, 979.3)] }).to_string());
+            }
+            (200, json!({ "Products": [] }).to_string())
+        });
+        let client = DealsClient::with_base_urls(closed(), closed(), closed()).with_microsoft_base_url(&silent);
+        let read = |country| client.fetch_page(DealStore::Microsoft, 1, &DealQuery::default(), Lang::En, country);
+        assert!(matches!(read("MX"), Err(FetchError::BadAnswer(_))));
+        assert_eq!(read("US").unwrap().deals[0].currency, "USD");
     }
 
     #[test]
