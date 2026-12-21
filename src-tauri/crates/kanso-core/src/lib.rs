@@ -52,7 +52,7 @@ pub use config::{
     AutoBackupConfig, CustomCollection, ExportDefaultsConfig, PluginState, SCANNABLE_PLATFORMS,
 };
 pub use db::LibraryDb;
-pub use deals::{Deal, DealStore, DealsClient, DealsReport};
+pub use deals::{Deal, DealPageCache, DealQuery, DealSort, DealStore, DealsClient, DealsPage, FetchError};
 pub use export::{
     format_game_share_card, format_library_export, write_library_export, ExportFormat,
     ExportLibraryOptions, DEFAULT_EXPORT_COLUMNS, EXPORT_COLUMNS,

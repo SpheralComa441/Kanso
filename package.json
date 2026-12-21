@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test:rust": "cargo test -p kanso-core --manifest-path src-tauri/Cargo.toml",
+    "test:web": "node --test \"tests/web/**/*.test.ts\"",
     "fonts": "node scripts/generate-fonts-css.mjs"
   },
   "dependencies": {

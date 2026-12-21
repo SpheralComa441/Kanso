@@ -1,4 +1,4 @@
-import type { Deal, DetectedGame, DlssLibrary, EmulatorInfo, NewsItem, NewsSourceInfo } from "../types/game";
+import type { Deal, DealQuery, DealsPage, DealStore, DetectedGame, DlssLibrary, EmulatorInfo, NewsItem, NewsSourceInfo } from "../types/game";
 
 /**
  * Sample library shown only in the browser preview (`npm run dev` outside Tauri),
@@ -691,3 +691,70 @@ export const PREVIEW_MOCK_DEALS: Deal[] = [
     genres: [],
   }
 ];
+
+/** How the preview's made-up Steam and GOG fill their pages, as the stores do. */
+const PREVIEW_PAGED = {
+  steam: { pageSize: 50, count: 180 },
+  gog: { pageSize: 48, count: 100 },
+} as const;
+const PREVIEW_TITLE_WORDS = ["Iron", "Hollow", "Neon", "Echo", "Ember", "Frost", "Atlas", "Rune", "Drift", "Tide"];
+const PREVIEW_TITLE_NOUNS = ["Knight", "Protocol", "Valley", "Odyssey", "Garden", "Signal", "Harbor", "Legacy", "Frontier", "Circuit"];
+const PREVIEW_DEAL_GENRES = [["Azione"], ["GDR", "Avventura"], ["Strategia"], ["Simulazione", "Indie"], ["Corse"], ["Avventura", "Indie"]];
+const PREVIEW_DISCOUNTS = [20, 35, 50, 60, 75, 80, 90];
+
+/** The `n`th made-up discount of a store read a page at a time. */
+function previewPagedDeal(store: "steam" | "gog", n: number): Deal {
+  const title = `${PREVIEW_TITLE_WORDS[n % 10]} ${PREVIEW_TITLE_NOUNS[Math.floor(n / 10) % 10]}${n >= 100 ? ` ${Math.floor(n / 100) + 1}` : ""}`;
+  const originalPrice = 9.99 + (n % 6) * 10;
+  const discountPercent = PREVIEW_DISCOUNTS[(n * 3) % PREVIEW_DISCOUNTS.length];
+  const appid = String(900000 + n);
+  return {
+    id: store === "steam" ? `steam:${appid}` : `gog:preview-${n}`,
+    store,
+    seller: null,
+    title,
+    url: store === "steam" ? `https://store.steampowered.com/app/${appid}/` : `https://www.gog.com/en/game/preview_${n}`,
+    imageUrl: previewBanner(title, store === "steam" ? "#2b4a6b" : "#5a2b6b", "#10141c"),
+    originalPrice,
+    finalPrice: Math.round(originalPrice * (100 - discountPercent)) / 100,
+    currency: "EUR",
+    discountPercent,
+    upcoming: false,
+    startsAt: null,
+    // GOG does not say when its discounts end
+    endsAt: store === "steam" ? Date.now() + ((n % 9) + 1) * (DAY_MS / 2) : null,
+    steamAppid: store === "steam" ? appid : null,
+    genres: PREVIEW_DEAL_GENRES[n % PREVIEW_DEAL_GENRES.length],
+  };
+}
+
+/**
+ * A page of the preview's deals, a moment later, as the backend would answer: Steam and GOG
+ * by pages, searched, limited in price and sorted as asked of them; the others whole. With
+ * `?previewDealsFail=<store>` in the address, that store does not answer (to see how the page
+ * copes).
+ */
+export async function previewDealsPage(store: DealStore, page: number, query: DealQuery): Promise<DealsPage> {
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  if (new URLSearchParams(window.location.search).get("previewDealsFail") === store) {
+    throw new Error(`${store} did not answer`);
+  }
+  const fetchedAt = Date.now();
+  if (store !== "steam" && store !== "gog") {
+    const deals = page === 1 ? PREVIEW_MOCK_DEALS.filter((deal) => deal.store === store) : [];
+    return { store, page, deals, hasMore: false, total: deals.length, fetchedAt };
+  }
+  const { pageSize, count } = PREVIEW_PAGED[store];
+  const words = query.text.toLowerCase().split(/\s+/).filter(Boolean);
+  const all = [
+    ...PREVIEW_MOCK_DEALS.filter((deal) => deal.store === store),
+    ...Array.from({ length: count }, (_, n) => previewPagedDeal(store, n)),
+  ]
+    .filter((deal) => words.every((word) => deal.title.toLowerCase().includes(word)))
+    .filter((deal) => query.maxPrice === null || deal.finalPrice <= query.maxPrice);
+  if (query.sort === "price") all.sort((a, b) => a.finalPrice - b.finalPrice);
+  else if (query.sort === "title") all.sort((a, b) => a.title.localeCompare(b.title));
+  else if (query.sort === "discount" && store === "gog") all.sort((a, b) => b.discountPercent - a.discountPercent);
+  const start = (page - 1) * pageSize;
+  return { store, page, deals: all.slice(start, start + pageSize), hasMore: start + pageSize < all.length, total: all.length, fetchedAt };
+}

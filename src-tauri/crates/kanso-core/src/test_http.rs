@@ -23,6 +23,16 @@ impl Request {
 /// Serves `handler` on a local port and returns its base address. The handler returns the
 /// status code and the JSON body of each answer.
 pub(crate) fn spawn(handler: impl Fn(&Request) -> (u16, String) + Send + 'static) -> String {
+    spawn_with_headers(move |request| {
+        let (status, body) = handler(request);
+        (status, Vec::new(), body)
+    })
+}
+
+/// Like [`spawn`], with headers of the handler's own added to each answer.
+pub(crate) fn spawn_with_headers(
+    handler: impl Fn(&Request) -> (u16, Vec<(String, String)>, String) + Send + 'static,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
     let base_url = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -53,9 +63,10 @@ pub(crate) fn spawn(handler: impl Fn(&Request) -> (u16, String) + Send + 'static
                 body: String::from_utf8_lossy(&body).to_string(),
             };
 
-            let (status, answer) = handler(&request);
+            let (status, extra, answer) = handler(&request);
+            let extra: String = extra.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
             let header = format!(
-                "HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
                 answer.len()
             );
             let mut writer = &stream;

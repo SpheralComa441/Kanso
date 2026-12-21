@@ -64,6 +64,9 @@ jobs:
       - name: Verify TypeScript & frontend bundle
         run: npm run build
 
+      - name: Run frontend unit tests (Store pages, filters, order)
+        run: npm run test:web
+
       - name: Run core unit tests (scanners, metadata, library database)
         run: cargo test -p kanso-core --locked --manifest-path src-tauri/Cargo.toml
 

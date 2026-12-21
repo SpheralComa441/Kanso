@@ -13,8 +13,8 @@ use std::time::Duration;
 const DEFAULT_SGDB_BASE_URL: &str = "https://www.steamgriddb.com/api/v2";
 const DEFAULT_STEAM_STORE_BASE_URL: &str = "https://store.steampowered.com";
 const DEFAULT_STEAM_COMMUNITY_BASE_URL: &str = "https://steamcommunity.com";
-const DEFAULT_STEAM_API_BASE_URL: &str = "https://api.steampowered.com";
-const DEFAULT_STEAM_ASSETS_BASE_URL: &str =
+pub(crate) const DEFAULT_STEAM_API_BASE_URL: &str = "https://api.steampowered.com";
+pub(crate) const DEFAULT_STEAM_ASSETS_BASE_URL: &str =
     "https://shared.akamai.steamstatic.com/store_item_assets";
 
 /// Metadata extracted from the public Steam Store API (`&l=italian`).
@@ -51,7 +51,7 @@ pub struct EnrichOutcome {
 }
 
 /// How many of a game's Steam community tags are kept, most relevant first.
-const MAX_GAME_TAGS: usize = 15;
+pub(crate) const MAX_GAME_TAGS: usize = 15;
 
 /// How long to wait before automatically retrying a game whose metadata is still incomplete.
 pub const METADATA_RETRY_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
@@ -1828,16 +1828,7 @@ impl MetadataClient {
                     continue;
                 };
                 let ranked = ranked_tag_ids(item);
-
-                let mut genres: Vec<String> = Vec::new();
-                for genre in ranked.iter().filter_map(|id| steam_genre_of_tag(*id, self.lang)) {
-                    if !genres.iter().any(|known| known == genre) {
-                        genres.push(genre.to_string());
-                    }
-                }
-                if item.get("is_free").and_then(Value::as_bool) == Some(true) {
-                    genres.push(in_language(&STEAM_FREE_TO_PLAY_GENRE, self.lang).to_string());
-                }
+                let genres = steam_genres_of_ranked_tags(item, &ranked, self.lang);
 
                 details.push(SteamAppDetails {
                     appid: *appid,
@@ -2540,6 +2531,25 @@ fn listed_store_item(items: &[Value], appid: u64) -> Option<&Value> {
     })
 }
 
+/// The store genres of an item of the store service, named in `lang`: read off its community
+/// tags (asked with `include_tag_count`), plus "Free to Play" when the item says it is free.
+pub(crate) fn steam_genres_of_item(item: &Value, lang: Lang) -> Vec<String> {
+    steam_genres_of_ranked_tags(item, &ranked_tag_ids(item), lang)
+}
+
+fn steam_genres_of_ranked_tags(item: &Value, ranked: &[u64], lang: Lang) -> Vec<String> {
+    let mut genres: Vec<String> = Vec::new();
+    for genre in ranked.iter().filter_map(|id| steam_genre_of_tag(*id, lang)) {
+        if !genres.iter().any(|known| known == genre) {
+            genres.push(genre.to_string());
+        }
+    }
+    if item.get("is_free").and_then(Value::as_bool) == Some(true) {
+        genres.push(in_language(&STEAM_FREE_TO_PLAY_GENRE, lang).to_string());
+    }
+    genres
+}
+
 /// Ids of a store item's community tags, most relevant (heaviest) first.
 fn ranked_tag_ids(item: &Value) -> Vec<u64> {
     let mut weighted: Vec<(u64, u64)> = item
@@ -2700,7 +2710,7 @@ fn detect_image_extension(url: &str, content_type: &str) -> &'static str {
     }
 }
 
-fn percent_encode_path_segment(input: &str) -> String {
+pub(crate) fn percent_encode_path_segment(input: &str) -> String {
     let mut encoded = String::with_capacity(input.len());
     for byte in input.as_bytes() {
         match *byte {
@@ -2713,7 +2723,7 @@ fn percent_encode_path_segment(input: &str) -> String {
     encoded
 }
 
-fn decode_basic_html_entities(s: &str) -> String {
+pub(crate) fn decode_basic_html_entities(s: &str) -> String {
     s.replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&#x27;", "'")
