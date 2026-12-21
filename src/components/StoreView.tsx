@@ -10,6 +10,7 @@ import {
   isPaged,
   loadsByItself,
   noPages,
+  noneAnswered,
   pagesKey,
   passesFilters,
   searchWords,
@@ -727,8 +728,8 @@ export function StoreView({
   const ordered = sortDeals(listed.filter((deal) => passesFilters(deal, filters)), sort, filters.words);
   const tabCount = tab === "all" ? allCount : listTab ? (counts.get(tab) ?? { value: 0, more: false }) : allCount;
   const tabLoading = listTab && (tab === "all" ? shownStores : [tab]).some((name) => statusOf(name) === "loading");
-  /** A store's tab with nothing of it, because it did not answer. */
-  const tabFailed = listTab && tab !== "all" && statusOf(tab) === "failed" && listed.length === 0;
+  /** A tab with nothing in it because its store, or every store, did not answer. */
+  const tabFailed = listTab && listed.length === 0 && noneAnswered(tab === "all" ? shownStores : [tab], pages);
   const loadingMore = tabStores.some((name) => statusOf(name) === "loading" && (pages[name]?.page ?? 0) >= 1);
   const stalled = tabStores.some((name) => canLoadMore(pages[name]) && !loadsByItself(pages[name]));
   const capped = tabStores.some((name) => {
@@ -866,8 +867,8 @@ export function StoreView({
         </div>
       )}
 
-      {/* A store that does not answer is said, and can be asked again; the others stay */}
-      {failedStores.length > 0 && !offline && (
+      {/* A store that does not answer is said, and can be asked again, also when none does; the others stay */}
+      {failedStores.length > 0 && (
         <p id="store-failed" role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-amber-200">
           <span>{t("deals.failedStores", { stores: failedStores.map((name) => storeLabel(name, t)).join(", ") })}</span>
           <button type="button" id="store-retry" onClick={retryFailed} className="font-medium underline underline-offset-2 hover:text-amber-50">

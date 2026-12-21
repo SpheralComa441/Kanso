@@ -751,12 +751,12 @@ function previewPagedDeal(store: PreviewPaged, n: number): Deal {
  * A page of the preview's deals, a moment later, as the backend would answer: Steam and GOG
  * by pages, searched, limited in price and sorted as asked of them; Epic (its gifts first)
  * and the Microsoft Store by pages in their own order, with no total; the others whole. With
- * `?previewDealsFail=<store>` in the address, that store does not answer (to see how the page
- * copes).
+ * `?previewDealsFail=<store>` in the address (or several, with commas), that store does not
+ * answer (to see how the page copes).
  */
 export async function previewDealsPage(store: DealStore, page: number, query: DealQuery): Promise<DealsPage> {
   await new Promise((resolve) => setTimeout(resolve, 350));
-  if (new URLSearchParams(window.location.search).get("previewDealsFail") === store) {
+  if (new URLSearchParams(window.location.search).get("previewDealsFail")?.split(",").includes(store)) {
     throw new Error(`${store} did not answer`);
   }
   const fetchedAt = Date.now();

@@ -72,6 +72,14 @@ export function withPage(current: StorePages, page: DealsPage, shown: (deal: Dea
   };
 }
 
+/**
+ * None of these stores answered. A list of theirs with nothing in it is empty for that, not
+ * because no deal matches: a store that answered, even with nothing, makes it a real answer.
+ */
+export function noneAnswered(stores: readonly DealStore[], pages: Partial<Record<DealStore, StorePages>>): boolean {
+  return stores.length > 0 && stores.every((store) => pages[store]?.status === "failed");
+}
+
 /** The end of the list may read the store's next page: it has more and is not being read. */
 export function canLoadMore(pages: StorePages | undefined): boolean {
   return pages !== undefined && pages.status === "idle" && pages.page >= 1 && pages.hasMore;

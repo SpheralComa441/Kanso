@@ -12,6 +12,7 @@ import {
   isSearched,
   loadsByItself,
   noPages,
+  noneAnswered,
   pagesKey,
   passesFilters,
   searchWords,
@@ -157,6 +158,18 @@ describe("pages of a store", () => {
     assert.equal(pages.deals.length, 0);
     assert.equal(pages.total, 0);
     assert.equal(canLoadMore(pages), false);
+  });
+
+  it("tells no answer from an answer with nothing in it", () => {
+    const failed: StorePages = { ...noPages("k"), status: "failed" };
+    const nothing = withPage(noPages("k"), page("gog", 1, [], { hasMore: false, total: 0 }));
+    assert.equal(noneAnswered(["steam", "epic"], { steam: failed, epic: failed }), true);
+    assert.equal(noneAnswered(["steam"], { steam: failed, gog: nothing }), true);
+    // GOG has nothing for the search: that no deal matches is true, though Steam did not answer
+    assert.equal(noneAnswered(["steam", "gog"], { steam: failed, gog: nothing }), false);
+    assert.equal(noneAnswered(["steam", "epic"], { steam: failed, epic: { ...failed, status: "loading" } }), false);
+    assert.equal(noneAnswered(["steam", "epic"], { steam: failed }), false);
+    assert.equal(noneAnswered([], {}), false);
   });
 });
 
