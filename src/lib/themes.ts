@@ -141,7 +141,7 @@ export const DEFAULT_STATS: ThemeStats = {
   heatmapColor: null,
 };
 export const DEFAULT_STORE: ThemeStore = {
-  tabs: ["all", "picks", "steam", "epic", "gog", "others", "liked"],
+  tabs: ["all", "picks", "steam", "epic", "gog", "microsoft", "others", "liked"],
   layout: "grid",
   figures: true,
 };

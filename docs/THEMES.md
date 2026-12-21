@@ -227,7 +227,7 @@ they had before. The one difference between versions is about `home.sections`, e
     "heatmapColor": null
   },
   "store": {
-    "tabs": ["all", "picks", "steam", "epic", "gog", "others", "liked"],
+    "tabs": ["all", "picks", "steam", "epic", "gog", "microsoft", "others", "liked"],
     "layout": "grid",
     "figures": true
   },
@@ -569,7 +569,7 @@ full page: what Home shows of the Store stays as tiles.*
 
 | Chiave / Key | Valori / Values | Significato / Meaning |
 | --- | --- | --- |
-| `tabs` | elenco di `all`, `picks`, `steam`, `epic`, `gog`, `others`, `liked` | Le schede, nell'ordine scritto: tutte le offerte, «Per te», Steam, Epic Games, GOG, altri store, «Mi piace». Ogni nome una volta sola. Una scheda non nominata non è offerta (tranne `liked` finché l'utente ha offerte con il cuore, vedi sotto); **la prima è quella su cui si apre la pagina**. Ne serve almeno una: `[]` fa rifiutare il file |
+| `tabs` | elenco di `all`, `picks`, `steam`, `epic`, `gog`, `microsoft`, `others`, `liked` | Le schede, nell'ordine scritto: tutte le offerte, «Per te», Steam, Epic Games, GOG, Microsoft Store, altri store, «Mi piace». Ogni nome una volta sola. Una scheda non nominata non è offerta (tranne `liked` finché l'utente ha offerte con il cuore, vedi sotto); **la prima è quella su cui si apre la pagina**. Ne serve almeno una: `[]` fa rifiutare il file |
 | `layout` | `grid`, `list` | `grid`: riquadri con l'immagine in alto. `list`: righe compatte con immagine piccola, titolo, store, generi, scadenza, sconto e prezzo; le azioni «Mi piace» e «Nascondi» sono le stesse |
 | `figures` | `true` / `false` | La riga delle quattro cifre (offerte, gratis ora, sconto più alto, in scadenza) in cima alla scheda `all` |
 

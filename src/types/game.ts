@@ -583,7 +583,7 @@ export interface PluginView {
 }
 
 /** A store Kanso asks for its deals; "others" is every other shop, as CheapShark lists them. */
-export type DealStore = "steam" | "epic" | "gog" | "others";
+export type DealStore = "steam" | "epic" | "gog" | "microsoft" | "others";
 
 export interface Deal {
   id: string;

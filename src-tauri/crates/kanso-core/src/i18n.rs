@@ -59,6 +59,16 @@ impl Lang {
         }
     }
 
+    /// Locale the Microsoft Store and its product catalog are asked in.
+    pub fn microsoft_locale(self) -> &'static str {
+        match self {
+            Lang::It => "it-IT",
+            Lang::En => "en-US",
+            Lang::Es => "es-ES",
+            Lang::Ru => "ru-RU",
+        }
+    }
+
     /// Closest locale GOG's catalog supports (it has no Italian or Spanish).
     pub fn gog_locale(self) -> &'static str {
         match self {

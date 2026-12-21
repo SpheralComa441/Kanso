@@ -1,13 +1,17 @@
-//! Current discounts from the public, key-less endpoints of Steam, the Epic Games Store and GOG,
-//! and, for the other shops (Humble, Fanatical, GreenManGaming…), from CheapShark's public list.
+//! Current discounts from the public, key-less endpoints of Steam, the Epic Games Store, GOG and
+//! the Microsoft Store, and, for the other shops (Fanatical, GreenManGaming…), from CheapShark's
+//! public list.
 //!
-//! Steam and GOG are read a page at a time, as the user scrolls: their discounts run into the
-//! thousands. Steam's store search lists a page of discounted games, and its store service then
-//! says their prices, discounts, end dates, pictures and genres; GOG's catalog says it all at
-//! once. Epic (its free games) and CheapShark are read whole, as before.
+//! Steam, GOG and the Microsoft Store are read a page at a time, as the user scrolls: their
+//! discounts run into the hundreds or thousands. Steam's store search lists a page of
+//! discounted games, and its store service then says their prices, discounts, end dates,
+//! pictures and genres; GOG's catalog says it all at once; the Microsoft Store's list of deals
+//! says prices, pictures and genres, and its product catalog the currency and the end dates.
+//! Epic (its free games) and CheapShark are read whole, as before.
 //!
 //! What reaches the stores: a language and a country for the prices, and, for Steam and GOG,
-//! what the user types in the Store page's search. Nothing at all goes to CheapShark. A store
+//! what the user types in the Store page's search (the Microsoft Store is not searched: the
+//! page looks among what it read). Nothing at all goes to CheapShark. A store
 //! the user left out in Settings is not asked. Requests to one site are spaced out, and a store
 //! that is busy or does not answer is asked again a couple of times before it is reported.
 
@@ -34,6 +38,10 @@ const DEFAULT_STEAM_STORE_BASE_URL: &str = "https://store.steampowered.com";
 const DEFAULT_EPIC_BASE_URL: &str = "https://store-site-backend-static.ak.epicgames.com";
 const DEFAULT_GOG_CATALOG_BASE_URL: &str = "https://catalog.gog.com";
 const DEFAULT_CHEAPSHARK_BASE_URL: &str = "https://www.cheapshark.com";
+const DEFAULT_MICROSOFT_STORE_BASE_URL: &str = "https://apps.microsoft.com";
+const DEFAULT_MICROSOFT_CATALOG_BASE_URL: &str = "https://displaycatalog.mp.microsoft.com";
+/// Where the Microsoft Store's pictures are, which its server scales to the size asked.
+const MICROSOFT_IMAGES: &str = "https://store-images.s-microsoft.com/";
 /// Where a CheapShark deal is opened: its own redirect, as its terms ask of who uses the list.
 const CHEAPSHARK_REDIRECT: &str = "https://www.cheapshark.com/redirect?dealID=";
 /// How many deals to ask CheapShark for; the same game at several shops is listed once.
@@ -45,6 +53,10 @@ const CHEAPSHARK_OWN_STORES: [&str; 3] = ["1", "7", "25"];
 pub const STEAM_PAGE_SIZE: u32 = 50;
 /// Games in a page of GOG's catalog, as its own site shows them.
 pub const GOG_PAGE_SIZE: u32 = 48;
+/// Games in a page of the Microsoft Store's deals: two requests to its product catalog.
+pub const MICROSOFT_PAGE_SIZE: u32 = 40;
+/// Products the Microsoft Store's product catalog describes in one request.
+const MICROSOFT_PRODUCTS_PER_REQUEST: usize = 20;
 /// The deepest page asked for (some five thousand deals): past it, a narrower search is the way.
 pub const MAX_PAGE: u32 = 100;
 /// Steam's search category for games (not their DLC, soundtracks or software).
@@ -60,12 +72,14 @@ pub enum DealStore {
     Steam,
     Epic,
     Gog,
+    /// The Microsoft Store's games for Windows.
+    Microsoft,
     /// Every other shop, as CheapShark lists them; [`Deal::seller`] says which one.
     Others,
 }
 
 impl DealStore {
-    pub const ALL: [DealStore; 4] = [DealStore::Epic, DealStore::Steam, DealStore::Gog, DealStore::Others];
+    pub const ALL: [DealStore; 5] = [DealStore::Epic, DealStore::Steam, DealStore::Gog, DealStore::Microsoft, DealStore::Others];
 
     /// The name the settings and the interface know the store by.
     pub fn name(self) -> &'static str {
@@ -73,13 +87,19 @@ impl DealStore {
             DealStore::Steam => "steam",
             DealStore::Epic => "epic",
             DealStore::Gog => "gog",
+            DealStore::Microsoft => "microsoft",
             DealStore::Others => "others",
         }
     }
 
-    /// The store is read a page at a time, and searched and sorted by the store itself.
-    /// The others are read whole, in one page, whatever the search.
+    /// The store is read a page at a time. The others are read whole, in one page.
     pub fn is_paged(self) -> bool {
+        matches!(self, DealStore::Steam | DealStore::Gog | DealStore::Microsoft)
+    }
+
+    /// The store itself is asked the search, the highest price and the order: Steam and GOG.
+    /// The others are asked their own list, the same whatever the search.
+    pub fn is_searched(self) -> bool {
         matches!(self, DealStore::Steam | DealStore::Gog)
     }
 }
@@ -215,6 +235,8 @@ pub struct DealsClient {
     epic_base_url: String,
     gog_catalog_base_url: String,
     cheapshark_base_url: String,
+    microsoft_store_base_url: String,
+    microsoft_catalog_base_url: String,
     agent: ureq::Agent,
     pacer: Arc<Pacer>,
     retries: Retries,
@@ -261,6 +283,8 @@ impl DealsClient {
             epic_base_url: epic.trim_end_matches('/').to_string(),
             gog_catalog_base_url: gog_catalog.trim_end_matches('/').to_string(),
             cheapshark_base_url: DEFAULT_CHEAPSHARK_BASE_URL.to_string(),
+            microsoft_store_base_url: DEFAULT_MICROSOFT_STORE_BASE_URL.to_string(),
+            microsoft_catalog_base_url: DEFAULT_MICROSOFT_CATALOG_BASE_URL.to_string(),
             agent,
             pacer: Arc::new(Pacer::unpaced()),
             retries: Retries {
@@ -274,6 +298,13 @@ impl DealsClient {
 
     pub fn with_cheapshark_base_url(mut self, cheapshark: &str) -> Self {
         self.cheapshark_base_url = cheapshark.trim_end_matches('/').to_string();
+        self
+    }
+
+    /// The Microsoft Store's list of deals and its product catalog at one other address (tests).
+    pub fn with_microsoft_base_url(mut self, microsoft: &str) -> Self {
+        self.microsoft_store_base_url = microsoft.trim_end_matches('/').to_string();
+        self.microsoft_catalog_base_url = self.microsoft_store_base_url.clone();
         self
     }
 
@@ -315,6 +346,7 @@ impl DealsClient {
         match store {
             DealStore::Steam => self.fetch_steam_page(lang, &country, page, &query),
             DealStore::Gog => self.fetch_gog_page(lang, &country, page, &query),
+            DealStore::Microsoft => self.fetch_microsoft_page(lang, &country, page),
             DealStore::Epic => Ok(whole_list(store, self.fetch_epic_free_games(lang, &country)?)),
             DealStore::Others => Ok(whole_list(store, self.fetch_other_shops(lang, &country)?)),
         }
@@ -336,8 +368,8 @@ impl DealsClient {
         let key = PageKey {
             store,
             page: page.max(1),
-            // A store read whole is the same whatever the search
-            query: if store.is_paged() { query.normalized() } else { DealQuery::default() },
+            // A store not searched is the same whatever the search
+            query: if store.is_searched() { query.normalized() } else { DealQuery::default() },
             lang,
             country: normalize_country(country),
         };
@@ -514,6 +546,66 @@ impl DealsClient {
             has_more: page < MAX_PAGE && pages.is_some_and(|pages| u64::from(page) < pages),
             deals,
             total,
+            fetched_at: now_timestamp_ms(),
+        })
+    }
+
+    /// A page of the Microsoft Store's discounted games for Windows, in its own order: its list
+    /// of deals (prices, pictures, genres), then its product catalog for the currency and the
+    /// end of each discount. Without the catalog's answer the deals are listed all the same,
+    /// in the country's usual currency and without an end date.
+    ///
+    /// The list says it holds 500 deals and that it ends at the tenth page of 50, but it goes
+    /// on past both (seen in December 2026: some 1,900 games over 39 pages): its pages are read
+    /// until one comes back empty, and its total is not shown.
+    pub fn fetch_microsoft_page(&self, lang: Lang, country: &str, page: u32) -> Result<DealsPage, FetchError> {
+        let page = page.max(1);
+        let locale = lang.microsoft_locale();
+        let root = self.get_json(&format!(
+            "{}/api/Reco/GetComputedProductsList?gl={country}&hl={locale}&listName=Deal&pgNo={page}\
+             &noItems={MICROSOFT_PAGE_SIZE}&filteredCategories=AllProducts&mediaType=games",
+            self.microsoft_store_base_url
+        ))?;
+        let Some(rows) = root.get("productsList").and_then(Value::as_array).map(Vec::len) else {
+            return Err(FetchError::BadAnswer("the Microsoft Store answered without its products".into()));
+        };
+        let mut seen = HashSet::new();
+        let mut deals: Vec<Deal> = parse_microsoft_deals(&root, lang, country)
+            .into_iter()
+            .filter(|deal| seen.insert(deal.id.clone()))
+            .collect();
+        let ids: Vec<&str> = deals.iter().filter_map(|deal| deal.id.strip_prefix("microsoft:")).collect();
+        let mut offers: HashMap<String, Vec<MicrosoftOffer>> = HashMap::new();
+        for chunk in ids.chunks(MICROSOFT_PRODUCTS_PER_REQUEST) {
+            match self.get_json(&format!(
+                "{}/v7.0/products?bigIds={}&market={country}&languages={locale}",
+                self.microsoft_catalog_base_url,
+                chunk.join(",")
+            )) {
+                Ok(answer) => offers.extend(parse_microsoft_offers(&answer)),
+                // What was learnt stays; the rest of the page goes without
+                Err(_) => break,
+            }
+        }
+        for deal in &mut deals {
+            let Some(found) = deal.id.strip_prefix("microsoft:").and_then(|id| offers.get(id)) else {
+                continue;
+            };
+            // The catalog's offer at the price the list shows: the sale, not the Game Pass one
+            if let Some(offer) = found.iter().find(|offer| {
+                (offer.price - deal.final_price).abs() < 0.005
+                    && deal.original_price.is_some_and(|msrp| (offer.msrp - msrp).abs() < 0.005)
+            }) {
+                deal.currency = offer.currency.clone();
+                deal.ends_at = offer.ends_at;
+            }
+        }
+        Ok(DealsPage {
+            store: DealStore::Microsoft,
+            page,
+            deals,
+            has_more: page < MAX_PAGE && rows > 0,
+            total: None,
             fetched_at: now_timestamp_ms(),
         })
     }
@@ -1015,6 +1107,164 @@ pub fn parse_gog_catalog(root: &Value) -> Vec<Deal> {
     deals
 }
 
+/// The deals of a page of the Microsoft Store's list: games on sale for less than their usual
+/// price, with the store's page, the picture that suits a tile, scaled by the store's picture
+/// server, and the store's categories as genres. The currency is the country's usual one until
+/// the product catalog says it.
+pub fn parse_microsoft_deals(root: &Value, lang: Lang, country: &str) -> Vec<Deal> {
+    let Some(products) = root.get("productsList").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    products
+        .iter()
+        .filter_map(|product| {
+            if product.get("isGame").and_then(Value::as_bool) == Some(false) {
+                return None;
+            }
+            let id = product
+                .get("productId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty() && id.len() <= 20 && id.chars().all(|c| c.is_ascii_alphanumeric()))?
+                .to_ascii_uppercase();
+            let title = product.get("title").and_then(Value::as_str).map(str::trim).filter(|title| !title.is_empty())?;
+            // `price` beside it is what a Game Pass member pays: `priceInfo` is the store's price
+            let info = product.get("priceInfo")?;
+            let msrp = info.get("msrp").and_then(Value::as_f64).filter(|msrp| msrp.is_finite() && *msrp > 0.0)?;
+            let price = info.get("price").and_then(Value::as_f64).filter(|price| price.is_finite() && *price >= 0.0 && *price < msrp)?;
+            let discount = ((1.0 - price / msrp) * 100.0).round().clamp(1.0, 100.0) as u32;
+            let genres = product
+                .get("categories")
+                .and_then(Value::as_array)
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|name| name.replace('\u{a0}', " ").trim().to_string())
+                        .filter(|name| !name.is_empty())
+                        .take(MAX_GAME_TAGS)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(Deal {
+                id: format!("microsoft:{id}"),
+                store: DealStore::Microsoft,
+                seller: None,
+                title: title.to_string(),
+                url: format!(
+                    "https://apps.microsoft.com/detail/{}?gl={country}&hl={}",
+                    id.to_ascii_lowercase(),
+                    lang.microsoft_locale()
+                ),
+                image_url: microsoft_tile_image(product),
+                original_price: Some(msrp),
+                final_price: price,
+                currency: currency_for_country(country).to_string(),
+                discount_percent: discount,
+                upcoming: false,
+                starts_at: None,
+                ends_at: None,
+                steam_appid: None,
+                genres,
+            })
+        })
+        .collect()
+}
+
+/// A Microsoft Store picture for a tile: the wide hero art, scaled to the tile's width; else a
+/// wide tile; else the square box art, scaled. Only from the store's own picture server.
+fn microsoft_tile_image(product: &Value) -> Option<String> {
+    let pictures = |field: &str| -> Vec<&Value> {
+        product.get(field).and_then(Value::as_array).map(|all| all.iter().collect()).unwrap_or_default()
+    };
+    let url_of = |picture: &Value| {
+        https_url(picture.get("url")).filter(|url| url.starts_with(MICROSOFT_IMAGES) && !url.contains(['?', '#']))
+    };
+    let of_type = |field: &str, kind: &str| {
+        pictures(field)
+            .into_iter()
+            .find(|picture| picture.get("imageType").and_then(Value::as_str) == Some(kind))
+            .and_then(url_of)
+    };
+    if let Some(hero) = of_type("previews", "SuperHeroArt") {
+        return Some(format!("{hero}?w=460&h=259"));
+    }
+    let size = |picture: &Value, side: &str| picture.get(side).and_then(Value::as_u64).unwrap_or(0);
+    let wide = pictures("images")
+        .into_iter()
+        .filter(|picture| picture.get("imageType").and_then(Value::as_str) == Some("tile") && size(picture, "width") > size(picture, "height"))
+        .max_by_key(|picture| size(picture, "width"))
+        .and_then(url_of);
+    wide.or_else(|| of_type("images", "BoxArt").map(|boxart| format!("{boxart}?w=460&h=460")))
+}
+
+/// What the Microsoft Store's product catalog says of one way to buy a product.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MicrosoftOffer {
+    pub price: f64,
+    pub msrp: f64,
+    pub currency: String,
+    pub ends_at: Option<u64>,
+}
+
+/// The offers to buy each product of an answer of the Microsoft Store's product catalog, by
+/// product id. The ones that need something first (Game Pass) are left out, and so is an end
+/// date that only says the offer does not end.
+pub fn parse_microsoft_offers(root: &Value) -> HashMap<String, Vec<MicrosoftOffer>> {
+    let mut offers: HashMap<String, Vec<MicrosoftOffer>> = HashMap::new();
+    let Some(products) = root.get("Products").and_then(Value::as_array) else {
+        return offers;
+    };
+    let far = now_timestamp_ms().saturating_add(2 * 365 * 24 * 3600 * 1000);
+    for product in products {
+        let Some(id) = product.get("ProductId").and_then(Value::as_str).map(|id| id.trim().to_ascii_uppercase()) else {
+            continue;
+        };
+        let availabilities = product
+            .get("DisplaySkuAvailabilities")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|sku| sku.get("Availabilities").and_then(Value::as_array))
+            .flatten();
+        for availability in availabilities {
+            let buys = availability
+                .get("Actions")
+                .and_then(Value::as_array)
+                .is_some_and(|actions| actions.iter().any(|action| action.as_str() == Some("Purchase")));
+            if !buys || availability.get("RemediationRequired").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let Some(price) = availability.pointer("/OrderManagementData/Price") else {
+                continue;
+            };
+            let (Some(list), Some(msrp), Some(currency)) = (
+                price.get("ListPrice").and_then(Value::as_f64),
+                price.get("MSRP").and_then(Value::as_f64),
+                price
+                    .get("CurrencyCode")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|code| code.len() == 3 && code.chars().all(|c| c.is_ascii_alphabetic())),
+            ) else {
+                continue;
+            };
+            let ends_at = availability
+                .pointer("/Conditions/EndDate")
+                .and_then(Value::as_str)
+                .and_then(parse_iso8601_ms)
+                .filter(|end| *end < far);
+            offers.entry(id.clone()).or_default().push(MicrosoftOffer {
+                price: list,
+                msrp,
+                currency: currency.to_ascii_uppercase(),
+                ends_at,
+            });
+        }
+    }
+    offers
+}
+
 fn https_url(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
@@ -1082,13 +1332,14 @@ pub fn parse_iso8601_ms(raw: &str) -> Option<u64> {
 }
 
 /// `true` for a store page Kanso is willing to open in the browser: `https` on one of the
-/// three stores' own domains, or CheapShark's redirect to a shop's page. Deal URLs come from
+/// four stores' own domains, or CheapShark's redirect to a shop's page. Deal URLs come from
 /// remote JSON, so they are checked again here.
 pub fn is_allowed_store_url(url: &str) -> bool {
     const ALLOWED_PREFIXES: &[&str] = &[
         "https://store.steampowered.com/",
         "https://store.epicgames.com/",
         "https://www.gog.com/",
+        "https://apps.microsoft.com/detail/",
         CHEAPSHARK_REDIRECT,
     ];
     ALLOWED_PREFIXES.iter().any(|prefix| url.starts_with(prefix))
@@ -1204,6 +1455,8 @@ mod tests {
         assert!(is_allowed_store_url("https://store.steampowered.com/app/2406770/"));
         assert!(is_allowed_store_url("https://store.epicgames.com/it/p/knightica-9a3e"));
         assert!(is_allowed_store_url("https://www.gog.com/en/game/heroes_3"));
+        assert!(is_allowed_store_url("https://apps.microsoft.com/detail/9p2n57mc619k?gl=IT&hl=it-IT"));
+        assert!(!is_allowed_store_url("https://apps.microsoft.com/api/Reco/GetComputedProductsList"));
         assert!(!is_allowed_store_url("http://store.steampowered.com/app/1/"));
         assert!(!is_allowed_store_url("https://store.steampowered.com.evil.example/app/1/"));
         assert!(!is_allowed_store_url("file:///C:/Windows/System32/calc.exe"));
@@ -1674,6 +1927,163 @@ mod tests {
         // Kept under no search at all: any search finds it
         let again = client.fetch_page_cached(&cache, DealStore::Epic, 1, &DealQuery::default(), Lang::It, "IT", false).unwrap();
         assert_eq!(again, page);
+    }
+
+    /// A product of the Microsoft Store's list of deals, as it answers (December 2026), trimmed.
+    fn microsoft_product(id: &str, msrp: f64, price: f64) -> Value {
+        let picture = |kind: &str, n: u32, w: u32, h: u32| {
+            json!({ "imageType": kind, "url": format!("https://store-images.s-microsoft.com/image/apps.{n}.{id}"), "width": w, "height": h })
+        };
+        json!({
+            "productId": id.to_ascii_lowercase(), "title": format!("Game {id}"),
+            "categories": ["Azione e avventura", "A\u{a0}piattaforme"],
+            "images": [picture("logo", 1, 300, 300), picture("tile", 2, 465, 225), picture("BoxArt", 3, 1080, 1080)],
+            "previews": [picture("SuperHeroArt", 4, 3840, 2160)],
+            // What a Game Pass member pays, beside the store's price
+            "price": 0, "displayPrice": "Incluso", "isGame": true,
+            "priceInfo": { "msrp": msrp, "price": price, "badgeText": "-75%", "displayPrice": format!("{price} €") },
+        })
+    }
+
+    /// An answer of the Microsoft Store's product catalog for a product on sale until `end`,
+    /// with the Game Pass offer beside it.
+    fn microsoft_catalog_product(id: &str, msrp: f64, price: f64, end: &str) -> Value {
+        let availability = |list: f64, msrp: f64, remediation: bool, end: &str| {
+            json!({ "Actions": ["Details", "Fulfill", "Purchase"], "RemediationRequired": remediation,
+                    "Conditions": { "StartDate": "2026-12-17T10:00:00.0000000Z", "EndDate": end },
+                    "OrderManagementData": { "Price": { "ListPrice": list, "MSRP": msrp, "CurrencyCode": "EUR" } } })
+        };
+        json!({ "ProductId": id.to_ascii_uppercase(), "DisplaySkuAvailabilities": [ { "Availabilities": [
+            availability(price, msrp, false, end),
+            availability(0.0, 0.0, true, end),
+            { "Actions": ["Details", "License"], "Conditions": { "EndDate": "9998-12-30T00:00:00.0000000Z" } },
+        ] } ] })
+    }
+
+    #[test]
+    fn parses_the_microsoft_stores_deals() {
+        let mut app = microsoft_product("9CCCCCCCCCCC", 5.0, 1.0);
+        app["isGame"] = json!(false);
+        let mut odd = microsoft_product("9DDDDDDDDDDD", 5.0, 1.0);
+        odd["productId"] = json!("../x");
+        let mut nameless = microsoft_product("9EEEEEEEEEEE", 5.0, 1.0);
+        nameless["title"] = json!(" ");
+        let root = json!({ "productsList": [
+            microsoft_product("9P2N57MC619K", 39.99, 9.99),
+            // Not on sale, at no price, an app, a broken id, no title
+            microsoft_product("9AAAAAAAAAAA", 10.0, 10.0),
+            { "productId": "9bbbbbbbbbbb", "title": "No price" },
+            app, odd, nameless,
+        ] });
+        let deals = parse_microsoft_deals(&root, Lang::It, "IT");
+        assert_eq!(deals.len(), 1, "{deals:?}");
+        let sea = &deals[0];
+        assert_eq!(sea.id, "microsoft:9P2N57MC619K");
+        assert_eq!(sea.store, DealStore::Microsoft);
+        assert_eq!(sea.url, "https://apps.microsoft.com/detail/9p2n57mc619k?gl=IT&hl=it-IT");
+        assert!(is_allowed_store_url(&sea.url));
+        assert_eq!((sea.original_price, sea.final_price, sea.discount_percent), (Some(39.99), 9.99, 75));
+        assert_eq!(sea.currency, "EUR", "the country's until the catalog says it");
+        assert_eq!(sea.image_url.as_deref(), Some("https://store-images.s-microsoft.com/image/apps.4.9P2N57MC619K?w=460&h=259"));
+        assert_eq!(sea.genres, vec!["Azione e avventura", "A piattaforme"]);
+        assert_eq!(sea.ends_at, None);
+
+        // Without hero art, the wide tile; without that, the box art, scaled
+        let mut plain = microsoft_product("9FFFFFFFFFFF", 4.0, 2.0);
+        plain["previews"] = json!([]);
+        let tile = parse_microsoft_deals(&json!({ "productsList": [plain.clone()] }), Lang::En, "US");
+        assert_eq!(tile[0].image_url.as_deref(), Some("https://store-images.s-microsoft.com/image/apps.2.9FFFFFFFFFFF"));
+        assert_eq!(tile[0].currency, "USD");
+        assert!(tile[0].url.ends_with("?gl=US&hl=en-US"));
+        plain["images"] = json!([{ "imageType": "BoxArt", "url": "https://store-images.s-microsoft.com/image/box", "width": 1080, "height": 1080 }]);
+        let boxed = parse_microsoft_deals(&json!({ "productsList": [plain.clone()] }), Lang::En, "US");
+        assert_eq!(boxed[0].image_url.as_deref(), Some("https://store-images.s-microsoft.com/image/box?w=460&h=460"));
+        // A picture from anywhere else is not used
+        plain["images"] = json!([{ "imageType": "BoxArt", "url": "https://example.com/box", "width": 1, "height": 1 }]);
+        assert_eq!(parse_microsoft_deals(&json!({ "productsList": [plain] }), Lang::En, "US")[0].image_url, None);
+    }
+
+    #[test]
+    fn reads_the_end_of_a_microsoft_sale_off_its_catalog() {
+        let root = json!({ "Products": [microsoft_catalog_product("9p2n57mc619k", 39.99, 9.99, "2027-01-07T09:59:59.0000000Z")] });
+        let offers = parse_microsoft_offers(&root);
+        let found = &offers["9P2N57MC619K"];
+        assert_eq!(found.len(), 1, "the Game Pass offer and the one with no price are left out: {found:?}");
+        assert_eq!((found[0].price, found[0].msrp, found[0].currency.as_str()), (9.99, 39.99, "EUR"));
+        assert_eq!(found[0].ends_at, parse_iso8601_ms("2027-01-07T09:59:59Z"));
+        // An offer that does not end has no end date
+        let lasting = json!({ "Products": [microsoft_catalog_product("9x", 5.0, 5.0, "9998-12-30T00:00:00.0000000Z")] });
+        assert_eq!(parse_microsoft_offers(&lasting)["9X"][0].ends_at, None);
+        assert!(parse_microsoft_offers(&json!({ "nothing": true })).is_empty());
+    }
+
+    /// The Microsoft Store: `count` deals in its list, 3 of them per product request; its catalog
+    /// answers only while `catalog_up`. The list never says it goes on, as the real one.
+    fn mock_microsoft(count: usize, catalog_up: bool, requests: Requests) -> String {
+        test_http::spawn(move |request| {
+            requests.lock().unwrap().push(request.path.clone());
+            let path = request.path.as_str();
+            let id = |n: usize| format!("9N{n:010}");
+            if path.starts_with("/api/Reco/GetComputedProductsList") {
+                let number = |name: &str| query_value(path, name).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1);
+                let (page, size) = (number("pgNo"), number("noItems"));
+                let mut products: Vec<Value> = ((page - 1) * size..(page * size).min(count)).map(|n| microsoft_product(&id(n), 20.0, 5.0)).collect();
+                if page == 1 && !products.is_empty() {
+                    products.push(microsoft_product(&id(0), 20.0, 5.0));
+                }
+                (200, json!({ "productsList": products, "totalCount": 500, "hasMorePages": false, "nextPageNumber": -1 }).to_string())
+            } else if path.starts_with("/v7.0/products?bigIds=") && catalog_up {
+                let ids = query_value(path, "bigIds").unwrap_or_default();
+                let products: Vec<Value> = ids.split(',').map(|id| microsoft_catalog_product(id, 20.0, 5.0, "2027-01-02T23:59:59.0000000Z")).collect();
+                (200, json!({ "Products": products }).to_string())
+            } else {
+                (503, "{}".to_string())
+            }
+        })
+    }
+
+    #[test]
+    fn the_microsoft_store_is_read_a_page_at_a_time() {
+        let requests = Requests::default();
+        let microsoft = mock_microsoft(90, true, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(closed(), closed(), closed()).with_microsoft_base_url(&microsoft);
+        let first = client.fetch_page(DealStore::Microsoft, 1, &DealQuery::default(), Lang::It, "IT").unwrap();
+        assert_eq!(first.deals.len(), 40, "a product listed twice is one deal");
+        assert_eq!((first.has_more, first.total), (true, None), "the list goes on past what it says");
+        assert!(first.deals.iter().all(|deal| deal.ends_at == parse_iso8601_ms("2027-01-02T23:59:59Z") && deal.currency == "EUR"));
+        let last = client.fetch_page(DealStore::Microsoft, 3, &DealQuery::default(), Lang::It, "IT").unwrap();
+        assert_eq!(last.deals.len(), 10);
+        assert!(last.has_more, "only an empty page ends the list");
+        let past = client.fetch_page(DealStore::Microsoft, 4, &DealQuery::default(), Lang::It, "IT").unwrap();
+        assert_eq!((past.deals.len(), past.has_more), (0, false));
+
+        let paths = requests.lock().unwrap().clone();
+        for wanted in ["gl=IT", "hl=it-IT", "listName=Deal", "pgNo=1", "noItems=40", "filteredCategories=AllProducts", "mediaType=games"] {
+            assert!(paths[0].contains(wanted), "{wanted} in {}", paths[0]);
+        }
+        // Forty products, in two requests to the catalog
+        assert!(paths[1].starts_with("/v7.0/products?bigIds=9N0000000000,") && paths[1].contains("&market=IT&languages=it-IT"), "{}", paths[1]);
+        assert_eq!(paths.iter().filter(|path| path.starts_with("/v7.0/products")).count(), 2 + 1);
+    }
+
+    #[test]
+    fn the_microsoft_store_is_listed_without_its_catalog_and_not_searched() {
+        let requests = Requests::default();
+        let microsoft = mock_microsoft(5, false, Arc::clone(&requests));
+        let client = DealsClient::with_base_urls(closed(), closed(), closed()).with_microsoft_base_url(&microsoft);
+        let cache = DealPageCache::default();
+        let searched = DealQuery { text: "zzz".into(), sort: DealSort::Price, max_price: Some(1) };
+        let page = client.fetch_page_cached(&cache, DealStore::Microsoft, 1, &searched, Lang::It, "IT", false).unwrap();
+        assert_eq!(page.deals.len(), 5, "the search and the price are the page's to apply");
+        assert!(page.deals.iter().all(|deal| deal.ends_at.is_none() && deal.currency == "EUR"));
+        assert!(!requests.lock().unwrap()[0].contains("zzz"));
+        // Kept under no search at all: any search finds it
+        let again = client.fetch_page_cached(&cache, DealStore::Microsoft, 1, &DealQuery::default(), Lang::It, "IT", false).unwrap();
+        assert_eq!(again, page);
+        // A list that is not one is an error, not an empty page
+        let broken = test_http::spawn(|_| (200, json!({ "title": "Deal" }).to_string()));
+        let client = DealsClient::with_base_urls(closed(), closed(), closed()).with_microsoft_base_url(&broken);
+        assert!(matches!(client.fetch_page(DealStore::Microsoft, 1, &DealQuery::default(), Lang::It, "IT"), Err(FetchError::BadAnswer(_))));
     }
 
     #[test]

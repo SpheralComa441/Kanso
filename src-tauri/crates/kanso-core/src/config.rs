@@ -177,7 +177,7 @@ impl HomeConfig {
 }
 
 /// The stores whose deals the Store page lists.
-pub const DEAL_STORES: [&str; 4] = ["steam", "epic", "gog", "others"];
+pub const DEAL_STORES: [&str; 5] = ["steam", "epic", "gog", "microsoft", "others"];
 /// Most deals the user can keep as liked, and most they can hide.
 const MAX_LIKED_DEALS: usize = 60;
 const MAX_HIDDEN_DEALS: usize = 300;

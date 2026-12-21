@@ -613,6 +613,8 @@ pub enum StoreTab {
     Steam,
     Epic,
     Gog,
+    /// The Microsoft Store.
+    Microsoft,
     /// The other shops, as one group.
     Others,
     /// The deals the user liked.
@@ -733,6 +735,7 @@ impl Default for ThemeStore {
                 StoreTab::Steam,
                 StoreTab::Epic,
                 StoreTab::Gog,
+                StoreTab::Microsoft,
                 StoreTab::Others,
                 StoreTab::Liked,
             ],
@@ -2531,7 +2534,7 @@ mod tests {
         assert_eq!(plain.store, ThemeStore::default());
         assert_eq!(
             plain.store.tabs,
-            [StoreTab::All, StoreTab::Picks, StoreTab::Steam, StoreTab::Epic, StoreTab::Gog, StoreTab::Others, StoreTab::Liked],
+            [StoreTab::All, StoreTab::Picks, StoreTab::Steam, StoreTab::Epic, StoreTab::Gog, StoreTab::Microsoft, StoreTab::Others, StoreTab::Liked],
             "every tab, in Kanso's order"
         );
         assert_eq!(plain.store.layout, StoreLayout::Grid);
