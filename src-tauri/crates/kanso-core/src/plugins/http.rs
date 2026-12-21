@@ -177,7 +177,7 @@ impl HttpTransport for UreqTransport {
             Ok(response) => response,
             // 4xx and 5xx are answers too: the plugin decides what they mean
             Err(ureq::Error::Status(_, response)) => response,
-            Err(ureq::Error::Transport(transport)) => return Err(transport.to_string()),
+            Err(ureq::Error::Transport(transport)) => return Err(transport_error(&transport)),
         };
 
         let status = response.status();
@@ -209,6 +209,19 @@ impl HttpTransport for UreqTransport {
             body: String::from_utf8_lossy(&bytes).into_owned(),
         })
     }
+}
+
+/// What went wrong on the way, without the address: a service may want its key in the query
+/// (`?key=`), and the message is shown to the user and kept with the plugin's answer.
+fn transport_error(transport: &ureq::Transport) -> String {
+    let mut text = transport.kind().to_string();
+    if let Some(message) = transport.message() {
+        text.push_str(&format!(": {message}"));
+    }
+    if let Some(source) = std::error::Error::source(transport) {
+        text.push_str(&format!(": {source}"));
+    }
+    text
 }
 
 #[cfg(test)]
@@ -266,5 +279,19 @@ mod tests {
 
         // A plugin that declares no hosts has no network at all
         assert!(check_request(&[], &json!({"url": "https://example.org/"})).is_err());
+    }
+
+    #[test]
+    fn a_failed_request_does_not_repeat_its_address() {
+        // Nothing listens on port 9 here: the connection is refused at once
+        let request = HttpRequest {
+            method: "GET".to_string(),
+            url: "https://127.0.0.1:9/v1/prices/?ids=1&key=s3cret-key".to_string(),
+            headers: Vec::new(),
+            body: None,
+        };
+        let error = UreqTransport::new("test").send(&request, Duration::from_secs(5), 1024).unwrap_err();
+        assert!(!error.contains("s3cret-key") && !error.contains("127.0.0.1:9/v1"), "{error}");
+        assert!(error.starts_with("Connection Failed"), "{error}");
     }
 }

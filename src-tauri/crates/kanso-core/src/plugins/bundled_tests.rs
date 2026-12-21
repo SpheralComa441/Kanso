@@ -887,6 +887,99 @@ fn price_history_needs_the_users_key_and_shows_current_and_lowest_price() {
     assert!(nothing.is_empty());
 }
 
+/// GG.deals' answer for some Steam games in Italy, as it came on 21 December 2026, trimmed.
+fn gg_deals_answer() -> String {
+    json!({"success": true, "data": {
+        "1091500": {"title": "Cyberpunk 2077", "url": "https://gg.deals/game/cyberpunk-2077/",
+            "prices": {"currentRetail": "17.99", "currentKeyshops": "12.47", "historicalRetail": "16.55",
+                       "historicalKeyshops": "11.50", "currency": "EUR"}},
+        "570": {"title": "Dota 2", "url": "https://gg.deals/game/dota-2/",
+            "prices": {"currentRetail": "0.00", "currentKeyshops": null, "historicalRetail": "0.00",
+                       "historicalKeyshops": null, "currency": "EUR"}},
+        "1": null
+    }})
+    .to_string()
+}
+
+#[test]
+fn gg_deals_needs_the_users_key_and_shows_the_official_prices_and_on_request_the_keyshops() {
+    let bench = Bench::new(|request| {
+        let url = request.url.as_str();
+        assert!(url.starts_with("https://api.gg.deals/v1/prices/by-steam-app-id/?ids="), "{url}");
+        assert_eq!(request.method, "GET");
+        if url.contains("key=unconfirmed") {
+            return status(400, r#"{"success":false,"data":{"name":"Bad Request","message":"You need to confirm your email address.","code":400,"status":400}}"#);
+        }
+        if !url.contains("key=good-key") {
+            return status(400, r#"{"success":false,"data":{"name":"Bad Request","message":"Invalid key.","code":400,"status":400}}"#);
+        }
+        if url.contains("region=zz") {
+            return status(400, r#"{"success":false,"data":{"name":"Bad Request","message":"Unknown region.","code":400,"status":400}}"#);
+        }
+        if url.contains("ids=429") {
+            return status(429, r#"{"success":false}"#);
+        }
+        let ids = url.split("ids=").nth(1).unwrap().split('&').next().unwrap();
+        let mut answer: serde_json::Value = serde_json::from_str(&gg_deals_answer()).unwrap();
+        answer["data"] = json!({ ids: answer["data"].get(ids).cloned().unwrap_or(serde_json::Value::Null) });
+        ok_json(answer)
+    });
+    let plugin = plugin("gg-deals");
+    assert!(!plugin.manifest.enabled_by_default);
+    assert_eq!(plugin.manifest.hosts, ["api.gg.deals"]);
+    let cyberpunk = steam_game("1091500", "Cyberpunk 2077");
+
+    // Without a key: an explanation and where to get one, and not a single request
+    let data = bench.details(&plugin, &config_with("gg-deals", &[]), Lang::It, &cyberpunk);
+    assert!(matches!(&data.sections[0].blocks[0], Block::Notice { tone, .. } if tone == "warning"));
+    assert_eq!(links(&data), ["https://gg.deals/api/"]);
+    assert!(bench.transport.urls().is_empty());
+    // A game without a Steam id is not asked about
+    assert!(bench.details(&plugin, &config_with("gg-deals", &[("apiKey", "good-key")]), Lang::It, &other_game("gog:q", "Q")).is_empty());
+    assert!(bench.transport.urls().is_empty());
+
+    let data = bench.details(&plugin, &config_with("gg-deals", &[("apiKey", " good-key ")]), Lang::It, &cyberpunk);
+    assert_eq!(data.sections[0].title.as_deref(), Some("Prezzi · GG.deals"));
+    assert_eq!(stat(&data, "Store ufficiali, ora"), Some("17,99 EUR"));
+    assert_eq!(stat(&data, "Store ufficiali, minimo storico"), Some("16,55 EUR"));
+    assert_eq!(stat(&data, "Keyshop, ora"), None, "keyshops only when asked for");
+    // The link GG.deals asks for wherever its prices are shown
+    assert_eq!(links(&data), ["https://gg.deals/game/cyberpunk-2077/"]);
+    assert_eq!(
+        bench.transport.urls().last().unwrap(),
+        "https://api.gg.deals/v1/prices/by-steam-app-id/?ids=1091500&region=it&key=good-key"
+    );
+
+    let settings = [("apiKey", "good-key"), ("region", " US "), ("keyshops", "true")];
+    let data = bench.details(&plugin, &config_with("gg-deals", &settings), Lang::En, &cyberpunk);
+    assert!(bench.transport.urls().last().unwrap().contains("&region=us&"));
+    assert_eq!(stat(&data, "Keyshops, now"), Some("12.47 EUR"));
+    assert_eq!(stat(&data, "Keyshops, lowest ever"), Some("11.50 EUR"));
+    // A free game is free, and a keyshop price GG.deals does not have is not shown
+    let data = bench.details(&plugin, &config_with("gg-deals", &settings), Lang::En, &steam_game("570", "Dota 2"));
+    assert_eq!(stat(&data, "Official stores, now"), Some("Free"));
+    assert_eq!(stat(&data, "Keyshops, now"), None);
+    // A game GG.deals does not know shows nothing
+    assert!(bench.details(&plugin, &config_with("gg-deals", &settings), Lang::En, &steam_game("1", "Nothing")).is_empty());
+
+    // A refused key, an email not confirmed and another refusal are explained, not failed
+    let notice_text = |data: &PluginGameData| match &data.sections[0].blocks[0] {
+        Block::Notice { text, .. } => text.clone(),
+        other => panic!("not a notice: {other:?}"),
+    };
+    let data = bench.details(&plugin, &config_with("gg-deals", &[("apiKey", "wrong")]), Lang::En, &cyberpunk);
+    assert!(notice_text(&data).contains("refused the API key"));
+    let data = bench.details(&plugin, &config_with("gg-deals", &[("apiKey", "unconfirmed")]), Lang::En, &cyberpunk);
+    assert!(notice_text(&data).contains("confirm your account's email"));
+    let data = bench.details(&plugin, &config_with("gg-deals", &[("apiKey", "good-key"), ("region", "zz")]), Lang::En, &cyberpunk);
+    assert!(notice_text(&data).ends_with("Unknown region."));
+
+    // Busy: an error, asked again later, that does not repeat the key
+    let busy = bench.engine.game_data(&bench.db, &plugin, &config_with("gg-deals", &[("apiKey", "good-key")]), Lang::En, &steam_game("429", "Busy"), true, 1_000);
+    let error = busy.error.expect("an error");
+    assert!(error.contains("429") && !error.contains("good-key"), "{error}");
+}
+
 /// Nexus Mods' public list of games, with the fields the real file has.
 fn nexus_list() -> String {
     let game = |id: u32, name: &str, domain: &str, mods: u32| {

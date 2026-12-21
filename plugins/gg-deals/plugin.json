@@ -1,0 +1,62 @@
+{
+  "kansoPlugin": 1,
+  "id": "gg-deals",
+  "name": {
+    "en": "GG.deals prices",
+    "it": "Prezzi da GG.deals",
+    "es": "Precios de GG.deals",
+    "ru": "Цены GG.deals"
+  },
+  "version": "1.0.0",
+  "author": "Kanso",
+  "description": {
+    "en": "Lowest price now and historical low on the official stores (and, if you want, on keyshops), from GG.deals. Steam games only. Needs your own free API key.",
+    "it": "Prezzo più basso ora e minimo storico negli store ufficiali (e, se vuoi, nei keyshop), da GG.deals. Solo giochi presenti su Steam. Richiede la tua chiave API gratuita.",
+    "es": "Precio más bajo ahora y mínimo histórico en las tiendas oficiales (y, si quieres, en keyshops), de GG.deals. Solo juegos de Steam. Necesita tu propia clave API gratuita.",
+    "ru": "Самая низкая цена сейчас и исторический минимум в официальных магазинах (и, по желанию, у продавцов ключей) от GG.deals. Только игры из Steam. Нужен ваш бесплатный ключ API."
+  },
+  "homepage": "https://gg.deals/api/",
+  "hosts": ["api.gg.deals"],
+  "provides": { "gameDetails": true },
+  "cacheHours": 12,
+  "settings": [
+    {
+      "key": "apiKey",
+      "type": "secret",
+      "label": {
+        "en": "GG.deals API key",
+        "it": "Chiave API di GG.deals",
+        "es": "Clave API de GG.deals",
+        "ru": "Ключ API GG.deals"
+      },
+      "help": {
+        "en": "Free for personal use: sign in on gg.deals, confirm your email address, then generate the key in your account's settings.",
+        "it": "Gratuita per uso personale: accedi a gg.deals, conferma l'indirizzo email, poi genera la chiave nelle impostazioni dell'account.",
+        "es": "Gratuita para uso personal: inicia sesión en gg.deals, confirma tu correo y genera la clave en los ajustes de tu cuenta.",
+        "ru": "Бесплатно для личного использования: войдите на gg.deals, подтвердите email и создайте ключ в настройках аккаунта."
+      }
+    },
+    {
+      "key": "region",
+      "type": "text",
+      "default": "it",
+      "label": {
+        "en": "Region for prices (two letters, e.g. it, eu, us)",
+        "it": "Regione dei prezzi (due lettere, es. it, eu, us)",
+        "es": "Región de los precios (dos letras, p. ej. es, eu, us)",
+        "ru": "Регион цен (две буквы, например eu, us, pl)"
+      }
+    },
+    {
+      "key": "keyshops",
+      "type": "toggle",
+      "default": false,
+      "label": {
+        "en": "Also show keyshop prices (resellers of keys, not the official stores)",
+        "it": "Mostra anche i prezzi dei keyshop (rivenditori di chiavi, non store ufficiali)",
+        "es": "Mostrar también los precios de keyshops (revendedores de claves, no tiendas oficiales)",
+        "ru": "Показывать и цены продавцов ключей (не официальных магазинов)"
+      }
+    }
+  ]
+}
