@@ -2,7 +2,7 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
-## Unreleased
+## 0.5.1
 
 - **DLSS.** *Restore the original* no longer puts an older library back over the one an update of the game brought. Kanso now notes beside each library it puts what it put, by version and size (`<name>.kanso-put`). Once another library takes that place (an update or a repair of the game, another program), that one counts as the original: *Restore the original* leaves it in place, and the next *Update* keeps it instead of the old one. Originals kept by Kanso 0.5.0 or earlier have no note and go back as before.
 
