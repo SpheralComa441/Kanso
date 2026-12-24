@@ -1,0 +1,150 @@
+// What Big Picture decides without drawing: run with `npm run test:web`.
+import { strict as assert } from "node:assert";
+import { describe, it } from "node:test";
+import {
+  commandKey,
+  commandOfKey,
+  commandOfPad,
+  homeEntries,
+  jumpByLetter,
+  KEYBOARD_ROWS,
+  letterOf,
+  stepInGrid,
+  type KeyPress,
+} from "../../src/lib/bigPicture.ts";
+import type { DetectedGame } from "../../src/types/game.ts";
+
+function key(code: string, name = code, more: Partial<KeyPress> = {}): KeyPress {
+  return { key: name, code, ctrlKey: false, metaKey: false, altKey: false, repeat: false, ...more };
+}
+
+function game(id: string, more: Partial<DetectedGame> = {}): DetectedGame {
+  return { id, title: id, isInstalled: true, isFavorite: false, lastPlayedAt: null, ...more } as DetectedGame;
+}
+
+describe("commands", () => {
+  it("gives the same command from the pad and from the keyboard", () => {
+    const pairs: [Parameters<typeof commandOfPad>[0], KeyPress][] = [
+      [{ type: "press", button: "a", pad: 0 }, key("Enter")],
+      [{ type: "press", button: "b", pad: 0 }, key("Escape")],
+      [{ type: "press", button: "menu", pad: 0 }, key("KeyM", "m")],
+      [{ type: "press", button: "rb", pad: 0 }, key("KeyE", "e")],
+      [{ type: "press", button: "lt", pad: 0 }, key("PageUp")],
+      [{ type: "direction", direction: "left", repeat: false, pad: 0 }, key("ArrowLeft")],
+    ];
+    for (const [pad, press] of pairs) {
+      const fromPad = commandOfPad(pad);
+      const fromKey = commandOfKey(press);
+      assert.ok(fromPad && fromKey);
+      assert.equal(commandKey(fromPad), commandKey(fromKey));
+    }
+  });
+
+  it("knows the letters by their place, whatever the layout writes", () => {
+    assert.deepEqual(commandOfKey(key("KeyF", "а")), { type: "search" });
+  });
+
+  it("leaves the shortcuts of others alone", () => {
+    assert.equal(commandOfKey(key("KeyF", "f", { ctrlKey: true })), null);
+    assert.equal(commandOfKey(key("ArrowLeft", "ArrowLeft", { altKey: true })), null);
+    assert.deepEqual(commandOfKey(key("KeyK", "k", { ctrlKey: true })), { type: "search" });
+  });
+
+  it("moves again while a key is kept down, but confirms once", () => {
+    assert.deepEqual(commandOfKey(key("ArrowDown", "ArrowDown", { repeat: true })), {
+      type: "move",
+      direction: "down",
+      repeat: true,
+    });
+    assert.equal(commandOfKey(key("Enter", "Enter", { repeat: true })), null);
+    assert.equal(commandOfKey(key("Escape", "Escape", { repeat: true })), null);
+  });
+
+  it("has nothing for a button held, nor for one without a use", () => {
+    assert.equal(commandOfPad({ type: "hold", button: "menu", pad: 0 }), null);
+    assert.equal(commandOfPad({ type: "press", button: "view", pad: 0 }), null);
+  });
+});
+
+describe("the row of Home", () => {
+  it("lists the last played, then the queue, then the favourites, each game once", () => {
+    const games = [
+      game("old", { lastPlayedAt: 1 }),
+      game("new", { lastPlayedAt: 9, isFavorite: true }),
+      game("gone", { lastPlayedAt: 20, isInstalled: false }),
+      game("queued"),
+      game("loved", { isFavorite: true }),
+      game("other"),
+    ];
+    assert.deepEqual(
+      homeEntries(games, ["queued", "new", "missing"]).map((entry) => [entry.game.id, entry.group]),
+      [
+        ["new", "recent"],
+        ["old", "recent"],
+        ["queued", "upNext"],
+        ["loved", "favorites"],
+        ["other", "library"],
+      ]
+    );
+  });
+
+  it("is not empty when nothing is on disk, and stays short when a lot is", () => {
+    assert.deepEqual(homeEntries([game("a", { isInstalled: false })], []).map((e) => e.group), ["library"]);
+    assert.deepEqual(homeEntries([], []), []);
+    const many = Array.from({ length: 300 }, (_, i) => game(`g${i}`, { lastPlayedAt: i + 1 }));
+    assert.equal(homeEntries(many, []).filter((e) => e.group === "recent").length, 10);
+    assert.equal(homeEntries(many, []).length, 12);
+  });
+});
+
+describe("jumping by letter", () => {
+  const titles = ["1942", "Älmar", "Avowed", "Bastion", "Braid", "Celeste"];
+
+  it("files a title under its plain letter", () => {
+    assert.deepEqual(titles.map(letterOf), ["#", "A", "A", "B", "B", "C"]);
+    assert.equal(letterOf("  ёлка"), "Е");
+    assert.equal(letterOf(""), "#");
+  });
+
+  it("goes to the first title of the next letter, and stops at the end", () => {
+    assert.equal(jumpByLetter(titles, 0, 1), 1);
+    assert.equal(jumpByLetter(titles, 1, 1), 3);
+    assert.equal(jumpByLetter(titles, 5, 1), 5);
+  });
+
+  it("goes back to the first of this letter, then to the one before", () => {
+    assert.equal(jumpByLetter(titles, 4, -1), 3);
+    assert.equal(jumpByLetter(titles, 3, -1), 1);
+    assert.equal(jumpByLetter(titles, 0, -1), 0);
+    assert.equal(jumpByLetter([], 3, -1), 0);
+  });
+});
+
+describe("steps in the grid", () => {
+  // 0 1 2 / 3 4 5 / 6
+  it("stays in its row going sideways", () => {
+    assert.equal(stepInGrid(1, 7, 3, "right"), 2);
+    assert.equal(stepInGrid(2, 7, 3, "right"), null);
+    assert.equal(stepInGrid(3, 7, 3, "left"), null);
+    assert.equal(stepInGrid(6, 7, 3, "right"), null);
+  });
+
+  it("reaches the last row even when it is shorter", () => {
+    assert.equal(stepInGrid(5, 7, 3, "down"), 6);
+    assert.equal(stepInGrid(6, 7, 3, "down"), null);
+    assert.equal(stepInGrid(1, 7, 3, "up"), null);
+  });
+});
+
+describe("the on-screen keyboard", () => {
+  it("has every letter of its alphabet once, in rows as long as each other", () => {
+    for (const [layout, letters] of [
+      ["latin", "abcdefghijklmnopqrstuvwxyz"],
+      ["cyrillic", "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"],
+    ] as const) {
+      const keys = KEYBOARD_ROWS[layout].join("");
+      for (const letter of letters) assert.equal(keys.split(letter).length, 2, letter);
+      assert.equal(new Set(KEYBOARD_ROWS[layout].map((row) => [...row].length)).size, 1);
+    }
+  });
+});

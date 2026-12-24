@@ -1,0 +1,368 @@
+import { useEffect, useRef, useState } from "react";
+import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, Play } from "lucide-react";
+import { useI18n } from "../../i18n";
+import type { BigCommand } from "../../lib/bigPicture";
+import { PAD_LABELS, type PadButton } from "../../lib/gamepad";
+import { useBrokenCovers } from "../../lib/useBrokenCovers";
+import type { DetectedGame } from "../../types/game";
+import { Cover } from "../Cover";
+import { coverOf, useBigPicture, useFacts, type ConfirmSpec, type PickerSpec } from "./bigContext";
+import { BigLayer, LAYER, useBigCommands, useBigInput } from "./bigInput";
+
+/* ------------------------------------------------------------ backgrounds */
+
+/** The selection rests this long on a game before its picture is loaded: passing by costs nothing. */
+const HERO_WAIT_MS = 140;
+/** As long as the change of picture lasts in big-picture.css, and a little more. */
+const HERO_FADE_MS = 520;
+
+interface HeroPicture {
+  key: number;
+  url: string | null;
+  isCover: boolean;
+}
+
+/**
+ * The wide picture of a game, faded into the theme's background. Without one its cover fills
+ * the place, blurred. There are never more than two in the page: the one leaving and the one
+ * arriving, which is shown once it is ready to be drawn.
+ */
+export function BigHero({ game }: { game: DetectedGame | null }) {
+  const { artOf, wantArt, still } = useBigPicture();
+  const { usableCover, markBroken } = useBrokenCovers();
+  const [pictures, setPictures] = useState<HeroPicture[]>([]);
+  const nextKey = useRef(1);
+  const gameId = game?.id ?? null;
+  const art = gameId ? artOf(gameId) : null;
+  const hero = usableCover(art?.hero ?? null);
+  const cover = game ? usableCover(coverOf(game)) : null;
+  const url = hero ?? cover;
+  const isCover = hero === null;
+
+  useEffect(() => {
+    let gone = false;
+    let fade = 0;
+    const first = pictures.length === 0;
+    const wait = window.setTimeout(
+      () => {
+        if (gameId) wantArt([gameId]);
+        const show = () => {
+          if (gone) return;
+          const picture = { key: nextKey.current++, url, isCover };
+          setPictures((shown) => (still ? [picture] : [...shown.slice(-1), picture]));
+          fade = window.setTimeout(() => setPictures((shown) => shown.slice(-1)), HERO_FADE_MS);
+        };
+        if (!url) {
+          show();
+          return;
+        }
+        const image = new Image();
+        image.src = url;
+        image.decode().then(show, () => {
+          // A picture that does not open gives way to the cover, a cover to nothing
+          if (!gone) markBroken(url);
+        });
+      },
+      first ? 0 : HERO_WAIT_MS
+    );
+    return () => {
+      gone = true;
+      window.clearTimeout(wait);
+      window.clearTimeout(fade);
+      setPictures((shown) => (shown.length > 1 ? shown.slice(-1) : shown));
+    };
+    // The pictures already shown are what this effect changes, not what it depends on
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameId, url, isCover, still, wantArt, markBroken]);
+
+  return (
+    <div className="big-hero" aria-hidden="true">
+      {pictures.map(
+        (picture, index) =>
+          picture.url && (
+            <img
+              key={picture.key}
+              src={picture.url}
+              data-leaving={index < pictures.length - 1 ? "" : undefined}
+              alt=""
+              draggable={false}
+              className={picture.isCover ? "big-hero-cover" : "big-hero-art"}
+            />
+          )
+      )}
+    </div>
+  );
+}
+
+/** The logo of a game, or its title in the letters of the theme. */
+export function BigTitle({ game }: { game: DetectedGame }) {
+  const { artOf } = useBigPicture();
+  const { usableCover, markBroken } = useBrokenCovers();
+  const logo = usableCover(artOf(game.id)?.logo ?? null);
+  return (
+    <h1 className="big-title" data-logo={logo ? "" : undefined}>
+      {logo ? <img src={logo} alt={game.title} draggable={false} onError={() => markBroken(logo)} /> : game.title}
+    </h1>
+  );
+}
+
+export function BigFacts({ game }: { game: DetectedGame }) {
+  const { t } = useI18n();
+  const { isRunning } = useBigPicture();
+  const factsOf = useFacts();
+  return (
+    <p className="big-facts">
+      {isRunning(game.id) && <span className="big-chip">{t("detail.running")}</span>}
+      {factsOf(game).map((fact) => (
+        <span key={fact}>{fact}</span>
+      ))}
+    </p>
+  );
+}
+
+/** The cover of a game, or its title on a plain card. */
+export function BigCover({ game }: { game: DetectedGame }) {
+  const { usableCover, markBroken } = useBrokenCovers();
+  const cover = usableCover(coverOf(game));
+  return (
+    <span className="big-cover" data-absent={game.isInstalled ? undefined : ""}>
+      {cover ? (
+        <Cover url={cover} onError={() => markBroken(cover)} />
+      ) : (
+        <span className="big-cover-blank">{game.title}</span>
+      )}
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------ footer */
+
+export type HintName = "confirm" | "back" | "search" | "details" | "menu" | "before" | "after" | "jump";
+
+const HINTS: Record<HintName, { command: BigCommand; buttons: readonly PadButton[]; keys: string }> = {
+  confirm: { command: { type: "confirm" }, buttons: ["a"], keys: "↵" },
+  back: { command: { type: "back" }, buttons: ["b"], keys: "Esc" },
+  search: { command: { type: "search" }, buttons: ["x"], keys: "F" },
+  details: { command: { type: "details" }, buttons: ["y"], keys: "I" },
+  menu: { command: { type: "menu" }, buttons: ["menu"], keys: "M" },
+  before: { command: { type: "page", delta: -1 }, buttons: ["lb"], keys: "Q" },
+  after: { command: { type: "page", delta: 1 }, buttons: ["rb"], keys: "E" },
+  jump: { command: { type: "jump", delta: 1 }, buttons: ["lt", "rt"], keys: "Pg↑ Pg↓" },
+};
+
+export interface Hint {
+  name: HintName;
+  label: string;
+  /** Other keys of the keyboard than the usual ones; empty when the keyboard has none. */
+  keys?: string;
+}
+
+/** The sign of a button on the controller in use, or the key that does the same. */
+export function BigGlyph({ name, keys }: { name: HintName; keys?: string }) {
+  const { device } = useBigInput();
+  const hint = HINTS[name];
+  const signs = device === "keyboard" ? [keys ?? hint.keys] : hint.buttons.map((button) => PAD_LABELS[device][button]);
+  return (
+    <>
+      {signs.filter(Boolean).map((sign) => (
+        <kbd key={sign} className="big-glyph" data-round={device !== "keyboard" && sign.length === 1 ? "" : undefined}>
+          {sign}
+        </kbd>
+      ))}
+    </>
+  );
+}
+
+/** What the buttons do here. Each can be clicked too. */
+export function BigFooter({ hints }: { hints: readonly Hint[] }) {
+  const { device, perform } = useBigInput();
+  return (
+    <footer className="big-footer">
+      {hints
+        .filter((hint) => device !== "keyboard" || hint.keys !== "")
+        .map((hint) => (
+          <button
+            key={hint.name}
+            type="button"
+            tabIndex={-1}
+            // The click must find the focus where it was
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => perform(HINTS[hint.name].command)}
+          >
+            <BigGlyph name={hint.name} keys={hint.keys} />
+            <span>{hint.label}</span>
+          </button>
+        ))}
+    </footer>
+  );
+}
+
+/* ----------------------------------------------------------- time and power */
+
+interface BatteryState extends EventTarget {
+  charging: boolean;
+  level: number;
+}
+
+/** The battery of a laptop or of a handheld PC; `null` where there is none to speak of. */
+function useBattery(): { charging: boolean; percent: number } | null {
+  const [battery, setBattery] = useState<{ charging: boolean; percent: number } | null>(null);
+  useEffect(() => {
+    const source = navigator as Navigator & { getBattery?: () => Promise<BatteryState> };
+    let state: BatteryState | null = null;
+    let gone = false;
+    const read = () => {
+      if (!state) return;
+      const percent = Math.round(state.level * 100);
+      // A PC without a battery says it is charging and full, just like one that is
+      setBattery(state.charging && percent === 100 ? null : { charging: state.charging, percent });
+    };
+    source
+      .getBattery?.()
+      .then((found) => {
+        if (gone) return;
+        state = found;
+        read();
+        found.addEventListener("levelchange", read);
+        found.addEventListener("chargingchange", read);
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      state?.removeEventListener("levelchange", read);
+      state?.removeEventListener("chargingchange", read);
+    };
+  }, []);
+  return battery;
+}
+
+/** The time as the language writes it, right at every minute. */
+export function useClock(): string {
+  const { lang } = useI18n();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    let timer = 0;
+    const tick = () => {
+      setNow(new Date());
+      timer = window.setTimeout(tick, 60_000 - (Date.now() % 60_000) + 50);
+    };
+    tick();
+    return () => window.clearTimeout(timer);
+  }, []);
+  return new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(now);
+}
+
+export function BigStatus() {
+  const battery = useBattery();
+  const clock = useClock();
+  const Icon = battery?.charging
+    ? BatteryCharging
+    : (battery?.percent ?? 0) > 70
+      ? BatteryFull
+      : (battery?.percent ?? 0) > 25
+        ? BatteryMedium
+        : BatteryLow;
+  return (
+    <div className="big-status">
+      {battery && (
+        <span>
+          <Icon aria-hidden="true" />
+          {battery.percent}%
+        </span>
+      )}
+      <time>{clock}</time>
+    </div>
+  );
+}
+
+/* ----------------------------------------------------------------- dialogs */
+
+export function BigPicker({ spec, onClose }: { spec: PickerSpec; onClose: () => void }) {
+  useBigCommands(LAYER.dialog, (command) => {
+    if (command.type === "back") {
+      onClose();
+      return true;
+    }
+    return command.type === "move" && (command.direction === "left" || command.direction === "right");
+  });
+  const anyChosen = spec.options.some((option) => option.chosen);
+  return (
+    <BigLayer layer={LAYER.dialog} label={spec.title} className="big-veil">
+      <div className="big-dialog">
+        <h2>{spec.title}</h2>
+        <div className="big-options scroll-area">
+          {spec.options.map((option, index) => (
+            <button
+              key={option.id}
+              type="button"
+              className="big-option"
+              aria-pressed={option.chosen ?? false}
+              data-big-first={(anyChosen ? option.chosen : index === 0) ? "" : undefined}
+              onClick={() => {
+                onClose();
+                spec.onPick(option.id);
+              }}
+            >
+              <Check aria-hidden="true" data-shown={option.chosen ? "" : undefined} />
+              <span>{option.label}</span>
+              {option.note && <small>{option.note}</small>}
+            </button>
+          ))}
+        </div>
+      </div>
+      <button type="button" tabIndex={-1} aria-hidden="true" className="big-veil-close" onClick={onClose} />
+    </BigLayer>
+  );
+}
+
+/** Asks before doing something that cannot be taken back: saying no is the first choice. */
+export function BigConfirm({ spec, onClose }: { spec: ConfirmSpec; onClose: () => void }) {
+  const { t } = useI18n();
+  useBigCommands(LAYER.confirm, (command) => {
+    if (command.type !== "back") return false;
+    onClose();
+    return true;
+  });
+  return (
+    <BigLayer layer={LAYER.confirm} label={spec.title} className="big-veil">
+      <div className="big-dialog" data-confirm="">
+        <h2>{spec.title}</h2>
+        {spec.text && <p>{spec.text}</p>}
+        <div className="big-actions">
+          <button type="button" className="big-button" data-big-first="" onClick={onClose}>
+            {t("common.cancel")}
+          </button>
+          <button
+            type="button"
+            className="big-button"
+            onClick={() => {
+              onClose();
+              spec.onConfirm();
+            }}
+          >
+            {spec.confirmLabel}
+          </button>
+        </div>
+      </div>
+    </BigLayer>
+  );
+}
+
+/** The button that starts a game, or leads to installing it. */
+export function PlayButton({ game, first }: { game: DetectedGame; first?: boolean }) {
+  const { t } = useI18n();
+  const { play } = useBigPicture();
+  return (
+    <button
+      type="button"
+      className="big-button"
+      data-primary=""
+      data-big-play=""
+      data-big-first={first ? "" : undefined}
+      onClick={() => play(game)}
+    >
+      <Play aria-hidden="true" className="fill-current" />
+      <span>{t("big.play")}</span>
+    </button>
+  );
+}

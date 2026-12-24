@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Tv,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { KansoMark } from "./KansoMark";
@@ -65,6 +66,8 @@ interface HeaderProps {
   onRunPluginCommand: (command: PluginCommandEntry) => void;
   /** Opens the Ctrl+K quick command palette. */
   onOpenPalette: () => void;
+  /** Switches to the full-screen view for a controller. */
+  onOpenBigPicture: () => void;
 }
 
 interface PluginMenuProps {
@@ -256,6 +259,7 @@ export function Header({
   pluginCommands,
   onRunPluginCommand,
   onOpenPalette,
+  onOpenBigPicture,
 }: HeaderProps) {
   const { t } = useI18n();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -437,6 +441,18 @@ export function Header({
               </span>
             </button>
           )}
+
+          <button
+            id="open-big-picture-button"
+            type="button"
+            onClick={onOpenBigPicture}
+            disabled={settingsDisabled}
+            title={t("header.bigPicture")}
+            aria-label={t("header.bigPicture")}
+            className="rounded-lg border border-oled-border bg-oled-surface p-2 text-zinc-400 transition-colors hover:border-zinc-700 hover:bg-oled-elevated hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Tv className="h-3.5 w-3.5" />
+          </button>
 
           <button
             id="open-settings-button"

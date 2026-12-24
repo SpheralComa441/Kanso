@@ -15,6 +15,7 @@ import {
   Settings,
   SlidersHorizontal,
   Star,
+  Tv,
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -71,6 +72,7 @@ export interface CommandPaletteProps {
   onOpenSettings: () => void;
   onOpenExport?: () => void;
   onOpenAddExe?: () => void;
+  onOpenBigPicture?: () => void;
   onToggleInstalledOnly: () => void;
 }
 
@@ -101,6 +103,7 @@ export function CommandPalette({
   onOpenSettings,
   onOpenExport,
   onOpenAddExe,
+  onOpenBigPicture,
   onToggleInstalledOnly,
 }: CommandPaletteProps) {
   const { t, duration } = useI18n();
@@ -314,6 +317,20 @@ export function CommandPalette({
           onScan();
         },
       },
+      ...(onOpenBigPicture
+        ? [
+            {
+              id: "action:big-picture",
+              title: t("header.bigPicture"),
+              keywords: "big picture tv controller gamepad schermo intero full screen pantalla completa экран f11",
+              icon: <Tv className="h-3.5 w-3.5 text-accent" />,
+              onSelect: () => {
+                onClose();
+                onOpenBigPicture();
+              },
+            },
+          ]
+        : []),
       ...(onOpenAddExe && !settingsDisabled
         ? [
             {
@@ -454,6 +471,7 @@ export function CommandPalette({
     onOpenSettings,
     onOpenExport,
     onOpenAddExe,
+    onOpenBigPicture,
     onToggleInstalledOnly,
   ]);
 

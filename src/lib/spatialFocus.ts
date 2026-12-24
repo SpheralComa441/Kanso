@@ -59,13 +59,18 @@ export function focusedElement(): HTMLElement | null {
     : null;
 }
 
+/** The controls in `scope` that can take the focus, in the order of the page. */
+export function focusableIn(scope: ParentNode): HTMLElement[] {
+  return Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isVisible);
+}
+
 /** The control to focus going `direction` from `current`; the first one when there is no current. */
 export function findSpatialNext(
   scope: ParentNode,
   current: HTMLElement | null,
   direction: Direction
 ): HTMLElement | null {
-  const candidates = Array.from(scope.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isVisible);
+  const candidates = focusableIn(scope);
   if (candidates.length === 0) return null;
   if (!current || !candidates.includes(current)) return candidates[0];
   const others = candidates.filter((el) => el !== current);

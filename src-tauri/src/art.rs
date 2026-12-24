@@ -37,7 +37,7 @@ pub(crate) struct Desk {
     waiting: VecDeque<String>,
     under_way: HashSet<String>,
     workers: usize,
-    /// The screen is larger than Full HD.
+    /// The screen shows the larger pictures better.
     large: bool,
 }
 

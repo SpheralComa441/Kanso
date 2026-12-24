@@ -689,7 +689,7 @@ export function previewArt(game: DetectedGame): BigPictureArt {
   );
   if (roll < 0.35) return { ...none, hero };
   const title = game.cleanTitle.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-  const width = Math.max(320, title.length * 44);
+  const width = Math.max(320, title.length * 62);
   const logo = svg(
     width,
     150,

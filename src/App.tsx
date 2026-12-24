@@ -34,7 +34,6 @@ import {
   isLanguageCode,
   useI18n,
   type LanguageCode,
-  type MessageKey,
 } from "./i18n";
 import {
   DEFAULT_BIG_PICTURE,
@@ -44,6 +43,7 @@ import {
   completeLibraryInBackground,
   getSettings,
   installGame,
+  isBigPicture,
   isCustomExecutableGame,
   isRunningInTauri,
   launchEmulator,
@@ -58,6 +58,7 @@ import {
   saveTheme,
   scanGames,
   setActiveLaunchProfile,
+  setBigPicture,
   setGameFavorite,
   setGameHidden,
   homeWeather,
@@ -72,14 +73,18 @@ import {
   subscribeToGameRemovals,
   subscribeToGameUpdates,
   syncLibraryMetadata,
+  watchBigPicture,
   watchPluginBadges,
   watchRunningGames,
   watchWindowExpanded,
+  windowAction,
   withExportDefaults,
 } from "./lib/backend";
 import {
   EMPTY_FILTERS,
+  COLLECTION_KEYS,
   LIBRARY_SORTS,
+  SORT_LABEL_KEYS,
   activeFilterCount,
   applyLibraryFilters,
   canonicalGenreKey,
@@ -142,6 +147,7 @@ import type {
   StoreConfig,
 } from "./types/game";
 
+const BigPicture = lazy(() => import("./components/bigpicture/BigPicture"));
 const CategoryGrid = lazy(() =>
   import("./components/CategoryGrid").then((m) => ({ default: m.CategoryGrid }))
 );
@@ -239,22 +245,6 @@ const SIDEBAR_PREF_KEY = "kanso.ui.sidebar";
 const VIEW_MODE_PREF_KEY = "kanso.ui.viewMode";
 const MAIN_VIEW_PREF_KEY = "kanso.ui.mainView";
 const INSTALLED_ONLY_PREF_KEY = "kanso.ui.installedOnly";
-
-const COLLECTION_KEYS: Record<LibraryCollection, MessageKey> = {
-  all: "collection.all",
-  favorites: "collection.favorites",
-  recent: "collection.recent",
-  notInstalled: "collection.notInstalled",
-  hidden: "collection.hidden",
-};
-
-const SORT_LABEL_KEYS: Record<LibrarySort, MessageKey> = {
-  title: "sort.title",
-  recent: "sort.recent",
-  playtime: "sort.playtime",
-  launches: "sort.launches",
-  achievements: "sort.achievements",
-};
 
 /** Loads the settings, decides the interface language and hosts the translated shell. */
 export function App() {
@@ -411,6 +401,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     },
     []
   );
+  const dismissNotice = useCallback(() => setStatusNotice(null), []);
   useEffect(() => {
     if (!statusNotice || statusNotice.tone === "error") return;
     const timer = window.setTimeout(() => setStatusNotice(null), 4500);
@@ -450,6 +441,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
   const startupUpdateChecked = useRef(false);
+  /** Big Picture is on; `null` until the window says whether Kanso started in it. */
+  const [isBig, setIsBig] = useState<boolean | null>(null);
+  /** The game started from Big Picture that is open now. */
+  const [playingId, setPlayingId] = useState<string | null>(null);
   const editingThemeOrSettings = useRef(false);
   editingThemeOrSettings.current =
     isSettingsOpen ||
@@ -458,7 +453,9 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     collectionModalState !== null ||
     isExportModalOpen ||
     isAddExeModalOpen ||
-    isPaletteOpen;
+    isPaletteOpen ||
+    // There the update waits in the menu: its dialog is not made for a controller
+    isBig !== false;
   const mainRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const configRef = useRef(config);
@@ -1744,20 +1741,88 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       // and a key that only has a name (Process, when an input method took it; Dead) is
       // nobody's K
       if (key !== "k" && (e.code !== "KeyK" || /^[a-z]*$/.test(key))) return;
-      if (isUpdateModalOpen) return;
+      // Big Picture has a search of its own on the same keys
+      if (isUpdateModalOpen || isBig !== false) return;
       e.preventDefault();
       setIsPaletteOpen((open) => !open);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isUpdateModalOpen]);
+  }, [isUpdateModalOpen, isBig]);
+
+  /* ------------------------------------------------------------ big picture */
+
+  // Not over something being written: leaving the desktop view would throw it away. The sheet
+  // of a game goes along, and is open in Big Picture too
+  const canOpenBigPicture = !(
+    editingGame ||
+    isSettingsOpen ||
+    commandRun ||
+    isUpdateModalOpen ||
+    collectionModalState ||
+    isExportModalOpen ||
+    isAddExeModalOpen ||
+    themeEditorBase !== null
+  );
+  const openBigPicture = async () => {
+    if (isBig !== false || !canOpenBigPicture) return;
+    setIsPaletteOpen(false);
+    setStatusMessage(null);
+    try {
+      await setBigPicture(true);
+      setIsBig(true);
+    } catch (err) {
+      setStatusMessage(typeof err === "string" ? err : t("big.openError"));
+    }
+  };
+  const closeBigPicture = async () => {
+    setDetailGameId(null);
+    // The window that cannot leave full screen is still better with the desktop view in it
+    await setBigPicture(false).catch(() => {});
+    setIsBig(false);
+  };
+  const openBigPictureRef = useRef(openBigPicture);
+  openBigPictureRef.current = openBigPicture;
+  const closeBigPictureRef = useRef(closeBigPicture);
+  closeBigPictureRef.current = closeBigPicture;
+
+  useEffect(() => {
+    let gone = false;
+    let stop: (() => void) | null = null;
+    isBigPicture()
+      .catch(() => false)
+      .then((on) => !gone && setIsBig(on));
+    watchBigPicture({ onOpen: () => void openBigPictureRef.current(), onPlaying: setPlayingId })
+      .then((stopWatching) => {
+        if (gone) stopWatching();
+        else stop = stopWatching;
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "F11" || e.ctrlKey || e.altKey || e.metaKey) return;
+      e.preventDefault();
+      if (e.repeat || isBig === null) return;
+      if (isBig) void closeBigPictureRef.current();
+      else void openBigPictureRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isBig]);
 
   const cycleableViews = useMemo<MainView[]>(
     () => ["library", ...navPages],
     [navPages]
   );
   useGamepadNavigation({
-    enabled: config.gamepadNavigation,
+    enabled: config.gamepadNavigation && isBig === false,
+    onOpenBigPicture: () => void openBigPicture(),
     onTogglePalette: () => {
       if (!isUpdateModalOpen) setIsPaletteOpen((open) => !open);
     },
@@ -1926,6 +1991,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     setNewCollectionName("");
   };
 
+  const availableUpdate =
+    updateCheck?.update && updateCheck.update.version !== config.skippedUpdateVersion
+      ? updateCheck.update
+      : null;
   const pagesPosition = activeTheme.nav.pagesPosition;
   const pageTabs =
     navPages.length > 0 ? (
@@ -1951,6 +2020,42 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     pagesPosition === "sidebarTop" || pagesPosition === "sidebarBottom"
       ? pagesPosition
       : undefined;
+
+  // Whether Kanso starts in Big Picture is known in an instant: no view flashes by meanwhile
+  if (isBig === null) return null;
+  if (isBig) {
+    return (
+      <Suspense fallback={null}>
+        <BigPicture
+          config={config}
+          games={games}
+          emulatedGames={emulatedGames}
+          allGames={allGames}
+          visibleGames={homeGames}
+          installedOnly={installedOnly}
+          isScanning={isScanning}
+          runningIds={runningIds}
+          playingId={playingId}
+          sheetGame={detailGame}
+          onOpenSheet={setDetailGameId}
+          update={availableUpdate}
+          onOpenUpdate={() => void closeBigPicture().then(openUpdateDialog)}
+          notice={statusNotice}
+          onDismissNotice={dismissNotice}
+          motionOff={motionOff}
+          onLaunch={handleLaunchGame}
+          onToggleFavorite={(game) => void handleToggleFavorite(game)}
+          onSetStatus={(game, status) => void handleSetStatus(game, status)}
+          onSelectLaunchProfile={(game, profileId) => void handleSelectLaunchProfile(game, profileId)}
+          onScan={() => void performScan(true)}
+          onChangeSettings={(next) => commitInlineConfig({ bigPicture: next })}
+          onExit={() => void closeBigPicture()}
+          // Closing the window is how Kanso quits
+          onQuit={() => void windowAction("close").catch(() => {})}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="flex h-full flex-col text-zinc-100">
@@ -1983,15 +2088,12 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         onOpenSettings={() => openSettings()}
         dlssUpdates={config.dlssUpdates ? gamesToUpdate(dlss) : 0}
         onOpenDlss={() => openSettings("dlss")}
-        availableUpdate={
-          updateCheck?.update && updateCheck.update.version !== config.skippedUpdateVersion
-            ? updateCheck.update
-            : null
-        }
+        availableUpdate={availableUpdate}
         onOpenUpdate={openUpdateDialog}
         pluginCommands={pluginCommands}
         onRunPluginCommand={(command) => void startCommand(command)}
         onOpenPalette={() => setIsPaletteOpen(true)}
+        onOpenBigPicture={() => void openBigPicture()}
       />
 
       <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
@@ -2806,6 +2908,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               setIsExportModalOpen(true);
             }}
             onOpenAddExe={openAddExeModal}
+            onOpenBigPicture={canOpenBigPicture ? () => void openBigPicture() : undefined}
             onToggleInstalledOnly={() => {
               setIsPaletteOpen(false);
               changeInstalledOnly(!installedOnly);
