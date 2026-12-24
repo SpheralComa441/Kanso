@@ -1377,16 +1377,16 @@ pub struct SteamArtwork {
 /// HTTP client for SteamGridDB API v2 and the public Steam Store API.
 #[derive(Debug, Clone)]
 pub struct MetadataClient {
-    sgdb_base_url: String,
+    pub(crate) sgdb_base_url: String,
     steam_store_base_url: String,
     steam_community_base_url: String,
     steam_api_base_url: String,
-    steam_assets_base_url: String,
+    pub(crate) steam_assets_base_url: String,
     /// Language descriptions, genres and tags are requested in.
     lang: Lang,
     /// Names of Steam's community tags in `lang`, memoized on first successful fetch.
     tag_names: Arc<OnceLock<HashMap<u64, String>>>,
-    agent: ureq::Agent,
+    pub(crate) agent: ureq::Agent,
 }
 
 impl Default for MetadataClient {
@@ -1647,12 +1647,12 @@ impl MetadataClient {
             "{}/grids/game/{}?dimensions=600x900",
             self.sgdb_base_url, sgdb_game_id
         );
-        let mut chosen_image_url = self.fetch_best_grid_url(trimmed_key, &url_600x900, false)?;
+        let mut chosen_image_url = self.fetch_best_image_url(trimmed_key, &url_600x900, false)?;
 
         // 2. Fallback: any vertical grid if exact 600x900 is unavailable
         if chosen_image_url.is_none() {
             let url_any = format!("{}/grids/game/{}", self.sgdb_base_url, sgdb_game_id);
-            chosen_image_url = self.fetch_best_grid_url(trimmed_key, &url_any, true)?;
+            chosen_image_url = self.fetch_best_image_url(trimmed_key, &url_any, true)?;
         }
 
         let Some(img_url) = chosen_image_url else {
@@ -1713,30 +1713,21 @@ impl MetadataClient {
         let item = self
             .fetch_steam_store_item(appid, serde_json::json!({ "include_assets": true }))
             .ok()??;
+        let artwork = SteamArtwork {
+            library_capsule_url: self.steam_asset_url(&item, "library_capsule"),
+            header_url: self.steam_asset_url(&item, "header"),
+        };
+        (artwork != SteamArtwork::default()).then_some(artwork)
+    }
+
+    /// Address of one of the pictures in a store item's `assets`, if the item has it.
+    pub(crate) fn steam_asset_url(&self, item: &Value, key: &str) -> Option<String> {
         let assets = item.get("assets")?;
         // e.g. "steam/apps/3883570/${FILENAME}?t=1792307731"
         let url_format = assets.get("asset_url_format")?.as_str()?;
-
-        let asset_url = |key: &str| {
-            assets
-                .get(key)
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|file| !file.is_empty())
-                .map(|file| {
-                    format!(
-                        "{}/{}",
-                        self.steam_assets_base_url,
-                        url_format.replace("${FILENAME}", file)
-                    )
-                })
-        };
-
-        let artwork = SteamArtwork {
-            library_capsule_url: asset_url("library_capsule"),
-            header_url: asset_url("header"),
-        };
-        (artwork != SteamArtwork::default()).then_some(artwork)
+        let file = assets.get(key)?.as_str()?.trim();
+        (!file.is_empty())
+            .then(|| format!("{}/{}", self.steam_assets_base_url, url_format.replace("${FILENAME}", file)))
     }
 
     /// Address of a question to Steam's public store service about `appids`.
@@ -1849,24 +1840,15 @@ impl MetadataClient {
 
     /// The cover in a store item's `assets`: the vertical capsule, else the header.
     fn steam_cover_url(&self, item: &Value) -> Option<String> {
-        let assets = item.get("assets")?;
-        let url_format = assets.get("asset_url_format")?.as_str()?;
-        ["library_capsule", "header"].into_iter().find_map(|key| {
-            let file = assets.get(key)?.as_str()?.trim();
-            (!file.is_empty()).then(|| {
-                format!(
-                    "{}/{}",
-                    self.steam_assets_base_url,
-                    url_format.replace("${FILENAME}", file)
-                )
-            })
-        })
+        ["library_capsule", "header"]
+            .into_iter()
+            .find_map(|key| self.steam_asset_url(item, key))
     }
 
     /// One app as the store service describes it, with the parts `data_request` asks for.
     /// `Ok(None)`: the service answered and has no such (visible) app. `Err`: it could not
     /// be asked.
-    fn fetch_steam_store_item(&self, appid: u64, data_request: Value) -> Result<Option<Value>, ()> {
+    pub(crate) fn fetch_steam_store_item(&self, appid: u64, data_request: Value) -> Result<Option<Value>, ()> {
         let url = self.steam_store_items_url(&[appid], &data_request);
         let root: Value = self
             .agent
@@ -1933,7 +1915,8 @@ impl MetadataClient {
         Some(named_tags(&ranked_tag_ids(&item), names))
     }
 
-    fn fetch_best_grid_url(
+    /// The first picture in an answer of SteamGridDB (grids, heroes or logos) that suits.
+    pub(crate) fn fetch_best_image_url(
         &self,
         api_key: &str,
         endpoint_url: &str,

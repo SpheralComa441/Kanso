@@ -8,6 +8,7 @@ import type {
   AppConfig,
   AppUpdateInfo,
   AutoBackupConfig,
+  BigPictureArt,
   BigPictureConfig,
   AutoBackupEntry,
   BackupImportReport,
@@ -76,6 +77,7 @@ import {
 } from "./previewData";
 import {
   previewAchievements,
+  previewArt,
   previewCommand,
   previewGameData,
   previewHomeData,
@@ -2399,6 +2401,33 @@ export async function watchBigPicture(handlers: {
     listen<string | null>("big-picture:playing", (ev) => handlers.onPlaying(ev.payload)),
   ]);
   return () => stops.forEach((stop) => stop());
+}
+
+/** The addresses the webview loads the pictures from; the backend gives them as local files. */
+function withArtUrls(art: BigPictureArt): BigPictureArt {
+  return {
+    ...art,
+    hero: resolveCoverUrl(art.hero, art.updatedAt),
+    logo: resolveCoverUrl(art.logo, art.updatedAt),
+  };
+}
+
+/**
+ * The wide pictures and the logos known of `gameIds`, the most urgent first. The others are
+ * looked for in the background, in that order, and arrive through {@link watchBigPictureArt}.
+ * `large`: the screen is larger than Full HD, and deserves the larger pictures.
+ */
+export async function getBigPictureArt(gameIds: string[], large: boolean): Promise<BigPictureArt[]> {
+  if (isTauri()) {
+    return (await invoke<BigPictureArt[]>("big_picture_art", { gameIds, large })).map(withArtUrls);
+  }
+  return previewGamesState.filter((game) => gameIds.includes(game.id)).map(previewArt);
+}
+
+/** Reports the pictures of a game as they are found. Resolves to the function that stops watching. */
+export async function watchBigPictureArt(onArt: (art: BigPictureArt) => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  return listen<BigPictureArt>("big-picture:art", (ev) => onArt(withArtUrls(ev.payload)));
 }
 
 /* ------------------------------------------------- play time & achievements */

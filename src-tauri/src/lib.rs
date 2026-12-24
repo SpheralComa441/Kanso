@@ -1,4 +1,5 @@
 mod accounts;
+mod art;
 mod big_picture;
 mod emulators;
 mod playtime;
@@ -80,6 +81,8 @@ pub(crate) struct AppState {
     pub(crate) emulated_sessions: emulators::EmulatedSessions,
     /// Whether Kanso is in Big Picture, and which game started from it is followed.
     pub(crate) big_picture: big_picture::SharedBigPicture,
+    /// The wide pictures and the logos Big Picture shows, and the ones being looked for.
+    pub(crate) art: art::ArtDesk,
     /// Cached release check and in-flight state for in-app updates.
     pub(crate) updater_cache: Arc<updater::UpdaterCache>,
     /// Serializes manual and background automatic snapshot file writes without holding `db`.
@@ -2043,6 +2046,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         emulators: Arc::default(),
         emulated_sessions: Arc::clone(&emulated_sessions),
         big_picture: Arc::clone(&big_picture),
+        art: Arc::default(),
         updater_cache: Arc::default(),
         auto_backup_lock: Arc::clone(&auto_backup_lock),
         config_lock: Arc::new(Mutex::new(())),
@@ -2071,14 +2075,16 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         auto_backup_wake,
     );
 
-    // The webview may load local files from the covers folder only. The folder must exist
-    // before it is allowed, so the scope also learns its canonical form.
-    let covers_dir = data_dir.join("covers");
-    fs::create_dir_all(&covers_dir)
-        .map_err(|e| format!("{} {}: {e}", T::CannotCreateFolder.s(), covers_dir.display()))?;
-    app.asset_protocol_scope()
-        .allow_directory(&covers_dir, false)
-        .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?;
+    // The webview may load local files from the folders of the covers and of Big Picture's
+    // pictures only. A folder must exist before it is allowed, so the scope also learns its
+    // canonical form.
+    for pictures_dir in [data_dir.join("covers"), art::resolve_art_dir(app)?] {
+        fs::create_dir_all(&pictures_dir)
+            .map_err(|e| format!("{} {}: {e}", T::CannotCreateFolder.s(), pictures_dir.display()))?;
+        app.asset_protocol_scope()
+            .allow_directory(&pictures_dir, false)
+            .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?;
+    }
 
     // The tray is a convenience: failing to create it must not prevent startup
     if let Err(err) = setup_system_tray(app) {
@@ -2207,6 +2213,7 @@ pub fn run() {
             uninstall_game,
             big_picture::is_big_picture,
             big_picture::set_big_picture,
+            art::big_picture_art,
             weather::home_weather,
             weather::search_weather_places,
             weather::open_weather_source,

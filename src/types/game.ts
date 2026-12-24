@@ -378,6 +378,17 @@ export interface AccessibilityConfig {
   strongFocus: boolean;
 }
 
+/** The pictures Big Picture shows a game with, besides its cover; `null` for one nobody has. */
+export interface BigPictureArt {
+  gameId: string;
+  /** Wide picture, about three times as wide as tall. */
+  hero: string | null;
+  /** The game's logo, on a transparent background. */
+  logo: string | null;
+  /** When they were looked for, in milliseconds: another picture has another stamp. */
+  updatedAt: number;
+}
+
 /** How the user wants Big Picture, the full-screen view for a controller and a TV. */
 export interface BigPictureConfig {
   /** Open Kanso straight in Big Picture. */

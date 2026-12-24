@@ -4,6 +4,7 @@ pub const USER_AGENT: &str = concat!("KansoLauncher/", env!("CARGO_PKG_VERSION")
 
 pub mod accounts;
 pub mod achievements;
+pub mod art;
 pub mod authenticode;
 pub mod backup;
 pub mod battlenet_account;

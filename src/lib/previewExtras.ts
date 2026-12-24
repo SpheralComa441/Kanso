@@ -1,4 +1,5 @@
 import type {
+  BigPictureArt,
   DetectedGame,
   GameAchievements,
   GameDataAnswer,
@@ -654,4 +655,45 @@ export function previewAchievements(game: DetectedGame): GameAchievements | null
       };
     }),
   };
+}
+
+/**
+ * Drawn stand-ins for the wide pictures and the logos of Big Picture. Some games have no
+ * logo, and some nothing at all, as in a real library. A page can give its own in
+ * `__KANSO_PREVIEW_ART__`, by game id.
+ */
+export function previewArt(game: DetectedGame): BigPictureArt {
+  const supplied = (globalThis as { __KANSO_PREVIEW_ART__?: Record<string, Partial<BigPictureArt>> })
+    .__KANSO_PREVIEW_ART__?.[game.id];
+  const none = { gameId: game.id, hero: null, logo: null, updatedAt: 1 };
+  if (supplied) return { ...none, ...supplied };
+  const roll = hash(`art-${game.id}`);
+  if (roll < 0.15) return none;
+  const hue = Math.round(hash(`hue-${game.id}`) * 360);
+  const svg = (width: number, height: number, body: string) =>
+    `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${body}</svg>`
+    )}`;
+  const hills = Array.from({ length: 4 }, (_, layer) => {
+    const points = Array.from({ length: 13 }, (_, i) => {
+      const y = 260 + layer * 85 - hash(`${game.id}-${layer}-${i}`) * 170;
+      return `${i * 160},${Math.round(y)}`;
+    });
+    return `<polygon points="0,620 ${points.join(" ")} 1920,620" fill="hsl(${hue + layer * 12} 45% ${34 - layer * 8}%)"/>`;
+  }).join("");
+  const sunX = Math.round(900 + hash(`sun-${game.id}`) * 800);
+  const hero = svg(
+    1920,
+    620,
+    `<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${hue + 30} 60% 30%)"/><stop offset="1" stop-color="hsl(${hue} 75% 68%)"/></linearGradient></defs><rect width="1920" height="620" fill="url(#s)"/><circle cx="${sunX}" cy="190" r="95" fill="#fff" fill-opacity=".75"/>${hills}`
+  );
+  if (roll < 0.35) return { ...none, hero };
+  const title = game.cleanTitle.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  const width = Math.max(320, title.length * 44);
+  const logo = svg(
+    width,
+    150,
+    `<text x="50%" y="105" text-anchor="middle" font-family="Georgia, serif" font-size="80" font-weight="700" letter-spacing="2" fill="#fff" stroke="#000" stroke-opacity=".35" stroke-width="2">${title}</text>`
+  );
+  return { ...none, hero, logo };
 }

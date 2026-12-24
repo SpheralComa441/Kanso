@@ -1,0 +1,602 @@
+//! The wide pictures and the logos of Big Picture, where one game at a time fills the screen.
+//!
+//! They come from the services the covers come from: Steam's own artwork, then SteamGridDB when
+//! its key is set, then the Steam page that carries exactly the game's title. They are looked
+//! for only while Big Picture is used, a few games at a time, and kept in the `art` folder with
+//! an `index.json` that says what was found and when it was looked for. None of this is in the
+//! library's database: without the folder, everything is looked for again.
+
+use crate::cleaner::clean_game_title;
+use crate::metadata::{
+    decode_basic_html_entities, remove_existing_cover_variants, sanitize_filename_id, title_key, MetadataClient,
+};
+use crate::models::{write_bytes_atomic, DetectedGame, GamePlatform};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const INDEX_FILE: &str = "index.json";
+/// The largest picture kept.
+const MAX_PICTURE_BYTES: u64 = 20 * 1024 * 1024;
+/// When a picture that nobody has is looked for again.
+const RETRY_MISSING_MS: u64 = 14 * 24 * 60 * 60 * 1000;
+/// When a look that a service did not answer is taken again.
+const RETRY_UNANSWERED_MS: u64 = 10 * 60 * 1000;
+
+/// What is known about the pictures of one game.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ArtEntry {
+    /// The wide picture and the logo, as files of the `art` folder.
+    pub hero: Option<String>,
+    pub logo: Option<String>,
+    /// What they were looked for by: the Steam app, or the title. Once it is another one, the
+    /// pictures are another game's.
+    about: String,
+    looked_at: u64,
+    /// SteamGridDB was among those asked: with a key set later, it is worth asking again.
+    asked_sgdb: bool,
+    /// Some service did not answer.
+    unanswered: bool,
+}
+
+impl ArtEntry {
+    fn is_complete(&self) -> bool {
+        self.hero.is_some() && self.logo.is_some()
+    }
+}
+
+/// The pictures found so far, by game id.
+#[derive(Debug, Default)]
+pub struct ArtIndex {
+    dir: PathBuf,
+    games: BTreeMap<String, ArtEntry>,
+}
+
+impl ArtIndex {
+    /// Reads the index of `dir`. One that is missing or cannot be read is an empty one.
+    pub fn load(dir: &Path) -> Self {
+        let games = fs::read(dir.join(INDEX_FILE))
+            .ok()
+            .and_then(|raw| serde_json::from_slice(&raw).ok())
+            .unwrap_or_default();
+        Self { dir: dir.to_path_buf(), games }
+    }
+
+    /// The pictures of a game that are on disk, as full paths: the wide one and the logo.
+    pub fn pictures(&self, game_id: &str) -> (Option<PathBuf>, Option<PathBuf>) {
+        let Some(entry) = self.games.get(game_id) else {
+            return (None, None);
+        };
+        let on_disk = |file: &Option<String>| {
+            file.as_deref()
+                // The index is a file anyone can edit: only a plain name leads into the folder
+                .filter(|name| Path::new(name).file_name().is_some_and(|plain| plain == *name))
+                .map(|name| self.dir.join(name))
+                .filter(|path| path.is_file())
+        };
+        (on_disk(&entry.hero), on_disk(&entry.logo))
+    }
+
+    /// When the pictures of a game were last looked for: another picture has another stamp.
+    pub fn looked_at(&self, game_id: &str) -> u64 {
+        self.games.get(game_id).map_or(0, |entry| entry.looked_at)
+    }
+
+    /// Whether it is worth looking for the pictures of `game` now.
+    pub fn is_due(&self, game: &DetectedGame, has_api_key: bool, now_ms: u64) -> bool {
+        let Some(entry) = self.games.get(&game.id) else {
+            return true;
+        };
+        if entry.about != subject(game) {
+            return true;
+        }
+        let (hero, logo) = self.pictures(&game.id);
+        if hero.is_none() && entry.hero.is_some() || logo.is_none() && entry.logo.is_some() {
+            return true;
+        }
+        if entry.is_complete() {
+            return false;
+        }
+        let waited = now_ms.saturating_sub(entry.looked_at);
+        (has_api_key && !entry.asked_sgdb)
+            || waited >= if entry.unanswered { RETRY_UNANSWERED_MS } else { RETRY_MISSING_MS }
+    }
+
+    /// What is already there for `game`, to start a look from.
+    pub fn known(&self, game: &DetectedGame) -> ArtEntry {
+        let mut entry = self
+            .games
+            .get(&game.id)
+            .filter(|entry| entry.about == subject(game))
+            .cloned()
+            .unwrap_or_default();
+        let (hero, logo) = self.pictures(&game.id);
+        entry.hero = entry.hero.filter(|_| hero.is_some());
+        entry.logo = entry.logo.filter(|_| logo.is_some());
+        entry
+    }
+
+    /// Takes note of a look and writes the index.
+    pub fn record(&mut self, game_id: &str, entry: ArtEntry) -> std::io::Result<()> {
+        self.games.insert(game_id.to_string(), entry);
+        self.save()
+    }
+
+    /// Lets go of the games that left the library, with their pictures.
+    pub fn forget_all_but(&mut self, library: &HashSet<String>) -> std::io::Result<()> {
+        let gone: Vec<String> = self.games.keys().filter(|id| !library.contains(*id)).cloned().collect();
+        if gone.is_empty() {
+            return Ok(());
+        }
+        for id in gone {
+            let (hero, logo) = self.pictures(&id);
+            for path in [hero, logo].into_iter().flatten() {
+                let _ = fs::remove_file(path);
+            }
+            self.games.remove(&id);
+        }
+        self.save()
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        fs::create_dir_all(&self.dir)?;
+        write_bytes_atomic(&self.dir.join(INDEX_FILE), &serde_json::to_vec(&self.games)?)
+    }
+}
+
+/// What the pictures of a game are looked for by.
+fn subject(game: &DetectedGame) -> String {
+    match game.steam_store_id() {
+        Some(appid) if game.platform == GamePlatform::Steam => format!("steam:{appid}"),
+        _ => title_key(&clean_game_title(&game.clean_title)),
+    }
+}
+
+fn is_called(name: &str, game: &DetectedGame) -> bool {
+    let wanted = title_key(&clean_game_title(&game.clean_title));
+    !wanted.is_empty() && title_key(&clean_game_title(&decode_basic_html_entities(name))) == wanted
+}
+
+/// The kind of picture `bytes` hold, by how they begin; `None` for anything else, such as an
+/// error page served as if it were one.
+fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Picture {
+    Hero,
+    Logo,
+}
+
+struct Look<'a> {
+    client: &'a MetadataClient,
+    game: &'a DetectedGame,
+    dir: &'a Path,
+    /// The screen is larger than Full HD: the larger wide picture is worth its size.
+    large: bool,
+    entry: ArtEntry,
+}
+
+impl MetadataClient {
+    /// Looks for the wide picture and the logo of `game`, starting from what is `known`, and
+    /// saves what it finds in `dir`.
+    pub fn find_big_picture_art(
+        &self,
+        game: &DetectedGame,
+        known: ArtEntry,
+        api_key: Option<&str>,
+        large: bool,
+        dir: &Path,
+        now_ms: u64,
+    ) -> ArtEntry {
+        let api_key = api_key.map(str::trim).filter(|key| !key.is_empty());
+        let mut look = Look {
+            client: self,
+            game,
+            dir,
+            large,
+            entry: ArtEntry {
+                about: subject(game),
+                looked_at: now_ms,
+                asked_sgdb: api_key.is_some(),
+                unanswered: false,
+                ..known
+            },
+        };
+        let official = look.on_its_steam_page();
+        if let Some(key) = api_key.filter(|_| !look.entry.is_complete()) {
+            look.on_steamgriddb(key);
+        }
+        if !official && look.entry.hero.is_none() {
+            look.on_the_steam_page_called_the_same();
+        }
+        look.entry
+    }
+}
+
+impl Look<'_> {
+    /// Steam's artwork of the game: its own on Steam; for a game of another store, that of the
+    /// page matched to it, once its name turns out to be the same. Returns whether there is
+    /// such a page.
+    fn on_its_steam_page(&mut self) -> bool {
+        match self.game.steam_store_id().and_then(|appid| appid.parse().ok()) {
+            Some(appid) => self.on_steam_page(appid, self.game.platform != GamePlatform::Steam),
+            None => false,
+        }
+    }
+
+    fn on_the_steam_page_called_the_same(&mut self) {
+        if self.game.platform == GamePlatform::Steam {
+            return;
+        }
+        match self.client.find_steam_app_by_title(&self.game.clean_title) {
+            Ok(Some(appid)) => {
+                if let Ok(appid) = appid.parse() {
+                    self.on_steam_page(appid, true);
+                }
+            }
+            Ok(None) => {}
+            Err(_) => self.entry.unanswered = true,
+        }
+    }
+
+    fn on_steam_page(&mut self, appid: u64, check_name: bool) -> bool {
+        let Ok(item) = self
+            .client
+            .fetch_steam_store_item(appid, serde_json::json!({ "include_assets": true }))
+        else {
+            self.entry.unanswered = true;
+            return false;
+        };
+        let name = item.as_ref().and_then(|item| item.get("name")).and_then(Value::as_str);
+        if check_name && !name.is_some_and(|name| is_called(name, self.game)) {
+            return false;
+        }
+        let listed = |key: &str| item.as_ref().and_then(|item| self.client.steam_asset_url(item, key));
+        // Where the pictures of the older apps are, also of the ones no longer on the store.
+        // The logo is never listed: it answers there or not at all
+        let plain = |file: &str| Some(format!("{}/steam/apps/{appid}/{file}", self.client.steam_assets_base_url));
+        let heroes = [
+            listed("library_hero_2x").filter(|_| self.large),
+            listed("library_hero"),
+            plain("library_hero.jpg"),
+        ];
+        let logos = [plain("logo.png")];
+        self.take(Picture::Hero, heroes);
+        self.take(Picture::Logo, logos);
+        true
+    }
+
+    fn on_steamgriddb(&mut self, key: &str) {
+        let id = match self.game.steamgriddb_id {
+            Some(id) => id,
+            None => match self.client.resolve_sgdb_match(key, self.game) {
+                Ok(Some(found)) if found.exact_steam_match || is_called(&found.game.name, self.game) => found.game.id,
+                Ok(_) => return,
+                Err(_) => {
+                    self.entry.unanswered = true;
+                    return;
+                }
+            },
+        };
+        // The black logos are left out: they are drawn for light backgrounds, and here there
+        // is a picture behind them
+        let questions = [
+            (Picture::Hero, format!("heroes/game/{id}?dimensions=1920x620,3840x1240")),
+            (Picture::Hero, format!("heroes/game/{id}")),
+            (Picture::Logo, format!("logos/game/{id}?styles=official,white,custom")),
+        ];
+        for (picture, question) in questions {
+            if self.has(picture) {
+                continue;
+            }
+            let url = format!("{}/{question}", self.client.sgdb_base_url);
+            match self.client.fetch_best_image_url(key, &url, false) {
+                Ok(found) => self.take(picture, [found]),
+                Err(_) => self.entry.unanswered = true,
+            }
+        }
+    }
+
+    fn has(&self, picture: Picture) -> bool {
+        match picture {
+            Picture::Hero => self.entry.hero.is_some(),
+            Picture::Logo => self.entry.logo.is_some(),
+        }
+    }
+
+    /// Saves the first of `addresses` that gives a picture, unless there is one already.
+    fn take(&mut self, picture: Picture, addresses: impl IntoIterator<Item = Option<String>>) {
+        if self.has(picture) {
+            return;
+        }
+        let kind = match picture {
+            Picture::Hero => "hero",
+            Picture::Logo => "logo",
+        };
+        let stem = format!("{}-{kind}", sanitize_filename_id(&self.game.id));
+        for address in addresses.into_iter().flatten() {
+            match self.download(&address, &stem) {
+                Ok(None) => {}
+                Ok(file) => {
+                    match picture {
+                        Picture::Hero => self.entry.hero = file,
+                        Picture::Logo => self.entry.logo = file,
+                    }
+                    return;
+                }
+                Err(()) => self.entry.unanswered = true,
+            }
+        }
+    }
+
+    /// Downloads a picture and returns the name of its file. `Ok(None)`: there is no picture
+    /// at that address. `Err`: it could not be asked for, or saved.
+    fn download(&self, address: &str, stem: &str) -> Result<Option<String>, ()> {
+        let response = match self.client.agent.get(address).call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(429, _)) => return Err(()),
+            Err(ureq::Error::Status(400..=499, _)) => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        let mut bytes = Vec::new();
+        response
+            .into_reader()
+            .take(MAX_PICTURE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ())?;
+        if bytes.len() as u64 > MAX_PICTURE_BYTES {
+            return Ok(None);
+        }
+        let Some(extension) = picture_extension(&bytes) else {
+            return Ok(None);
+        };
+        fs::create_dir_all(self.dir).map_err(|_| ())?;
+        remove_existing_cover_variants(self.dir, stem);
+        let file = format!("{stem}.{extension}");
+        write_bytes_atomic(&self.dir.join(&file), &bytes).map_err(|_| ())?;
+        Ok(Some(file))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_http;
+    use std::sync::{Arc, Mutex};
+    use tempfile::tempdir;
+
+    // As much of a PNG as the check looks at; the test server answers with text only
+    const PICTURE: &str = "RIFF____WEBPpicture";
+    const NOW: u64 = 1_800_000_000_000;
+
+    fn game(id: &str, platform: GamePlatform, title: &str, appid: Option<&str>) -> DetectedGame {
+        DetectedGame::new_detected(
+            id.to_string(),
+            title.to_string(),
+            title.to_string(),
+            platform,
+            appid.map(str::to_string),
+            String::new(),
+            None,
+            None,
+        )
+    }
+
+    /// Steam and SteamGridDB in one: `pages` are the store items by appid, `there` the
+    /// addresses (after the host) that give a picture.
+    fn services(pages: &'static [(u64, &'static str)], there: &'static [&'static str]) -> (MetadataClient, Arc<Mutex<Vec<String>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&asked);
+        let base = Arc::new(Mutex::new(String::new()));
+        let own = Arc::clone(&base);
+        let address = test_http::spawn(move |request| {
+            let path = request.path.clone();
+            log.lock().unwrap().push(path.clone());
+            let base = own.lock().unwrap().clone();
+            if path.starts_with("/IStoreBrowseService/") {
+                let items: Vec<Value> = pages
+                    .iter()
+                    .filter(|(appid, _)| path.contains(&format!("%22appid%22%3A{appid}%7D")))
+                    .map(|(appid, name)| {
+                        serde_json::json!({
+                            "appid": appid, "success": 1, "name": name,
+                            "assets": {
+                                "asset_url_format": format!("steam/apps/{appid}/${{FILENAME}}?t=1"),
+                                "library_hero": "hash/library_hero.jpg",
+                                "library_hero_2x": "hash/library_hero_2x.jpg",
+                            }
+                        })
+                    })
+                    .collect();
+                return (200, serde_json::json!({ "response": { "store_items": items } }).to_string());
+            }
+            if path.starts_with("/actions/SearchApps/") {
+                let apps: Vec<Value> = pages
+                    .iter()
+                    .map(|(appid, name)| serde_json::json!({ "appid": appid.to_string(), "name": name }))
+                    .collect();
+                return (200, Value::Array(apps).to_string());
+            }
+            if path.starts_with("/search/autocomplete/") {
+                return (200, r#"{"success":true,"data":[{"id":77,"name":"Alan Wake 2","types":[],"verified":true}]}"#.into());
+            }
+            if path == "/heroes/game/77?dimensions=1920x620,3840x1240" && there.contains(&"/sgdb/hero.webp") {
+                return (200, format!(r#"{{"success":true,"data":[{{"url":"{base}/sgdb/hero.webp"}}]}}"#));
+            }
+            if path.starts_with("/logos/game/77") && there.contains(&"/sgdb/logo.webp") {
+                return (200, format!(r#"{{"success":true,"data":[{{"url":"{base}/sgdb/logo.webp"}}]}}"#));
+            }
+            if path.starts_with("/heroes/") || path.starts_with("/logos/") {
+                return (200, r#"{"success":true,"data":[]}"#.into());
+            }
+            match there.iter().find(|address| path == **address) {
+                Some(address) if address.ends_with("page.png") => (200, "<html>not a picture</html>".into()),
+                Some(_) => (200, PICTURE.into()),
+                None => (404, "{}".into()),
+            }
+        });
+        *base.lock().unwrap() = address.clone();
+        let mut client = MetadataClient::with_base_urls(&address, &address, &address);
+        client.steam_assets_base_url = address;
+        (client, asked)
+    }
+
+    #[test]
+    fn a_steam_game_gets_steams_own_pictures() {
+        const THERE: &[&str] = &[
+            "/steam/apps/620/hash/library_hero.jpg?t=1",
+            "/steam/apps/620/hash/library_hero_2x.jpg?t=1",
+            "/steam/apps/620/logo.png",
+        ];
+        let (client, asked) = services(&[(620, "Portal 2")], THERE);
+        let dir = tempdir().unwrap();
+        let portal = game("steam:620", GamePlatform::Steam, "Portal 2", Some("620"));
+
+        let mut index = ArtIndex::load(dir.path());
+        assert!(index.is_due(&portal, false, NOW), "never looked for");
+        let found = client.find_big_picture_art(&portal, index.known(&portal), Some(" "), false, dir.path(), NOW);
+        assert_eq!(found.hero.as_deref(), Some("steam_620-hero.webp"), "named by what it is, not by its address");
+        assert_eq!(found.logo.as_deref(), Some("steam_620-logo.webp"));
+        assert!(!asked.lock().unwrap().iter().any(|path| path.contains("_2x")), "Full HD does with the small one");
+        index.record(&portal.id, found).unwrap();
+
+        let reread = ArtIndex::load(dir.path());
+        assert!(!reread.is_due(&portal, true, NOW + RETRY_MISSING_MS), "nothing is missing");
+        let (hero, logo) = reread.pictures("steam:620");
+        assert_eq!(fs::read_to_string(hero.clone().unwrap()).unwrap(), PICTURE);
+        assert!(logo.is_some());
+
+        // A picture deleted by hand comes back
+        fs::remove_file(hero.unwrap()).unwrap();
+        assert!(reread.is_due(&portal, false, NOW));
+        assert_eq!(reread.known(&portal).hero, None);
+        let large = client.find_big_picture_art(&portal, reread.known(&portal), None, true, dir.path(), NOW);
+        assert!(large.is_complete());
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.iter().filter(|path| path.ends_with("/logo.png")).count(), 1, "what is there is kept");
+        assert!(asked.iter().any(|path| path.contains("library_hero_2x")));
+    }
+
+    #[test]
+    fn a_page_is_used_only_when_it_carries_the_same_title() {
+        const THERE: &[&str] = &[
+            "/steam/apps/10/hash/library_hero.jpg?t=1",
+            "/steam/apps/10/logo.png",
+            "/steam/apps/20/hash/library_hero.jpg?t=1",
+        ];
+        let (client, _) = services(&[(10, "Control"), (20, "Control Ultimate Edition")], THERE);
+        let dir = tempdir().unwrap();
+        let look = |game: &DetectedGame| client.find_big_picture_art(game, ArtEntry::default(), None, false, dir.path(), NOW);
+
+        assert!(look(&game("epic:control", GamePlatform::Epic, "Control", None)).is_complete(), "found by its title");
+        let near = look(&game("epic:other", GamePlatform::Epic, "Control Freak", None));
+        assert_eq!((near.hero, near.logo, near.unanswered), (None, None, false));
+
+        // The page matched to it for its texts turns out to be another game's
+        let mut wrong = game("gog:quake", GamePlatform::Gog, "Quake", None);
+        wrong.steam_store_appid = Some("10".into());
+        assert_eq!(look(&wrong).hero, None);
+        let mut right = game("gog:control", GamePlatform::Gog, "Control", None);
+        right.steam_store_appid = Some("10".into());
+        assert!(look(&right).is_complete());
+    }
+
+    #[test]
+    fn steamgriddb_fills_what_steam_lacks() {
+        let (client, asked) = services(&[], &["/sgdb/hero.webp", "/sgdb/logo.webp"]);
+        let dir = tempdir().unwrap();
+        let alan = game("epic:alan", GamePlatform::Epic, "Alan Wake 2", None);
+        let mut index = ArtIndex::load(dir.path());
+
+        let without_key = client.find_big_picture_art(&alan, ArtEntry::default(), None, false, dir.path(), NOW);
+        assert_eq!(without_key.hero, None);
+        index.record(&alan.id, without_key).unwrap();
+        assert!(!index.is_due(&alan, false, NOW + 1), "nobody has it: not asked at every step");
+        assert!(index.is_due(&alan, false, NOW + RETRY_MISSING_MS));
+        assert!(index.is_due(&alan, true, NOW + 1), "the key was set since");
+
+        let with_key = client.find_big_picture_art(&alan, index.known(&alan), Some("key"), false, dir.path(), NOW);
+        assert!(with_key.is_complete());
+
+        // A search hit with another name is another game
+        let other = game("epic:other", GamePlatform::Epic, "Alan Wake 3", None);
+        let looked = client.find_big_picture_art(&other, ArtEntry::default(), Some("key"), false, dir.path(), NOW);
+        assert_eq!(looked.hero, None);
+        // Unless the match is the one the game's cover came from
+        let mut chosen = other.clone();
+        chosen.steamgriddb_id = Some(77);
+        assert!(client.find_big_picture_art(&chosen, ArtEntry::default(), Some("key"), false, dir.path(), NOW).is_complete());
+        assert!(asked.lock().unwrap().iter().any(|path| path.starts_with("/logos/game/77?styles=official,white,custom")));
+    }
+
+    #[test]
+    fn a_service_that_does_not_answer_is_asked_again_soon() {
+        let client = MetadataClient::with_base_urls("http://127.0.0.1:1", "http://127.0.0.1:1", "http://127.0.0.1:1");
+        let dir = tempdir().unwrap();
+        let portal = game("steam:620", GamePlatform::Steam, "Portal 2", Some("620"));
+        let mut index = ArtIndex::load(dir.path());
+        let looked = client.find_big_picture_art(&portal, ArtEntry::default(), None, false, dir.path(), NOW);
+        assert!(looked.unanswered && looked.hero.is_none());
+        index.record(&portal.id, looked).unwrap();
+        assert!(!index.is_due(&portal, false, NOW + RETRY_UNANSWERED_MS - 1));
+        assert!(index.is_due(&portal, false, NOW + RETRY_UNANSWERED_MS));
+    }
+
+    #[test]
+    fn a_page_served_as_a_picture_is_not_saved() {
+        assert_eq!(picture_extension(b"\x89PNG\r\n\x1a\nrest"), Some("png"));
+        assert_eq!(picture_extension(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(picture_extension(PICTURE.as_bytes()), Some("webp"));
+        for other in [&b"<html>"[..], b"", b"RIFF____WAVEdata", b"GIF89a"] {
+            assert_eq!(picture_extension(other), None);
+        }
+    }
+
+    #[test]
+    fn the_index_stays_inside_its_folder_and_follows_the_library() {
+        let dir = tempdir().unwrap();
+        let art = dir.path().join("art");
+        fs::create_dir_all(&art).unwrap();
+        fs::write(dir.path().join("secret.png"), PICTURE).unwrap();
+        for file in ["a-hero.png", "b-hero.png"] {
+            fs::write(art.join(file), PICTURE).unwrap();
+        }
+        fs::write(
+            art.join(INDEX_FILE),
+            r#"{"a":{"hero":"a-hero.png"},"b":{"hero":"b-hero.png","logo":"../secret.png"}}"#,
+        )
+        .unwrap();
+        let mut index = ArtIndex::load(&art);
+        assert_eq!(index.pictures("a"), (Some(art.join("a-hero.png")), None));
+        assert_eq!(index.pictures("b").1, None, "a path is not a file of the folder");
+
+        index.forget_all_but(&HashSet::from(["a".to_string()])).unwrap();
+        assert!(art.join("a-hero.png").exists() && !art.join("b-hero.png").exists());
+        assert!(dir.path().join("secret.png").exists());
+        assert_eq!(ArtIndex::load(&art).pictures("b"), (None, None));
+
+        // Renamed by hand, it is another game to look for
+        let mut renamed = game("a", GamePlatform::Epic, "Another title", None);
+        assert!(index.is_due(&renamed, false, NOW));
+        assert_eq!(index.known(&renamed).hero, None);
+        renamed.clean_title.clear();
+        assert_eq!(index.known(&renamed).hero.as_deref(), Some("a-hero.png"));
+
+        fs::write(art.join(INDEX_FILE), "not json").unwrap();
+        assert_eq!(ArtIndex::load(&art).pictures("a"), (None, None));
+    }
+}
