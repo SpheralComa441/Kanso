@@ -74,8 +74,9 @@ launcher, end, and are started again by it.
 The wide pictures and the logos come from Steam and, with your own key, from
 [SteamGridDB](https://www.steamgriddb.com). A game of another store takes them from the Steam
 page that has exactly its title. Where there are none, the cover, blurred, and the title take
-their place. They are looked for only while Big Picture is open, for the games in sight, and
-kept in the folder `art` of Kanso's data; what each request carries is in
+their place; so they do for a logo with nothing drawn in it, such as the plain grey box Steam
+serves for Battlefield 6. They are looked for only while Big Picture is open, for the games in
+sight, and kept in the folder `art` of Kanso's data; what each request carries is in
 [PRIVACY.md](../PRIVACY.md).
 
 ## Power, sounds, screensaver

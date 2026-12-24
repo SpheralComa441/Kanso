@@ -155,10 +155,11 @@ fn look_for_the_waiting(app: &AppHandle, dir: &Path) {
 }
 
 /// Looks for the pictures of one game and takes note of what came of it. `None` when there is
-/// nothing to show.
+/// nothing to show, nor anything shown until now to take away.
 fn look_for(app: &AppHandle, state: &AppState, dir: &Path, game_id: &str, large: bool) -> Option<GamePictures> {
     let game = lock_db(&state.db).get_game(game_id).ok().flatten()?;
     let known = lock(&state.art).index(dir).known(&game);
+    let had_logo = known.logo.is_some();
     let config = load_config(app);
     let client = MetadataClient::new().with_language(config.lang().unwrap_or(FALLBACK_LANGUAGE));
     let api_key = config.has_api_key().then_some(config.steamgriddb_api_key.as_str());
@@ -168,5 +169,5 @@ fn look_for(app: &AppHandle, state: &AppState, dir: &Path, game_id: &str, large:
         eprintln!("Kanso: {}: {err}", T::OperationFailed.s());
     }
     let pictures = desk.pictures(dir, game_id);
-    (pictures.hero.is_some() || pictures.logo.is_some()).then_some(pictures)
+    (had_logo || pictures.hero.is_some() || pictures.logo.is_some()).then_some(pictures)
 }

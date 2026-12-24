@@ -75,7 +75,11 @@ export function useBigArt(): Pick<BigPictureValue, "artOf" | "wantArt"> {
   const asked = useRef(new Map<string, number>());
   const complete = useRef(new Set<string>());
   const add = useCallback((found: BigPictureArt[]) => {
-    for (const one of found) if (one.hero && one.logo) complete.current.add(one.gameId);
+    for (const one of found) {
+      if (one.hero && one.logo) complete.current.add(one.gameId);
+      // A logo kept until now may turn out to be an empty one
+      else complete.current.delete(one.gameId);
+    }
     if (found.length > 0) setArt((known) => new Map([...known, ...found.map((one) => [one.gameId, one] as const)]));
   }, []);
 
