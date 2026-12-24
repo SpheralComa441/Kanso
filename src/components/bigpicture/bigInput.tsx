@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { commandKey, commandOfKey, commandOfPad, type BigCommand } from "../../lib/bigPicture";
-import { EchoFilter, PadReader, padKind, type PadEvent, type PadKind } from "../../lib/gamepad";
+import { ECHO_MS, EchoFilter, PadReader, padKind, PadWatch, type PadEvent, type PadKind } from "../../lib/gamepad";
 import type { BigSound } from "../../lib/bigPictureSounds";
 import { findSpatialNext, focusableIn, focusedElement, isVisible } from "../../lib/spatialFocus";
 
@@ -100,6 +100,16 @@ function focusByTab(delta: -1 | 1): void {
   else focusBig(controls[(at + delta + controls.length) % controls.length]);
 }
 
+/**
+ * A key may come from Steam Input a moment before the controller tells the same press: it waits
+ * this long, unless somebody has been typing until now. Also with no controller to be seen: the
+ * browser shows one only from its first press on.
+ */
+const KEY_WAIT_MS = 40;
+const TYPING_MS = 5000;
+/** Volume and the like: Windows acts on them, and only if nobody here takes them. */
+const SYSTEM_KEYS = /^(Audio|Media|Microphone|Brightness|Launch|Browser)/;
+
 function connectedPads(): (Gamepad | null)[] {
   try {
     return Array.from(navigator.getGamepads?.() ?? []);
@@ -168,8 +178,25 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
   useEffect(() => {
     const echoes = new EchoFilter();
     const reader = new PadReader();
-    // The button that opened Big Picture may still be down
-    reader.skipNext();
+    const watch = new PadWatch();
+    const isPadBusy = () => {
+      const now = performance.now();
+      watch.see(connectedPads(), now);
+      return watch.isBusy(now);
+    };
+    /** When the keyboard was last used by somebody, and not by Steam in place of a controller. */
+    let typedAt = Number.NEGATIVE_INFINITY;
+    let padWasLast = false;
+    let wokenAt = Number.NEGATIVE_INFINITY;
+    /** Whether somebody being there only woke the screen up: then nothing else happens. */
+    const onlyWakes = () => {
+      if (activity.current?.() !== false) return performance.now() - wokenAt < ECHO_MS;
+      wokenAt = performance.now();
+      return true;
+    };
+    // The button that opened Big Picture may still be down. A controller not seen yet shows
+    // itself with its first press instead, and that one counts
+    if (connectedPads().some(Boolean)) reader.skipNext();
     let frame = 0;
     let timer = 0;
     let away = false;
@@ -187,8 +214,10 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
     const onPadEvent = (event: PadEvent, pads: (Gamepad | null)[]) => {
       const pad = pads.find((one) => one?.index === event.pad);
       const command = commandOfPad(event);
+      typedAt = Number.NEGATIVE_INFINITY;
+      padWasLast = true;
       // On a sleeping screen the first button only wakes it up
-      if (activity.current?.() === false || !command) return;
+      if (onlyWakes() || !command) return;
       obey(command, padKind(pad?.id ?? ""));
     };
 
@@ -205,6 +234,7 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
         away = false;
         reader.skipNext();
       }
+      watch.see(pads, now);
       for (const event of reader.read(pads, now, true)) onPadEvent(event, pads);
       frame = requestAnimationFrame(look);
     };
@@ -213,11 +243,38 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
       if (!frame) frame = requestAnimationFrame(look);
     };
 
+    let waiting: KeyboardEvent[] = [];
+    let keyTimer = 0;
     const onKeyDown = (event: KeyboardEvent) => {
+      // The full-screen key belongs to who opened Big Picture, and the ones with Alt to Windows
+      if (event.key === "F11" || event.altKey) return;
+      if (SYSTEM_KEYS.test(event.key)) {
+        activity.current?.();
+        return;
+      }
+      if (isPadBusy()) {
+        event.preventDefault();
+        return;
+      }
+      if (waiting.length === 0 && performance.now() - typedAt < TYPING_MS) {
+        onKey(event);
+        return;
+      }
+      event.preventDefault();
+      waiting.push(event);
+      if (waiting.length > 1) return;
+      keyTimer = window.setTimeout(() => {
+        const keys = waiting;
+        waiting = [];
+        if (!isPadBusy()) keys.forEach(onKey);
+      }, KEY_WAIT_MS);
+    };
+    /** A key pressed by somebody on a keyboard. */
+    const onKey = (event: KeyboardEvent) => {
+      typedAt = performance.now();
+      padWasLast = false;
       const top = handlers.current.reduce((highest, entry) => Math.max(highest, entry.layer), 0);
-      // The full-screen key belongs to who opened Big Picture
-      if (event.key === "F11") return;
-      if (activity.current?.() === false) {
+      if (onlyWakes()) {
         event.preventDefault();
         return;
       }
@@ -227,7 +284,7 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
         return;
       }
       // Kept down, Enter would press by itself whatever gets the focus next: a cover, then Play
-      if (event.key === "Enter" && event.repeat) {
+      if ((event.key === "Enter" || event.key === " ") && event.repeat) {
         event.preventDefault();
         return;
       }
@@ -250,35 +307,68 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
       window.clearTimeout(pointerTimer);
       root.dataset.bigPointer = "hidden";
     };
-    let lastX = -1;
-    let lastY = -1;
+    let lastX: number | null = null;
+    let lastY: number | null = null;
     const onPointer = (event: MouseEvent) => {
       // Content moving under a still mouse is told as a movement too
-      if (event.type === "mousemove" && event.screenX === lastX && event.screenY === lastY) return;
+      const isStill = lastX === null || (event.screenX === lastX && event.screenY === lastY);
       lastX = event.screenX;
       lastY = event.screenY;
+      if (event.type === "mousemove" && (isStill || watch.isNudged(performance.now()))) return;
       delete root.dataset.bigPointer;
       window.clearTimeout(pointerTimer);
       pointerTimer = window.setTimeout(hidePointer, POINTER_MS);
-      activity.current?.();
+      if (activity.current?.() === false) wokenAt = performance.now();
     };
+    // A click that is the controller's own press does nothing. Nor does the first one after
+    // the controller where no pointer is to be seen: whoever takes the mouse moves it first
+    let isEcho = false;
+    // A finger on the screen moves no pointer before, and Steam has no finger
+    let isTouch = false;
+    const onPointerDown = (event: PointerEvent) => {
+      isTouch = event.pointerType === "touch";
+    };
+    const onClick = (event: MouseEvent) => {
+      // The ones made here, for the controller, are not told by the browser
+      if (!event.isTrusted || isTouch) return;
+      if (event.type === "mousedown") isEcho = padWasLast && root.dataset.bigPointer === "hidden";
+      if (!isEcho && !isPadBusy()) {
+        if (event.type === "mousedown") padWasLast = false;
+        return;
+      }
+      if (event.type === "mousedown") isEcho = true;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (isPadBusy() || watch.isNudged(performance.now())) event.preventDefault();
+    };
+    const clicks = ["mousedown", "mouseup", "click", "dblclick", "auxclick", "contextmenu"] as const;
 
     listen();
     window.addEventListener("gamepadconnected", listen);
     window.addEventListener("focus", listen);
     document.addEventListener("visibilitychange", listen);
     window.addEventListener("keydown", onKeyDown);
+    // Before anything on the page hears of it
+    window.addEventListener("pointerdown", onPointerDown, { capture: true });
+    clicks.forEach((type) => window.addEventListener(type, onClick, { capture: true }));
+    window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("mousemove", onPointer, { passive: true });
     window.addEventListener("mousedown", onPointer, { passive: true });
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
+      window.clearTimeout(keyTimer);
       window.clearTimeout(pointerTimer);
       delete root.dataset.bigPointer;
       window.removeEventListener("gamepadconnected", listen);
       window.removeEventListener("focus", listen);
       document.removeEventListener("visibilitychange", listen);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      clicks.forEach((type) => window.removeEventListener(type, onClick, { capture: true }));
+      window.removeEventListener("wheel", onWheel);
       window.removeEventListener("mousemove", onPointer);
       window.removeEventListener("mousedown", onPointer);
     };

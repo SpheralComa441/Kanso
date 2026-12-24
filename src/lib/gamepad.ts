@@ -163,3 +163,65 @@ export class EchoFilter {
     return true;
   }
 }
+
+/** How far a stick is pushed when Steam Input may be moving the pointer with it. */
+const NUDGE = 0.25;
+/** An axis that changes by less than this is not being moved. */
+const AXIS_NOISE = 0.05;
+/**
+ * What has been down for this long without a change is not somebody pressing: a trigger under
+ * a cushion, or the pedal of a wheel that rests at one end. It must not keep the keyboard out.
+ */
+export const STUCK_MS = 5000;
+
+/**
+ * Knows whether somebody is using a controller at this moment. With Steam open, each of its
+ * buttons may also be some key of the keyboard or a click, and which one is up to the layout
+ * chosen in Steam: what arrives together with the controller is taken as the same press.
+ */
+export class PadWatch {
+  /** What is down, and since when. */
+  private down = new Map<string, number>();
+  private readonly axes = new Map<string, { value: number; movedAt: number }>();
+  private releasedAt = Number.NEGATIVE_INFINITY;
+
+  /** Takes note of what is down now. To be called at each frame, and when a key arrives. */
+  see(pads: readonly (PadState | null)[], now: number): void {
+    const down = new Map<string, number>();
+    const axes = new Set<string>();
+    for (const pad of pads) {
+      if (!pad) continue;
+      pressedButtons(pad).forEach((pressed, index) => {
+        const key = `${pad.index}:${index}`;
+        if (pressed) down.set(key, this.down.get(key) ?? now);
+      });
+      pad.axes.forEach((value, index) => {
+        const axis = `${pad.index}:axis${index}`;
+        axes.add(axis);
+        const before = this.axes.get(axis);
+        // Where an axis is found the first time is where it rests
+        if (!before) this.axes.set(axis, { value, movedAt: Number.NEGATIVE_INFINITY });
+        else if (Math.abs(value - before.value) > AXIS_NOISE) this.axes.set(axis, { value, movedAt: now });
+        if (Math.abs(value) <= STICK_DEADZONE) return;
+        const key = `${axis}${value < 0 ? "-" : "+"}`;
+        down.set(key, this.down.get(key) ?? (before ? now : Number.NEGATIVE_INFINITY));
+      });
+    }
+    for (const axis of this.axes.keys()) if (!axes.has(axis)) this.axes.delete(axis);
+    for (const key of this.down.keys()) if (!down.has(key)) this.releasedAt = now;
+    this.down = down;
+  }
+
+  /** Something is pressed, or was let go a moment ago: a key or a click now is its echo. */
+  isBusy(now: number): boolean {
+    if (now - this.releasedAt < ECHO_MS) return true;
+    return [...this.down.values()].some((since) => now - since < STUCK_MS);
+  }
+
+  /** A stick is being pushed, if only a little: the pointer that moves now moves with it. */
+  isNudged(now: number): boolean {
+    return [...this.axes.values()].some(
+      ({ value, movedAt }) => now - movedAt < (Math.abs(value) > NUDGE ? STUCK_MS : ECHO_MS)
+    );
+  }
+}

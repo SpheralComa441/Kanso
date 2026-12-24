@@ -9,6 +9,8 @@ import {
   INITIAL_REPEAT_MS,
   PadReader,
   padKind,
+  PadWatch,
+  STUCK_MS,
   type PadEvent,
   type PadState,
 } from "../../src/lib/gamepad.ts";
@@ -141,5 +143,63 @@ describe("the control to focus next", () => {
     assert.equal(nearestBox(box(120, 100), boxes, "left"), 0);
     assert.equal(nearestBox(box(120, 100), boxes, "down"), 3);
     assert.equal(nearestBox(box(120, 100), boxes, "up"), -1, "nothing that way");
+  });
+});
+
+describe("a controller in use", () => {
+  it("is busy while a button is down and for a moment after", () => {
+    const watch = new PadWatch();
+    watch.see([pad()], 0);
+    assert.ok(!watch.isBusy(0), "a controller on the table keeps nobody out");
+    watch.see([pad([MENU])], 100);
+    assert.ok(watch.isBusy(100), "whatever key Steam sends with it is the same press");
+    watch.see([pad([MENU])], 900);
+    assert.ok(watch.isBusy(900));
+    watch.see([pad()], 1000);
+    assert.ok(watch.isBusy(1000 + ECHO_MS - 1));
+    assert.ok(!watch.isBusy(1000 + ECHO_MS));
+  });
+
+  it("counts from the first press, when the browser shows the controller", () => {
+    const watch = new PadWatch();
+    watch.see([null], 0);
+    watch.see([pad([A])], 16);
+    assert.ok(watch.isBusy(16));
+  });
+
+  it("is busy with a stick too, and moves the pointer with less", () => {
+    const watch = new PadWatch();
+    watch.see([pad()], 0);
+    assert.ok(!watch.isNudged(0));
+    watch.see([pad([], [0.35, 0])], 100);
+    assert.ok(!watch.isBusy(100));
+    assert.ok(watch.isNudged(100));
+    watch.see([pad([], [0.9, 0])], 200);
+    assert.ok(watch.isBusy(200));
+    watch.see([pad()], 300);
+    assert.ok(!watch.isBusy(300 + ECHO_MS));
+    assert.ok(!watch.isNudged(300 + ECHO_MS));
+  });
+
+  it("does not keep the keyboard out for what is stuck or rests at one end", () => {
+    const watch = new PadWatch();
+    const wheel = (held: number[] = []) => pad(held, [0, -1]);
+    watch.see([wheel()], 0);
+    assert.ok(!watch.isBusy(0), "a pedal at rest");
+    assert.ok(!watch.isNudged(0), "the mouse still shows its pointer");
+    watch.see([wheel([A])], 100);
+    assert.ok(watch.isBusy(100));
+    watch.see([wheel([A])], 100 + STUCK_MS);
+    assert.ok(!watch.isBusy(100 + STUCK_MS), "a button under a cushion");
+    watch.see([wheel([A, B])], 6000);
+    watch.see([wheel([A])], 6100);
+    assert.ok(!watch.isBusy(6100 + ECHO_MS), "another button does not wake the stuck one");
+  });
+
+  it("lets go of a controller that was unplugged with a button down", () => {
+    const watch = new PadWatch();
+    watch.see([pad([A])], 0);
+    watch.see([null], 50);
+    assert.ok(!watch.isBusy(50 + ECHO_MS));
   });
 });

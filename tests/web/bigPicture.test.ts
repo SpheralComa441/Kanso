@@ -61,6 +61,8 @@ describe("commands", () => {
     });
     assert.equal(commandOfKey(key("Enter", "Enter", { repeat: true })), null);
     assert.equal(commandOfKey(key("Escape", "Escape", { repeat: true })), null);
+    assert.deepEqual(commandOfKey(key("Space", " ")), { type: "confirm" });
+    assert.equal(commandOfKey(key("Space", " ", { repeat: true })), null);
   });
 
   it("has nothing for a button held, nor for one without a use", () => {
