@@ -25,8 +25,10 @@ const BEFORE_POWER: Duration = Duration::from_millis(900);
 #[derive(Default)]
 pub(crate) struct BigPicture {
     on: AtomicBool,
-    /// Grows with every game started: only the last one is followed.
+    /// Grows with every game started that can be followed.
     launches: AtomicU64,
+    /// Which of them was the last one seen open.
+    opened: AtomicU64,
 }
 
 pub(crate) type SharedBigPicture = Arc<BigPicture>;
@@ -34,6 +36,13 @@ pub(crate) type SharedBigPicture = Arc<BigPicture>;
 impl BigPicture {
     pub(crate) fn is_on(&self) -> bool {
         self.on.load(Ordering::Acquire)
+    }
+
+    /// Whether a later game took the place of `launch`: one that was seen open or, while this
+    /// one is not open yet, one that was started. A game that is open is followed until then,
+    /// whatever became of the ones started after it.
+    fn is_replaced(&self, launch: u64, is_open: bool) -> bool {
+        self.opened.load(Ordering::Acquire) > launch || !is_open && self.launches.load(Ordering::Acquire) > launch
     }
 }
 
@@ -148,7 +157,6 @@ pub(crate) fn follow_game(app: &AppHandle, state: &AppState, game_id: &str, emul
     let app = app.clone();
     let db: SharedDb = Arc::clone(&state.db);
     let big_picture = Arc::clone(&state.big_picture);
-    let launch = big_picture.launches.fetch_add(1, Ordering::AcqRel) + 1;
     let game_id = game_id.to_string();
     let spawned = std::thread::Builder::new()
         .name("kanso-big-picture".to_string())
@@ -163,12 +171,13 @@ pub(crate) fn follow_game(app: &AppHandle, state: &AppState, game_id: &str, emul
                     Sign::Game(matcher)
                 }
             };
+            let launch = big_picture.launches.fetch_add(1, Ordering::AcqRel) + 1;
+            let mut is_open = false;
             let mut follower = GameFollower::new(now_timestamp_ms());
             let mut lister = ProcessLister::new();
             loop {
                 std::thread::sleep(Duration::from_secs(LOOK_INTERVAL_SECS));
-                // Another game was started since: that one is followed now
-                if big_picture.launches.load(Ordering::Acquire) != launch {
+                if big_picture.is_replaced(launch, is_open) {
                     return;
                 }
                 let executables = lister.executables();
@@ -179,6 +188,8 @@ pub(crate) fn follow_game(app: &AppHandle, state: &AppState, game_id: &str, emul
                 match follower.observe(now_timestamp_ms(), running) {
                     FollowStep::Opening | FollowStep::Playing => {}
                     FollowStep::Opened => {
+                        is_open = true;
+                        big_picture.opened.fetch_max(launch, Ordering::AcqRel);
                         let _ = app.emit(PLAYING_EVENT, Some(&game_id));
                     }
                     FollowStep::Closed => {
@@ -208,5 +219,24 @@ mod tests {
         assert!(asked_for(["C:\\Kanso\\kanso.exe", " --Big-Picture "]));
         assert!(!asked_for(["--big-picture=no", "big-picture", ""]));
         assert!(!asked_for(Vec::<String>::new()));
+    }
+
+    #[test]
+    fn a_game_is_followed_until_a_later_one_is_open() {
+        let big_picture = BigPicture::default();
+        let launched = |launches, opened| {
+            big_picture.launches.store(launches, Ordering::Release);
+            big_picture.opened.store(opened, Ordering::Release);
+        };
+        launched(1, 0);
+        assert!(!big_picture.is_replaced(1, false));
+        // A second one was started: it may never open
+        launched(2, 1);
+        assert!(!big_picture.is_replaced(1, true) && !big_picture.is_replaced(2, false));
+        launched(2, 2);
+        assert!(big_picture.is_replaced(1, true) && !big_picture.is_replaced(2, true));
+        // Of those still opening only the last one is waited for
+        launched(4, 2);
+        assert!(!big_picture.is_replaced(2, true) && big_picture.is_replaced(3, false) && !big_picture.is_replaced(4, false));
     }
 }

@@ -279,12 +279,14 @@ export default function BigPicture(props: BigPictureProps) {
     ]
   );
 
-  const turnPage = (delta: -1 | 1) => {
-    const at = pages.findIndex((one) => one.id === page);
-    const next = pages[(at + delta + pages.length) % pages.length];
+  const goToPage = (next: Page) => {
     // The focus follows the page, also from the names at the top
     (document.activeElement as HTMLElement | null)?.blur();
-    setPage(next.id);
+    setPage(next);
+  };
+  const turnPage = (delta: -1 | 1) => {
+    const at = pages.findIndex((one) => one.id === page);
+    goToPage(pages[(at + delta + pages.length) % pages.length].id);
   };
 
   const everywhere: Hint[] = [
@@ -311,7 +313,7 @@ export default function BigPicture(props: BigPictureProps) {
           if (command.type === "page") turnPage(command.delta);
           else if (command.type === "search") setIsSearching(true);
           else if (command.type === "menu" || (command.type === "back" && page === "home")) setIsMenuOpen(true);
-          else if (command.type === "back") setPage("home");
+          else if (command.type === "back") goToPage("home");
           else return false;
           return true;
         }}

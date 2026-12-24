@@ -1783,6 +1783,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   };
   const openBigPictureRef = useRef(openBigPicture);
   openBigPictureRef.current = openBigPicture;
+  // Asked for from outside, the window is in full screen already: where Big Picture cannot
+  // open now, it goes back
+  const askedForBigPicture = async () => {
+    if (isBig === false && !canOpenBigPicture) await setBigPicture(false).catch(() => {});
+    else await openBigPicture();
+  };
+  const askedForBigPictureRef = useRef(askedForBigPicture);
+  askedForBigPictureRef.current = askedForBigPicture;
   const closeBigPictureRef = useRef(closeBigPicture);
   closeBigPictureRef.current = closeBigPicture;
 
@@ -1792,7 +1800,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     isBigPicture()
       .catch(() => false)
       .then((on) => !gone && setIsBig(on));
-    watchBigPicture({ onOpen: () => void openBigPictureRef.current(), onPlaying: setPlayingId })
+    watchBigPicture({ onOpen: () => void askedForBigPictureRef.current(), onPlaying: setPlayingId })
       .then((stopWatching) => {
         if (gone) stopWatching();
         else stop = stopWatching;

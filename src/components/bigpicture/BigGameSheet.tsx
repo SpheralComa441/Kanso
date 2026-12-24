@@ -103,7 +103,7 @@ function Achievements({ game }: { game: DetectedGame }) {
 /** Everything Big Picture tells about a game, and what can be done with it. */
 export function BigGameSheet({ game, onClose }: { game: DetectedGame; onClose: () => void }) {
   const { t } = useI18n();
-  const { install, toggleFavorite, setStatus, selectLaunchProfile, pick } = useBigPicture();
+  const { install, toggleFavorite, setStatus, selectLaunchProfile, pick, still } = useBigPicture();
   const client = platformLabel(sourceOf(game), t);
   const profiles = game.isInstalled ? (game.launchProfiles ?? []) : [];
   const profile = profiles.find((one) => one.id === game.activeLaunchProfile) ?? null;
@@ -120,11 +120,12 @@ export function BigGameSheet({ game, onClose }: { game: DetectedGame; onClose: (
     const active = document.activeElement as HTMLElement | null;
     if (!scope || !scroller || !active || !scope.contains(active)) return false;
     const next = findSpatialNext(scope, active, command.direction);
+    const behavior = still ? "instant" : "smooth";
     if (next) {
       focusBig(next);
-      if (next.closest(".big-actions")) scroller.scrollTo({ top: 0, behavior: "smooth" });
+      if (next.closest(".big-actions")) scroller.scrollTo({ top: 0, behavior });
     } else {
-      scroller.scrollBy({ top: (command.direction === "down" ? 0.4 : -0.4) * scroller.clientHeight, behavior: "smooth" });
+      scroller.scrollBy({ top: (command.direction === "down" ? 0.4 : -0.4) * scroller.clientHeight, behavior });
     }
     return true;
   });

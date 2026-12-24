@@ -60,11 +60,22 @@ export function useBigPicture(): BigPictureValue {
 /** From this height in real pixels up, the smaller wide pictures (620 lines) look soft. */
 const LARGE_ART_FROM = 1000;
 
-/** The pictures found so far, and the way to ask for more. Each game is asked for once. */
+/**
+ * After how long a game that lacks a picture is worth asking for again: a little more than the
+ * backend waits when a service did not answer, as with a network that was not up yet.
+ */
+const ASK_AGAIN_MS = 200_000;
+
+/**
+ * The pictures found so far, and the way to ask for more. A game is asked for once, or again
+ * now and then while it lacks something: whether to look for it is up to the backend.
+ */
 export function useBigArt(): Pick<BigPictureValue, "artOf" | "wantArt"> {
   const [art, setArt] = useState<ReadonlyMap<string, BigPictureArt>>(new Map());
-  const asked = useRef(new Set<string>());
+  const asked = useRef(new Map<string, number>());
+  const complete = useRef(new Set<string>());
   const add = useCallback((found: BigPictureArt[]) => {
+    for (const one of found) if (one.hero && one.logo) complete.current.add(one.gameId);
     if (found.length > 0) setArt((known) => new Map([...known, ...found.map((one) => [one.gameId, one] as const)]));
   }, []);
 
@@ -85,9 +96,12 @@ export function useBigArt(): Pick<BigPictureValue, "artOf" | "wantArt"> {
 
   const wantArt = useCallback(
     (gameIds: string[]) => {
-      const missing = gameIds.filter((id) => !asked.current.has(id));
+      const now = Date.now();
+      const missing = gameIds.filter(
+        (id) => !complete.current.has(id) && now - (asked.current.get(id) ?? 0) > ASK_AGAIN_MS
+      );
       if (missing.length === 0) return;
-      missing.forEach((id) => asked.current.add(id));
+      missing.forEach((id) => asked.current.set(id, now));
       const large = window.screen.height * window.devicePixelRatio > LARGE_ART_FROM;
       getBigPictureArt(missing, large)
         .then(add)

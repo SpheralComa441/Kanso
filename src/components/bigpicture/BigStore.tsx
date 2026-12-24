@@ -286,6 +286,7 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
               role="tab"
               aria-selected={tab === name}
               data-big-up={tab === name ? "" : undefined}
+              data-big-first={tab === name && ids.length === 0 ? "" : undefined}
               onClick={() => showTab(name)}
             >
               {name === "liked" && <Heart aria-hidden="true" />}

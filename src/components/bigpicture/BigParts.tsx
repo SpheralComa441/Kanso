@@ -299,7 +299,9 @@ export function BigPicker({ spec, onClose }: { spec: PickerSpec; onClose: () => 
       onClose();
       return true;
     }
-    return command.type === "move" && (command.direction === "left" || command.direction === "right");
+    // Only going up and down and choosing: the rest would reach the menu this may be open over
+    if (command.type === "move") return command.direction === "left" || command.direction === "right";
+    return command.type !== "confirm";
   });
   const anyChosen = spec.options.some((option) => option.chosen);
   return (

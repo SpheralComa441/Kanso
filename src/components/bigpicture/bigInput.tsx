@@ -226,6 +226,11 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
         focusByTab(event.shiftKey ? -1 : 1);
         return;
       }
+      // Kept down, Enter would press by itself whatever gets the focus next: a cover, then Play
+      if (event.key === "Enter" && event.repeat) {
+        event.preventDefault();
+        return;
+      }
       for (const entry of [...handlers.current].reverse()) {
         if (entry.layer === top && entry.key?.current(event)) {
           event.preventDefault();

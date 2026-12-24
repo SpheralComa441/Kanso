@@ -24,7 +24,7 @@ const MAX_PICTURE_BYTES: u64 = 20 * 1024 * 1024;
 /// When a picture that nobody has is looked for again.
 const RETRY_MISSING_MS: u64 = 14 * 24 * 60 * 60 * 1000;
 /// When a look that a service did not answer is taken again.
-const RETRY_UNANSWERED_MS: u64 = 10 * 60 * 1000;
+const RETRY_UNANSWERED_MS: u64 = 3 * 60 * 1000;
 
 /// What is known about the pictures of one game.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,8 +33,8 @@ pub struct ArtEntry {
     /// The wide picture and the logo, as files of the `art` folder.
     pub hero: Option<String>,
     pub logo: Option<String>,
-    /// What they were looked for by: the Steam app, or the title. Once it is another one, the
-    /// pictures are another game's.
+    /// What they were looked for by: the Steam app, or the title and the match chosen by hand.
+    /// Once it is another one, the pictures are another game's.
     about: String,
     looked_at: u64,
     /// SteamGridDB was among those asked: with a key set later, it is worth asking again.
@@ -76,7 +76,7 @@ impl ArtIndex {
                 // The index is a file anyone can edit: only a plain name leads into the folder
                 .filter(|name| Path::new(name).file_name().is_some_and(|plain| plain == *name))
                 .map(|name| self.dir.join(name))
-                .filter(|path| path.is_file())
+                .filter(|path| is_picture(path))
         };
         (on_disk(&entry.hero), on_disk(&entry.logo))
     }
@@ -150,10 +150,20 @@ impl ArtIndex {
 
 /// What the pictures of a game are looked for by.
 fn subject(game: &DetectedGame) -> String {
-    match game.steam_store_id() {
-        Some(appid) if game.platform == GamePlatform::Steam => format!("steam:{appid}"),
-        _ => title_key(&clean_game_title(&game.clean_title)),
+    if let Some(appid) = game.steam_store_id().filter(|_| game.platform == GamePlatform::Steam) {
+        return format!("steam:{appid}");
     }
+    let title = title_key(&clean_game_title(&game.clean_title));
+    match chosen_match(game) {
+        Some(id) => format!("{title}#{id}"),
+        None => title,
+    }
+}
+
+/// The game of SteamGridDB the user picked for a game that is not on Steam: of two games with
+/// the same title, it says which one this is.
+fn chosen_match(game: &DetectedGame) -> Option<u64> {
+    game.steamgriddb_id.filter(|_| game.custom_override && game.platform != GamePlatform::Steam)
 }
 
 fn is_called(name: &str, game: &DetectedGame) -> bool {
@@ -173,6 +183,14 @@ fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Whether the file at `path` begins as a picture does: one cut short by a power cut is looked
+/// for again.
+fn is_picture(path: &Path) -> bool {
+    let mut start = Vec::new();
+    fs::File::open(path).is_ok_and(|file| file.take(16).read_to_end(&mut start).is_ok())
+        && picture_extension(&start).is_some()
 }
 
 #[derive(Clone, Copy)]
@@ -216,6 +234,13 @@ impl MetadataClient {
                 ..known
             },
         };
+        if let Some(key) = api_key.filter(|_| chosen_match(game).is_some() && !look.entry.is_complete()) {
+            // Steam's page with the same title may be the other game's: only if there is nothing
+            look.on_steamgriddb(key);
+            if look.entry.hero.is_some() || look.entry.logo.is_some() {
+                return look.entry;
+            }
+        }
         let official = look.on_its_steam_page();
         if let Some(key) = api_key.filter(|_| !look.entry.is_complete()) {
             look.on_steamgriddb(key);
@@ -541,6 +566,56 @@ mod tests {
         chosen.steamgriddb_id = Some(77);
         assert!(client.find_big_picture_art(&chosen, ArtEntry::default(), Some("key"), false, dir.path(), NOW).is_complete());
         assert!(asked.lock().unwrap().iter().any(|path| path.starts_with("/logos/game/77?styles=official,white,custom")));
+    }
+
+    #[test]
+    fn of_two_games_with_one_title_the_chosen_one_counts() {
+        const THERE: &[&str] =
+            &["/steam/apps/10/hash/library_hero.jpg?t=1", "/steam/apps/10/logo.png", "/sgdb/hero.webp", "/sgdb/logo.webp"];
+        let (client, asked) = services(&[(10, "Prey")], THERE);
+        let dir = tempdir().unwrap();
+        let mut prey = game("epic:prey", GamePlatform::Epic, "Prey", None);
+        prey.steam_store_appid = Some("10".to_string());
+        let mut index = ArtIndex::load(dir.path());
+        let of_the_page = client.find_big_picture_art(&prey, ArtEntry::default(), Some("key"), false, dir.path(), NOW);
+        assert!(of_the_page.is_complete());
+        index.record(&prey.id, of_the_page).unwrap();
+        assert!(!asked.lock().unwrap().iter().any(|path| path.contains("/game/77")));
+
+        // Found while looking for a cover, the match says nothing new; picked by hand, it does
+        prey.steamgriddb_id = Some(77);
+        assert!(!index.is_due(&prey, true, NOW + 1));
+        prey.custom_override = true;
+        assert!(index.is_due(&prey, true, NOW + 1));
+        asked.lock().unwrap().clear();
+        let chosen = client.find_big_picture_art(&prey, index.known(&prey), Some("key"), false, dir.path(), NOW);
+        assert!(chosen.is_complete());
+        assert!(!asked.lock().unwrap().iter().any(|path| path.contains("/steam/apps/")));
+        // With no key there is only the page
+        assert!(client.find_big_picture_art(&prey, ArtEntry::default(), None, false, dir.path(), NOW).is_complete());
+    }
+
+    #[test]
+    fn a_picture_cut_short_is_looked_for_again() {
+        let dir = tempdir().unwrap();
+        let portal = game("steam:620", GamePlatform::Steam, "Portal 2", Some("620"));
+        for file in ["hero.webp", "logo.webp"] {
+            fs::write(dir.path().join(file), PICTURE).unwrap();
+        }
+        let mut index = ArtIndex::load(dir.path());
+        let entry = ArtEntry {
+            hero: Some("hero.webp".to_string()),
+            logo: Some("logo.webp".to_string()),
+            about: subject(&portal),
+            looked_at: NOW,
+            ..ArtEntry::default()
+        };
+        index.record(&portal.id, entry).unwrap();
+        assert!(!index.is_due(&portal, false, NOW + 1));
+        fs::write(dir.path().join("hero.webp"), [0; 64]).unwrap();
+        assert!(index.is_due(&portal, false, NOW + 1));
+        let known = index.known(&portal);
+        assert!(known.hero.is_none() && known.logo.is_some());
     }
 
     #[test]
