@@ -45,6 +45,8 @@ export interface BigPictureValue {
   confirm: (spec: ConfirmSpec) => void;
   /** Nothing moves: the user asked for it, or a game is in front. */
   still: boolean;
+  /** Where a page draws what goes over everything (`null` for the instant before it is there). */
+  overlay: HTMLElement | null;
 }
 
 export const BigPictureContext = createContext<BigPictureValue | null>(null);

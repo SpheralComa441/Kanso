@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { CaseSensitive, Delete, Languages, Search, Space, X } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { KEYBOARD_ROWS, type KeyboardLayout } from "../../lib/bigPicture";
@@ -11,38 +11,26 @@ import { BigCover, BigFooter } from "./BigParts";
 const MAX_RESULTS = 40;
 const MAX_QUERY = 60;
 
-interface BigSearchProps {
-  /** The games that are not hidden. */
-  games: DetectedGame[];
+interface BigTypingProps {
+  /** The name of the search, for who cannot see it. */
+  label: string;
+  /** What is said while nothing is typed. */
+  hint: string;
+  query: string;
+  onChange: Dispatch<SetStateAction<string>>;
   onClose: () => void;
+  /** What was found: buttons, one per line. */
+  children: ReactNode;
 }
 
-/** Looks for a game with the controller, on a keyboard drawn on screen, or with a real one. */
-export function BigSearch({ games, onClose }: BigSearchProps) {
-  const { t, lang, plural } = useI18n();
-  const { openSheet } = useBigPicture();
-  const factsOf = useFacts();
-  const [query, setQuery] = useState("");
+/** Types with the controller, on a keyboard drawn on screen, or with a real one; what is found is beside. */
+export function BigTyping({ label, hint, query, onChange, onClose, children }: BigTypingProps) {
+  const { t, lang } = useI18n();
   const [layout, setLayout] = useState<KeyboardLayout>(lang === "ru" ? "cyrillic" : "latin");
   const resultsRef = useRef<HTMLDivElement>(null);
 
-  const results = useMemo(() => {
-    const wanted = query.trim().toLowerCase();
-    if (!wanted) return [];
-    // The titles that begin so, then those that have it further on, then the genres and the tags
-    const place = (game: DetectedGame) => {
-      const title = game.title.toLowerCase();
-      return title.startsWith(wanted) ? 0 : title.includes(wanted) ? 1 : 2;
-    };
-    return applyLibraryFilters(games, EMPTY_FILTERS, wanted, false, "title", lang)
-      .map((game, index) => ({ game, index, place: place(game) }))
-      .sort((a, b) => a.place - b.place || a.index - b.index)
-      .slice(0, MAX_RESULTS)
-      .map(({ game }) => game);
-  }, [games, query, lang]);
-
-  const type = (text: string) => setQuery((before) => (before + text).replace(/^\s+/, "").slice(0, MAX_QUERY));
-  const erase = () => setQuery((before) => [...before].slice(0, -1).join(""));
+  const type = (text: string) => onChange((before) => (before + text).replace(/^\s+/, "").slice(0, MAX_QUERY));
+  const erase = () => onChange((before) => [...before].slice(0, -1).join(""));
   const firstResult = () => resultsRef.current?.querySelector<HTMLElement>("button");
 
   useBigCommands(
@@ -74,12 +62,12 @@ export function BigSearch({ games, onClose }: BigSearchProps) {
   );
 
   return (
-    <BigLayer layer={LAYER.search} label={t("common.search")} className="big-search">
+    <BigLayer layer={LAYER.search} label={label} className="big-search">
       <div className="big-search-body">
         <div className="big-keyboard-side">
           <p className="big-query" aria-live="polite">
             <Search aria-hidden="true" />
-            {query ? <span>{query}</span> : <span data-empty="">{t("big.searchHint", { games: plural("games", games.length) })}</span>}
+            {query ? <span>{query}</span> : <span data-empty="">{hint}</span>}
           </p>
           <div className="big-keyboard">
             {KEYBOARD_ROWS[layout].map((row, rowIndex) => (
@@ -104,7 +92,7 @@ export function BigSearch({ games, onClose }: BigSearchProps) {
               <button type="button" data-typed="" aria-label={t("common.delete")} onClick={erase}>
                 <Delete aria-hidden="true" />
               </button>
-              <button type="button" data-typed="" aria-label={t("big.clear")} onClick={() => setQuery("")}>
+              <button type="button" data-typed="" aria-label={t("big.clear")} onClick={() => onChange("")}>
                 <X aria-hidden="true" />
               </button>
               {lang === "ru" && (
@@ -121,16 +109,7 @@ export function BigSearch({ games, onClose }: BigSearchProps) {
           </div>
         </div>
         <div ref={resultsRef} className="big-results scroll-area">
-          {query.trim() && results.length === 0 && <p className="big-empty">{t("big.noResults", { query: query.trim() })}</p>}
-          {results.map((game) => (
-            <button key={game.id} type="button" className="big-result" onClick={() => openSheet(game)}>
-              <BigCover game={game} />
-              <span>
-                <strong>{game.title}</strong>
-                <small>{factsOf(game).slice(0, 3).join(" · ")}</small>
-              </span>
-            </button>
-          ))}
+          {children}
         </div>
       </div>
       <BigFooter
@@ -142,5 +121,55 @@ export function BigSearch({ games, onClose }: BigSearchProps) {
         ]}
       />
     </BigLayer>
+  );
+}
+
+interface BigSearchProps {
+  /** The games that are not hidden. */
+  games: DetectedGame[];
+  onClose: () => void;
+}
+
+/** Looks for a game of the library. */
+export function BigSearch({ games, onClose }: BigSearchProps) {
+  const { t, lang, plural } = useI18n();
+  const { openSheet } = useBigPicture();
+  const factsOf = useFacts();
+  const [query, setQuery] = useState("");
+
+  const results = useMemo(() => {
+    const wanted = query.trim().toLowerCase();
+    if (!wanted) return [];
+    // The titles that begin so, then those that have it further on, then the genres and the tags
+    const place = (game: DetectedGame) => {
+      const title = game.title.toLowerCase();
+      return title.startsWith(wanted) ? 0 : title.includes(wanted) ? 1 : 2;
+    };
+    return applyLibraryFilters(games, EMPTY_FILTERS, wanted, false, "title", lang)
+      .map((game, index) => ({ game, index, place: place(game) }))
+      .sort((a, b) => a.place - b.place || a.index - b.index)
+      .slice(0, MAX_RESULTS)
+      .map(({ game }) => game);
+  }, [games, query, lang]);
+
+  return (
+    <BigTyping
+      label={t("common.search")}
+      hint={t("big.searchHint", { games: plural("games", games.length) })}
+      query={query}
+      onChange={setQuery}
+      onClose={onClose}
+    >
+      {query.trim() && results.length === 0 && <p className="big-empty">{t("big.noResults", { query: query.trim() })}</p>}
+      {results.map((game) => (
+        <button key={game.id} type="button" className="big-result" onClick={() => openSheet(game)}>
+          <BigCover game={game} />
+          <span>
+            <strong>{game.title}</strong>
+            <small>{factsOf(game).slice(0, 3).join(" · ")}</small>
+          </span>
+        </button>
+      ))}
+    </BigTyping>
   );
 }

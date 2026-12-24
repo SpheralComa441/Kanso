@@ -2048,6 +2048,11 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           onSetStatus={(game, status) => void handleSetStatus(game, status)}
           onSelectLaunchProfile={(game, profileId) => void handleSelectLaunchProfile(game, profileId)}
           onScan={() => void performScan(true)}
+          storeOffered={storeOffered}
+          storeTheme={activeTheme.store}
+          ownedSteamAppIds={ownedSteamAppIds}
+          onChangeStore={changeStore}
+          onError={setStatusMessage}
           onChangeSettings={(next) => commitInlineConfig({ bigPicture: next })}
           onExit={() => void closeBigPicture()}
           // Closing the window is how Kanso quits

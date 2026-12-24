@@ -300,8 +300,11 @@ export function BigLayer({ layer, className, label, children }: BigLayerProps) {
     const before = focusedElement();
     if (!element.contains(before)) focusFirst(element);
     return () => {
-      // What had the focus may be gone, or behind something else that opened meanwhile
-      if (before?.isConnected && !before.closest("[inert]")) before.focus({ preventScroll: true });
+      if (before?.isConnected) before.focus({ preventScroll: true });
+      // What had the focus may be gone meanwhile: another control takes it, never none
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) focusFirst(topScope());
+      });
     };
   }, []);
   return (
