@@ -2078,12 +2078,17 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
     // The webview may load local files from the folders of the covers and of Big Picture's
     // pictures only. A folder must exist before it is allowed, so the scope also learns its
     // canonical form.
-    for pictures_dir in [data_dir.join("covers"), art::resolve_art_dir(app)?] {
-        fs::create_dir_all(&pictures_dir)
+    let allow = |pictures_dir: &Path| -> Result<(), String> {
+        fs::create_dir_all(pictures_dir)
             .map_err(|e| format!("{} {}: {e}", T::CannotCreateFolder.s(), pictures_dir.display()))?;
         app.asset_protocol_scope()
-            .allow_directory(&pictures_dir, false)
-            .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?;
+            .allow_directory(pictures_dir, false)
+            .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
+    };
+    allow(&data_dir.join("covers"))?;
+    // Big Picture does without its pictures, and most of the time nobody is in it
+    if let Err(err) = art::resolve_art_dir(app).and_then(|dir| allow(&dir)) {
+        eprintln!("Kanso: {err}");
     }
 
     // The tray is a convenience: failing to create it must not prevent startup

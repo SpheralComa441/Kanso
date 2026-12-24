@@ -359,6 +359,12 @@ pub fn steam_sessions_between(
 /// update the game, or ask something.
 const OPENING_LIMIT_MS: u64 = 10 * 60_000;
 
+/// A game seen open for less than this may still be handing over: its executable starts the
+/// client of its publisher and ends, and the client starts the game again.
+const HAND_OVER_MS: u64 = 3 * 60_000;
+/// How long such a game must be gone to count as closed.
+const HAND_OVER_LIMIT_MS: u64 = 45_000;
+
 /// What following a launched game says at one look at the running processes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FollowStep {
@@ -378,33 +384,35 @@ pub enum FollowStep {
 #[derive(Debug, Clone)]
 pub struct GameFollower {
     launched_at: u64,
-    seen: bool,
+    /// When it was seen open for the first and for the last time.
+    seen: Option<(u64, u64)>,
     missed_looks: u8,
 }
 
 impl GameFollower {
     pub fn new(launched_at: u64) -> Self {
-        Self { launched_at, seen: false, missed_looks: 0 }
+        Self { launched_at, seen: None, missed_looks: 0 }
     }
 
     pub fn observe(&mut self, now_ms: u64, running: bool) -> FollowStep {
         if running {
             self.missed_looks = 0;
-            if self.seen {
-                return FollowStep::Playing;
-            }
-            self.seen = true;
-            return FollowStep::Opened;
+            let first = self.seen.map(|(first, _)| first);
+            self.seen = Some((first.unwrap_or(now_ms), now_ms));
+            return if first.is_some() { FollowStep::Playing } else { FollowStep::Opened };
         }
-        if !self.seen {
+        let Some((first, last)) = self.seen else {
             let waited = now_ms.saturating_sub(self.launched_at);
             return if waited < OPENING_LIMIT_MS { FollowStep::Opening } else { FollowStep::NeverOpened };
-        }
+        };
         self.missed_looks = self.missed_looks.saturating_add(1);
-        if self.missed_looks >= MISSED_POLLS_TO_END {
-            FollowStep::Closed
-        } else {
+        let may_hand_over = last.saturating_sub(first) < HAND_OVER_MS;
+        if self.missed_looks < MISSED_POLLS_TO_END
+            || may_hand_over && now_ms.saturating_sub(last) < HAND_OVER_LIMIT_MS
+        {
             FollowStep::Playing
+        } else {
+            FollowStep::Closed
         }
     }
 }
@@ -526,11 +534,23 @@ mod tests {
         assert_eq!(follower.observe(4_000, false), FollowStep::Opening);
         assert_eq!(follower.observe(7_000, true), FollowStep::Opened);
         assert_eq!(follower.observe(10_000, true), FollowStep::Playing);
-        // From the launcher to the game itself: one look finds nothing
-        assert_eq!(follower.observe(13_000, false), FollowStep::Playing);
-        assert_eq!(follower.observe(16_000, true), FollowStep::Playing);
-        assert_eq!(follower.observe(19_000, false), FollowStep::Playing);
-        assert_eq!(follower.observe(22_000, false), FollowStep::Closed);
+        // Its executable starts the publisher's client and ends: the game comes 30 seconds later
+        for now in (13_000..40_000).step_by(3_000) {
+            assert_eq!(follower.observe(now, false), FollowStep::Playing, "{now}");
+        }
+        let later = 40_000 + HAND_OVER_MS;
+        assert_eq!(follower.observe(40_000, true), FollowStep::Playing);
+        assert_eq!(follower.observe(later, true), FollowStep::Playing);
+        // Played for a while, two looks without it are enough
+        assert_eq!(follower.observe(later + 3_000, false), FollowStep::Playing);
+        assert_eq!(follower.observe(later + 6_000, false), FollowStep::Closed);
+
+        // Open for a moment and not coming back
+        let mut brief = GameFollower::new(1_000);
+        assert_eq!(brief.observe(4_000, true), FollowStep::Opened);
+        assert_eq!(brief.observe(7_000, false), FollowStep::Playing);
+        assert_eq!(brief.observe(4_000 + HAND_OVER_LIMIT_MS - 1, false), FollowStep::Playing);
+        assert_eq!(brief.observe(4_000 + HAND_OVER_LIMIT_MS, false), FollowStep::Closed);
 
         // A client that updates the game first is waited for, not forever
         let mut never = GameFollower::new(1_000);

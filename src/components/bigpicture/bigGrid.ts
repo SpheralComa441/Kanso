@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 import { stepInGrid, type BigCommand } from "../../lib/bigPicture";
 import { useWindowedItems } from "../../lib/useWindowedItems";
+import { useBigPicture } from "./bigContext";
 import { focusBig } from "./bigInput";
 
 interface BigGridOptions {
@@ -40,6 +41,7 @@ const columnsOf = (grid: HTMLElement) => getComputedStyle(grid).gridTemplateColu
  * worked out from the list and not from what is drawn: the focus follows once the item is there.
  */
 export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }: BigGridOptions): BigGrid {
+  const { still } = useBigPicture();
   const { containerRef, start, end, style } = useWindowedItems<HTMLDivElement>(ids.length, "big");
   /** Where the selection was last: what is selected may leave the list, and its place stays. */
   const lastAt = useRef(0);
@@ -69,7 +71,7 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     const pitch = cell.getBoundingClientRect().height + (parseFloat(getComputedStyle(grid).rowGap) || 0);
     const gridTop = grid.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     const top = gridTop + Math.floor(index / columnsOf(grid)) * pitch - (scroller.clientHeight - pitch) / 2;
-    scroller.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
+    scroller.scrollTo({ top, behavior: smooth && !still ? "smooth" : "instant" });
   };
   const goTo = (index: number, smooth: boolean) => {
     if (ids[index] === undefined) return;
@@ -104,8 +106,12 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     return true;
   };
 
-  // Back on the page, or with another list in it: the selected item is brought into view
+  // Back on the page, or with another list in it: the selected item is brought into view. Back
+  // on the page it also takes the focus, which nobody has, once its row is drawn
+  const isNew = useRef(true);
   useLayoutEffect(() => {
+    if (isNew.current && ids.length > 0 && document.activeElement === document.body) wanted.current = selectedAt;
+    isNew.current = false;
     const scroller = containerRef.current?.closest<HTMLElement>(".scroll-area");
     if (!scroller) return;
     if (selectedAt === 0) scroller.scrollTop = 0;

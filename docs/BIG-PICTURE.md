@@ -61,7 +61,9 @@ are in the desktop view.
 Kanso stays behind the game, with no animation and no picture on screen, and hardly reads the
 controller. When the game closes it comes back to the front. That works for the games started
 from Big Picture whose program Kanso can recognise, the same it can measure the play time of;
-for an emulated game, what it waits for is the emulator.
+for an emulated game, what it waits for is the emulator. A game open for less than three minutes
+is given 45 seconds to come back before it counts as closed: some start their publisher's
+launcher, end, and are started again by it.
 
 ## Pictures
 

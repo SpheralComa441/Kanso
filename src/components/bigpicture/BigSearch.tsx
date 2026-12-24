@@ -48,10 +48,13 @@ export function BigTyping({ label, hint, query, onChange, onClose, children }: B
         erase();
         return true;
       }
-      // Whoever types on a real keyboard ends with Enter: that leads to the results
+      // Whoever types on a real keyboard ends with Enter: that leads to the results, or
+      // nowhere while there are none
       if (event.key === "Enter" && query && !resultsRef.current?.contains(document.activeElement)) {
         const onScreenKey = (document.activeElement as HTMLElement | null)?.closest("[data-typed]");
-        return onScreenKey ? false : focusBig(firstResult());
+        if (onScreenKey) return false;
+        focusBig(firstResult());
+        return true;
       }
       if ([...event.key].length !== 1) return false;
       // The focus leaves the keys on screen: Enter is no longer meant for the one it was on
