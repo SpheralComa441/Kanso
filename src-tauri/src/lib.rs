@@ -2213,6 +2213,8 @@ pub fn run() {
             uninstall_game,
             big_picture::is_big_picture,
             big_picture::set_big_picture,
+            big_picture::power_actions,
+            big_picture::run_power_action,
             art::big_picture_art,
             weather::home_weather,
             weather::search_weather_places,

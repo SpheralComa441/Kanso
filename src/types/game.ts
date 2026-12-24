@@ -399,6 +399,9 @@ export interface BigPictureConfig {
   screensaverMinutes: number;
 }
 
+/** What the menu of Big Picture can do with the PC: these three, and nothing else. */
+export type PowerAction = "sleep" | "restart" | "shutDown";
+
 export interface AppConfig {
   steamgriddbApiKey: string;
   customFolders: string[];

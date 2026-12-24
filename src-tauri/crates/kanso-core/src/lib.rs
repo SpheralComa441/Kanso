@@ -27,6 +27,7 @@ pub mod owned;
 pub mod pe_version;
 pub mod playtime;
 pub mod plugins;
+pub mod power;
 pub mod scanner;
 pub mod secrets;
 pub mod signin;

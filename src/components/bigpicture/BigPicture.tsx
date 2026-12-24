@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { LoaderCircle } from "lucide-react";
 import "./big-picture.css";
 import { useI18n, type MessageKey } from "../../i18n";
+import { runPowerAction } from "../../lib/backend";
 import { homeEntries } from "../../lib/bigPicture";
+import { BigSounds } from "../../lib/bigPictureSounds";
 import type {
   AppConfig,
   AppUpdateInfo,
@@ -26,6 +28,7 @@ import { BigInputProvider, focusFirst, LAYER } from "./bigInput";
 import { BigLibrary, FIRST_LIBRARY_VIEW, type BigLibraryView } from "./BigLibrary";
 import { BigMenu } from "./BigMenu";
 import { BigConfirm, BigFooter, BigGlyph, BigPicker, BigStatus, type Hint } from "./BigParts";
+import { BigScreensaver } from "./BigScreensaver";
 import { BigSearch } from "./BigSearch";
 import { BigStore } from "./BigStore";
 
@@ -79,6 +82,9 @@ export interface BigPictureProps {
   onQuit: () => void;
 }
 
+/** How many games the screensaver goes through. */
+const SAVER_GAMES = 12;
+
 /** Whether Kanso is the window in front. */
 function useInFront(): boolean {
   const [inFront, setInFront] = useState(() => document.hasFocus());
@@ -92,6 +98,41 @@ function useInFront(): boolean {
     };
   }, []);
   return inFront;
+}
+
+/**
+ * Whether the screensaver is on: after `minutes` without a command, while it `mayStart`. The
+ * function says that somebody is there, and answers `false` when that woke the screen up.
+ */
+function useIdle(minutes: number, mayStart: boolean): [boolean, () => boolean] {
+  const [isIdle, setIsIdle] = useState(false);
+  const last = useRef(Date.now());
+  const idleNow = useRef(false);
+  const settle = useCallback((idle: boolean) => {
+    idleNow.current = idle;
+    setIsIdle(idle);
+  }, []);
+  useEffect(() => {
+    settle(false);
+    if (!mayStart || minutes <= 0) return;
+    last.current = Date.now();
+    let timer = 0;
+    // One look when the time could be up, instead of a timer started again at every command
+    const look = () => {
+      const left = last.current + minutes * 60_000 - Date.now();
+      if (left <= 0) settle(true);
+      timer = window.setTimeout(look, left <= 0 ? minutes * 60_000 : left);
+    };
+    look();
+    return () => window.clearTimeout(timer);
+  }, [minutes, mayStart, settle]);
+  const onActivity = useCallback(() => {
+    last.current = Date.now();
+    if (!idleNow.current) return true;
+    settle(false);
+    return false;
+  }, [settle]);
+  return [isIdle, onActivity];
 }
 
 /** The full-screen view for a controller and a TV, in place of the whole desktop view. */
@@ -180,6 +221,27 @@ export default function BigPicture(props: BigPictureProps) {
     return () => window.clearTimeout(timer);
   }, [failed, notice, onDismissNotice]);
 
+  /* ----------------------------------------------- sounds and screensaver */
+
+  const sounds = useRef<BigSounds | null>(null);
+  useEffect(() => {
+    if (!config.bigPicture.sounds) return;
+    const made = new BigSounds();
+    sounds.current = made;
+    return () => {
+      sounds.current = null;
+      made.close();
+    };
+  }, [config.bigPicture.sounds]);
+  useEffect(() => {
+    if (failed) sounds.current?.play("error");
+  }, [failed, notice]);
+
+  // Never over a game, nor while one is opening: what is on the TV then is not Kanso's to cover
+  const isPlaying = playingId !== null || runningIds.size > 0;
+  const [isSaving, onActivity] = useIdle(config.bigPicture.screensaverMinutes, inFront && !isPlaying && !opening);
+  const saverGames = useMemo(() => entries.slice(0, SAVER_GAMES).map((entry) => entry.game), [entries]);
+
   /* --------------------------------------------------------------- commands */
 
   const value = useMemo<BigPictureValue>(
@@ -243,6 +305,8 @@ export default function BigPicture(props: BigPictureProps) {
   return (
     <BigPictureContext.Provider value={value}>
       <BigInputProvider
+        onActivity={onActivity}
+        onSound={(sound) => sounds.current?.play(sound)}
         pageCommands={(command) => {
           if (command.type === "page") turnPage(command.delta);
           else if (command.type === "search") setIsSearching(true);
@@ -312,7 +376,14 @@ export default function BigPicture(props: BigPictureProps) {
                 setIsMenuOpen(false);
                 props.onScan();
               }}
+              openGame={allGames.find((game) => value.isRunning(game.id)) ?? null}
               onOpenUpdate={props.onOpenUpdate}
+              onPower={(action) => {
+                setIsMenuOpen(false);
+                runPowerAction(action).catch((err) =>
+                  props.onError(typeof err === "string" ? err : t("big.powerError"))
+                );
+              }}
               onExit={props.onExit}
               onQuit={props.onQuit}
               onChange={(patch) => props.onChangeSettings({ ...config.bigPicture, ...patch })}
@@ -334,6 +405,7 @@ export default function BigPicture(props: BigPictureProps) {
               </div>
             )
           )}
+          {isSaving && <BigScreensaver games={saverGames} />}
         </div>
       </BigInputProvider>
     </BigPictureContext.Provider>

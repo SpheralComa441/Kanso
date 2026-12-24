@@ -3,6 +3,7 @@
 
 use crate::{lock_db, show_main_window, AppState, SharedDb};
 use kanso_core::playtime::{path_key, FollowStep, GameFollower, ProcessLister, ProcessMatcher};
+use kanso_core::power::{self, PowerAction};
 use kanso_core::{now_timestamp_ms, T};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -18,6 +19,8 @@ const OPEN_EVENT: &str = "big-picture:open";
 const PLAYING_EVENT: &str = "big-picture:playing";
 /// Seconds between two looks for the game that was started.
 const LOOK_INTERVAL_SECS: u64 = 3;
+/// Between the yes and the PC going to sleep or shutting down.
+const BEFORE_POWER: Duration = Duration::from_millis(900);
 
 #[derive(Default)]
 pub(crate) struct BigPicture {
@@ -99,6 +102,35 @@ pub(crate) fn is_big_picture(state: State<'_, AppState>) -> bool {
 #[tauri::command]
 pub(crate) fn set_big_picture(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
     switch(&app, &state.big_picture, enabled)
+}
+
+/// What the power menu can offer on this PC.
+#[tauri::command]
+pub(crate) fn power_actions() -> Vec<PowerAction> {
+    power::available()
+}
+
+/// Puts the PC to sleep, restarts it or shuts it down. Only from Big Picture, whose menu asks
+/// first; the play time measured so far is written before.
+#[tauri::command]
+pub(crate) async fn run_power_action(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    action: PowerAction,
+) -> Result<(), String> {
+    if !state.big_picture.is_on() {
+        return Err(T::OperationFailed.s().to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::playtime::flush_sessions(&app);
+        // The button is let go first: a controller still pressed could wake the PC up again
+        std::thread::sleep(BEFORE_POWER);
+        power::perform(action)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|done| done)
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
 }
 
 /// What tells that the game started is open.

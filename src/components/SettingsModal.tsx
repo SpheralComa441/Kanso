@@ -95,6 +95,7 @@ import type {
   Theme,
   UpdateCheckResult,
 } from "../types/game";
+import { SCREENSAVER_CHOICES } from "../lib/bigPicture";
 import { CARD_INFO_CHOICES } from "../lib/cardInfo";
 import { platformLabel } from "../lib/platforms";
 import { DlssSettings } from "./DlssSettings";
@@ -1098,6 +1099,31 @@ export function SettingsModal({
                       onChange={(e) => setBigPicture({ ...bigPicture, startIn: e.target.checked })}
                       className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
                     />
+                  </label>
+                  <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
+                    <span>{t("big.sounds")}</span>
+                    <input
+                      id="big-picture-sounds-checkbox"
+                      type="checkbox"
+                      checked={bigPicture.sounds}
+                      onChange={(e) => setBigPicture({ ...bigPicture, sounds: e.target.checked })}
+                      className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
+                    <span>{t("big.screensaver")}</span>
+                    <select
+                      id="big-picture-screensaver-select"
+                      value={bigPicture.screensaverMinutes}
+                      onChange={(e) => setBigPicture({ ...bigPicture, screensaverMinutes: Number(e.target.value) })}
+                      className="rounded-lg border border-oled-border bg-oled-surface px-2.5 py-1 text-xs text-zinc-200 focus:border-accent/60 focus:outline-none"
+                    >
+                      {[...new Set([...SCREENSAVER_CHOICES, bigPicture.screensaverMinutes])].map((minutes) => (
+                        <option key={minutes} value={minutes}>
+                          {minutes === 0 ? t("big.screensaverNever") : t("big.screensaverAfter", { minutes })}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                 </section>
               </div>
