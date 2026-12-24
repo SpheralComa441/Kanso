@@ -1,4 +1,5 @@
 mod accounts;
+mod big_picture;
 mod emulators;
 mod playtime;
 mod plugins;
@@ -77,6 +78,8 @@ pub(crate) struct AppState {
     pub(crate) emulators: emulators::SharedEmulators,
     /// Emulated games started from Kanso, for the play time tracker.
     pub(crate) emulated_sessions: emulators::EmulatedSessions,
+    /// Whether Kanso is in Big Picture, and which game started from it is followed.
+    pub(crate) big_picture: big_picture::SharedBigPicture,
     /// Cached release check and in-flight state for in-app updates.
     pub(crate) updater_cache: Arc<updater::UpdaterCache>,
     /// Serializes manual and background automatic snapshot file writes without holding `db`.
@@ -1226,20 +1229,27 @@ fn launch_game(
             }),
     };
 
-    if game.platform == GamePlatform::Emulator {
-        emulators::launch_emulated_game(&app, &state, &game, selected_profile)?;
+    let emulator = if game.platform == GamePlatform::Emulator {
+        Some(emulators::launch_emulated_game(&app, &state, &game, selected_profile)?)
     } else {
         if game.platform == GamePlatform::Plugin {
             // The address came from a plugin: opened only while its plugin still vouches for it
             plugins::check_library_game(&state.plugins, &load_config(&app), &game)?;
         }
         launch_game_inner(&app, &game, selected_profile)?;
-    }
+        None
+    };
 
     // Play history is a nicety: failing to record it must not turn a good launch into an error
     let _ = update_stored_game(&app, &state, &game_id, |store| {
         store.record_launch(&game_id, now_timestamp_ms())
     });
+
+    // In Big Picture the window stays where it is, behind the game, and comes back after it
+    if state.big_picture.is_on() {
+        big_picture::follow_game(&app, &state, &game_id, emulator);
+        return Ok(());
+    }
 
     let hide_to_tray = resolve_config_path(&app)
         .ok()
@@ -1291,7 +1301,7 @@ pub(crate) const TRAY_ICON_ID: &str = "kanso-tray";
 const TRAY_MENU_SHOW_ID: &str = "tray-show";
 const TRAY_MENU_QUIT_ID: &str = "tray-quit";
 
-fn show_main_window(app: &AppHandle) {
+pub(crate) fn show_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();
@@ -2002,10 +2012,8 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
     let data_dir = resolve_app_data_dir(app)?;
 
     // Language first: everything below may produce user-facing messages
-    let configured_lang = AppConfig::load_from_file(&data_dir.join("config.json"))
-        .ok()
-        .and_then(|config| config.lang());
-    set_language(configured_lang.unwrap_or(FALLBACK_LANGUAGE));
+    let config = AppConfig::load_from_file(&data_dir.join("config.json")).unwrap_or_default();
+    set_language(config.lang().unwrap_or(FALLBACK_LANGUAGE));
 
     let (db, startup_warnings) = LibraryDb::open_or_recover(&data_dir);
     let db: SharedDb = Arc::new(Mutex::new(db));
@@ -2016,6 +2024,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         &app.package_info().version.to_string(),
         data_dir.join("plugins"),
     ));
+    let big_picture = big_picture::SharedBigPicture::default();
     let auto_backup_lock = Arc::new(Mutex::new(()));
     let auto_backup_wake = Arc::new((Mutex::new(0u64), std::sync::Condvar::new()));
     app.manage(AppState {
@@ -2033,6 +2042,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         sync_generation: Arc::default(),
         emulators: Arc::default(),
         emulated_sessions: Arc::clone(&emulated_sessions),
+        big_picture: Arc::clone(&big_picture),
         updater_cache: Arc::default(),
         auto_backup_lock: Arc::clone(&auto_backup_lock),
         config_lock: Arc::new(Mutex::new(())),
@@ -2074,6 +2084,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
     if let Err(err) = setup_system_tray(app) {
         eprintln!("Kanso: could not create the system tray icon: {err}");
     }
+    big_picture::start_if_asked(app, &big_picture, config.big_picture.start_in);
     Ok(())
 }
 
@@ -2158,8 +2169,8 @@ pub fn run() {
     tauri::Builder::default()
         // Must be the first plugin: a second launch (e.g. from the Start menu while Kanso sits
         // in the tray) just brings the running window back instead of starting a new process.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            big_picture::on_second_launch(app, &args);
         }))
         .setup(|app| setup_app(app.handle()).map_err(Into::into))
         // A sign-in window left open (or one renewing a session unseen) must not keep Kanso
@@ -2194,6 +2205,8 @@ pub fn run() {
             launch_game,
             install_game,
             uninstall_game,
+            big_picture::is_big_picture,
+            big_picture::set_big_picture,
             weather::home_weather,
             weather::search_weather_places,
             weather::open_weather_source,

@@ -134,13 +134,13 @@ pub(crate) fn launch_emulator(app: AppHandle, state: State<'_, AppState>, emulat
 }
 
 /// Starts an emulated game: its emulator, with the game file as an argument. Which emulator
-/// and which file come from the library, not from the webview.
+/// and which file come from the library, not from the webview. Returns the executable started.
 pub(crate) fn launch_emulated_game(
     app: &AppHandle,
     state: &AppState,
     game: &DetectedGame,
     profile: Option<&LaunchProfile>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let emulator_id = game.platform_app_id.as_deref().unwrap_or_default();
     let emulator = known_emulators(app, state)
         .into_iter()
@@ -209,9 +209,10 @@ pub(crate) fn launch_emulated_game(
     }
     spawn(&cmd, profile)?;
 
+    let program = cmd.program.to_string_lossy().to_string();
     if let Ok(mut sessions) = state.emulated_sessions.lock() {
         sessions.insert(
-            path_key(&cmd.program.to_string_lossy()),
+            path_key(&program),
             EmulatedRun {
                 game_id: game.id.clone(),
                 started_at: now_timestamp_ms(),
@@ -220,5 +221,5 @@ pub(crate) fn launch_emulated_game(
             },
         );
     }
-    Ok(())
+    Ok(program)
 }

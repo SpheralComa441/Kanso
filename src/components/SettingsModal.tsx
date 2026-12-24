@@ -266,6 +266,7 @@ export function SettingsModal({
   const [compactDetailWindowed, setCompactDetailWindowed] = useState(
     initialConfig.compactDetailWindowed !== false
   );
+  const [bigPicture, setBigPicture] = useState(initialConfig.bigPicture);
   const [checkForUpdates, setCheckForUpdates] = useState(initialConfig.checkForUpdates);
   const [animations, setAnimations] = useState(initialConfig.animations);
   const [cardInfo, setCardInfo] = useState(initialConfig.cardInfo);
@@ -336,6 +337,7 @@ export function SettingsModal({
       setGamepadNavigation(initialConfig.gamepadNavigation);
       setExpandGenresOnClick(initialConfig.expandGenresOnClick);
       setCompactDetailWindowed(initialConfig.compactDetailWindowed !== false);
+      setBigPicture(initialConfig.bigPicture);
       setCheckForUpdates(initialConfig.checkForUpdates);
       setAnimations(initialConfig.animations);
       setCardInfo(initialConfig.cardInfo);
@@ -537,6 +539,7 @@ export function SettingsModal({
     setGamepadNavigation(saved.gamepadNavigation);
     setExpandGenresOnClick(saved.expandGenresOnClick);
     setCompactDetailWindowed(saved.compactDetailWindowed !== false);
+    setBigPicture(saved.bigPicture);
     setCheckForUpdates(saved.checkForUpdates);
     setAnimations(saved.animations);
     setCardInfo(saved.cardInfo);
@@ -788,6 +791,7 @@ export function SettingsModal({
         gamepadNavigation,
         expandGenresOnClick,
         compactDetailWindowed,
+        bigPicture,
         disabledScanners,
         autoBackup: withAutoBackup(autoBackup),
         exportDefaults: withExportDefaults(exportDefaults),

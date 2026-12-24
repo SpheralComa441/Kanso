@@ -71,12 +71,24 @@ impl ProcessMatcher {
     /// its install folder, or only by its own executable (or one of its launch profiles' executables)
     /// when that folder is a filesystem root or also contains other games.
     pub fn new(games: &[DetectedGame]) -> Self {
+        Self::of(games, |game| game.platform != GamePlatform::Steam)
+    }
+
+    /// Like [`Self::new`], with Steam's games too: for telling whether a game is open, not for
+    /// measuring how long, which Steam does by itself for its own.
+    pub fn with_steam(games: &[DetectedGame]) -> Self {
+        Self::of(games, |_| true)
+    }
+
+    /// Whether the game `id` can be told apart from the others by the processes it runs.
+    pub fn knows(&self, id: &str) -> bool {
+        self.candidates.iter().any(|candidate| candidate.id == id)
+    }
+
+    fn of(games: &[DetectedGame], wanted: impl Fn(&DetectedGame) -> bool) -> Self {
         let mut candidates: Vec<Candidate> = games
             .iter()
-            .filter(|game| {
-                !matches!(game.platform, GamePlatform::Steam | GamePlatform::Emulator)
-                    && game.is_installed
-            })
+            .filter(|game| game.platform != GamePlatform::Emulator && game.is_installed && wanted(game))
             .map(|game| {
                 let primary_exe = game
                     .executable_path
@@ -343,6 +355,60 @@ pub fn steam_sessions_between(
         .collect()
 }
 
+/// How long after its launch a game may still have no process: a store's client may first
+/// update the game, or ask something.
+const OPENING_LIMIT_MS: u64 = 10 * 60_000;
+
+/// What following a launched game says at one look at the running processes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowStep {
+    /// Not open yet.
+    Opening,
+    /// Seen open for the first time.
+    Opened,
+    Playing,
+    /// It was open and has closed.
+    Closed,
+    /// It never opened: nothing more to wait for.
+    NeverOpened,
+}
+
+/// Follows one game from its launch until it closes, so that Kanso can come back to the front
+/// then. A game that hands over from a launcher to its real executable is not taken as closed.
+#[derive(Debug, Clone)]
+pub struct GameFollower {
+    launched_at: u64,
+    seen: bool,
+    missed_looks: u8,
+}
+
+impl GameFollower {
+    pub fn new(launched_at: u64) -> Self {
+        Self { launched_at, seen: false, missed_looks: 0 }
+    }
+
+    pub fn observe(&mut self, now_ms: u64, running: bool) -> FollowStep {
+        if running {
+            self.missed_looks = 0;
+            if self.seen {
+                return FollowStep::Playing;
+            }
+            self.seen = true;
+            return FollowStep::Opened;
+        }
+        if !self.seen {
+            let waited = now_ms.saturating_sub(self.launched_at);
+            return if waited < OPENING_LIMIT_MS { FollowStep::Opening } else { FollowStep::NeverOpened };
+        }
+        self.missed_looks = self.missed_looks.saturating_add(1);
+        if self.missed_looks >= MISSED_POLLS_TO_END {
+            FollowStep::Closed
+        } else {
+            FollowStep::Playing
+        }
+    }
+}
+
 /// Lists the executables of the running processes. Kept alive between polls so that paths
 /// already resolved are not asked for again.
 pub struct ProcessLister {
@@ -428,6 +494,50 @@ mod tests {
             running(&["epic:alan"])
         );
         assert!(matcher.running_games(Vec::<String>::new()).is_empty());
+    }
+
+    #[test]
+    fn steam_games_are_recognised_only_when_asked_for() {
+        let mut absent = game("steam:2", GamePlatform::Steam, "/steam/steamapps/common/Absent", None);
+        absent.is_installed = false;
+        let games = [
+            game("steam:1", GamePlatform::Steam, "/steam/steamapps/common/Portal", None),
+            game("epic:alan", GamePlatform::Epic, "/games/Alan Wake 2", None),
+            game("emulator:wii", GamePlatform::Emulator, "/roms/wii", Some("/roms/wii/zelda.rvz")),
+            game("plugin:none", GamePlatform::Plugin, "", None),
+            absent,
+        ];
+        let matcher = ProcessMatcher::with_steam(&games);
+        assert_eq!(
+            matcher.running_games(["/steam/steamapps/common/Portal/portal.exe", "/steam/steam.exe"]),
+            running(&["steam:1"]),
+            "the game, not the client it was started from"
+        );
+        assert!(matcher.knows("steam:1") && matcher.knows("epic:alan"));
+        for unknown in ["steam:2", "emulator:wii", "plugin:none", "nothing"] {
+            assert!(!matcher.knows(unknown), "{unknown} has no process of its own to look for");
+        }
+        assert!(!ProcessMatcher::new(&games).knows("steam:1"));
+    }
+
+    #[test]
+    fn a_launched_game_is_followed_until_it_closes() {
+        let mut follower = GameFollower::new(1_000);
+        assert_eq!(follower.observe(4_000, false), FollowStep::Opening);
+        assert_eq!(follower.observe(7_000, true), FollowStep::Opened);
+        assert_eq!(follower.observe(10_000, true), FollowStep::Playing);
+        // From the launcher to the game itself: one look finds nothing
+        assert_eq!(follower.observe(13_000, false), FollowStep::Playing);
+        assert_eq!(follower.observe(16_000, true), FollowStep::Playing);
+        assert_eq!(follower.observe(19_000, false), FollowStep::Playing);
+        assert_eq!(follower.observe(22_000, false), FollowStep::Closed);
+
+        // A client that updates the game first is waited for, not forever
+        let mut never = GameFollower::new(1_000);
+        assert_eq!(never.observe(1_000 + OPENING_LIMIT_MS - 1, false), FollowStep::Opening);
+        assert_eq!(never.observe(1_000 + OPENING_LIMIT_MS, false), FollowStep::NeverOpened);
+        // A clock set back while waiting is no reason to give up
+        assert_eq!(GameFollower::new(9_000).observe(1_000, false), FollowStep::Opening);
     }
 
     #[test]
