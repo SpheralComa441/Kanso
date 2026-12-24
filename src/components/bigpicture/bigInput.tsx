@@ -10,6 +10,7 @@ import {
 } from "react";
 import { commandKey, commandOfKey, commandOfPad, type BigCommand } from "../../lib/bigPicture";
 import { EchoFilter, PadReader, padKind, type PadEvent, type PadKind } from "../../lib/gamepad";
+import type { BigSound } from "../../lib/bigPictureSounds";
 import { findSpatialNext, focusableIn, focusedElement, isVisible } from "../../lib/spatialFocus";
 
 /**
@@ -113,17 +114,33 @@ interface BigInputProviderProps {
   pageCommands: CommandHandler;
   /** Something was pressed or the mouse moved; `false` when that was only to wake the screen. */
   onActivity?: () => boolean;
+  /** A command did something that can be heard. */
+  onSound?: (sound: BigSound) => void;
 }
+
+/** What each command sounds like. Moving is heard only when it leads somewhere. */
+const SOUNDS: Record<BigCommand["type"], BigSound> = {
+  move: "move",
+  jump: "move",
+  confirm: "confirm",
+  back: "back",
+  page: "page",
+  search: "open",
+  details: "open",
+  menu: "open",
+};
 
 /**
  * Turns controllers and keyboard into the commands of Big Picture. The controller is read at
  * every frame only while Kanso is in front: behind a game it is not read at all.
  */
-export function BigInputProvider({ children, pageCommands, onActivity }: BigInputProviderProps) {
+export function BigInputProvider({ children, pageCommands, onActivity, onSound }: BigInputProviderProps) {
   const [device, setDevice] = useState<BigDevice>("keyboard");
   const handlers = useRef<Registered[]>([]);
   const activity = useRef(onActivity);
   activity.current = onActivity;
+  const heard = useRef(onSound);
+  heard.current = onSound;
   const common = useRef(pageCommands);
   common.current = pageCommands;
 
@@ -162,7 +179,9 @@ export function BigInputProvider({ children, pageCommands, onActivity }: BigInpu
       if (!echoes.accept(source, commandKey(command), performance.now())) return;
       setDevice(from);
       hidePointer();
+      const before = document.activeElement;
       value.perform(command);
+      if (command.type !== "move" || document.activeElement !== before) heard.current?.(SOUNDS[command.type]);
     };
 
     const onPadEvent = (event: PadEvent, pads: (Gamepad | null)[]) => {

@@ -10,6 +10,7 @@ import type {
   AutoBackupConfig,
   BigPictureArt,
   BigPictureConfig,
+  PowerAction,
   AutoBackupEntry,
   BackupImportReport,
   BackupSummary,
@@ -2384,6 +2385,17 @@ export async function isBigPicture(): Promise<boolean> {
 /** Puts the window in full screen for Big Picture, or back as it was. */
 export async function setBigPicture(enabled: boolean): Promise<void> {
   if (isTauri()) await invoke("set_big_picture", { enabled });
+}
+
+/** What the PC can be asked for from the menu of Big Picture. */
+export async function getPowerActions(): Promise<PowerAction[]> {
+  if (isTauri()) return invoke<PowerAction[]>("power_actions");
+  return ["sleep", "restart", "shutDown"];
+}
+
+/** Puts the PC to sleep, restarts it or shuts it down, once the user has said yes. */
+export async function runPowerAction(action: PowerAction): Promise<void> {
+  if (isTauri()) await invoke("run_power_action", { action });
 }
 
 /**

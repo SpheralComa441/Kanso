@@ -1171,6 +1171,12 @@
   flex: 1;
 }
 
+.big-menu-item em {
+  flex: none;
+  font-style: normal;
+  color: var(--text-secondary);
+}
+
 .big-menu-item small {
   font-size: 0.9rem;
   color: var(--text-muted);
@@ -1241,7 +1247,61 @@
   animation: big-turn 1s linear infinite;
 }
 
+/* ----------------------------------------------------------- screensaver */
+
+/* Over everything, notices included. Always dark, whatever the theme: it is there at night */
+.big-saver {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  animation: big-fade-in 1.2s ease-out both;
+}
+
+.big-saver .big-hero {
+  height: 100%;
+  -webkit-mask-image: none;
+  mask-image: none;
+  animation: big-drift 80s ease-in-out infinite alternate;
+}
+
+.big-saver .big-hero::after {
+  background: rgb(0 0 0 / 0.42);
+}
+
+.big-saver-clock {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  max-width: 34vw;
+  color: rgb(255 255 255 / 0.88);
+  text-shadow: 0 0.1rem 0.9rem rgb(0 0 0 / 0.7);
+  animation: big-fade-in 1.6s ease-out both;
+}
+
+.big-saver-clock time {
+  font-family: var(--font-heading);
+  font-size: 5rem;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-saver-clock span {
+  font-size: 1.3rem;
+}
+
 /* ---------------------------------------------------------------- motion */
+
+@keyframes big-drift {
+  from {
+    transform: scale(1.02) translate(-0.6%, -0.4%);
+  }
+  to {
+    transform: scale(1.1) translate(1.4%, 1%);
+  }
+}
 
 @keyframes big-fade-in {
   from {

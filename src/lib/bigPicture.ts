@@ -128,6 +128,17 @@ export function homeEntries(games: readonly DetectedGame[], upNext: readonly str
   return entries;
 }
 
+/** After how many minutes the screensaver can be told to start; 0 for never. */
+export const SCREENSAVER_CHOICES: readonly number[] = [0, 2, 5, 10, 20, 30];
+
+/**
+ * Where the clock of the screensaver is during a slide, in percent of the screen: it goes
+ * around all of it, so that nothing is burned into an OLED screen.
+ */
+export function clockPlace(slide: number): { left: number; top: number } {
+  return { left: 6 + ((slide * 37) % 54), top: 9 + ((slide * 23) % 61) };
+}
+
 /* ---------------------------------------------------------------- library */
 
 /** The letter a title is filed under; "#" for digits and signs. */

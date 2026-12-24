@@ -2,6 +2,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
+  clockPlace,
   commandKey,
   commandOfKey,
   commandOfPad,
@@ -9,9 +10,11 @@ import {
   jumpByLetter,
   KEYBOARD_ROWS,
   letterOf,
+  SCREENSAVER_CHOICES,
   stepInGrid,
   type KeyPress,
 } from "../../src/lib/bigPicture.ts";
+import { SOUND_NOTES } from "../../src/lib/bigPictureSounds.ts";
 import type { DetectedGame } from "../../src/types/game.ts";
 
 function key(code: string, name = code, more: Partial<KeyPress> = {}): KeyPress {
@@ -146,5 +149,35 @@ describe("the on-screen keyboard", () => {
       for (const letter of letters) assert.equal(keys.split(letter).length, 2, letter);
       assert.equal(new Set(KEYBOARD_ROWS[layout].map((row) => [...row].length)).size, 1);
     }
+  });
+});
+
+describe("screensaver and sounds", () => {
+  it("never leaves the clock where it was, and always whole on the screen", () => {
+    const places = Array.from({ length: 200 }, (_, slide) => clockPlace(slide));
+    places.forEach(({ left, top }, slide) => {
+      // The clock takes up to 34% of the width and some 17% of the height; a TV may cut 5% off
+      assert.ok(left >= 5 && left + 34 <= 95, `left ${left}`);
+      assert.ok(top >= 5 && top + 17 <= 95, `top ${top}`);
+      const next = places[slide + 1];
+      if (next) assert.ok(Math.abs(next.left - left) + Math.abs(next.top - top) > 20, `slide ${slide}`);
+    });
+    assert.equal(new Set(places.map(({ left, top }) => `${left},${top}`)).size, places.length);
+  });
+
+  it("offers the default among the choices, and never", () => {
+    assert.ok(SCREENSAVER_CHOICES.includes(0));
+    assert.ok(SCREENSAVER_CHOICES.includes(5));
+    assert.ok(SCREENSAVER_CHOICES.every((minutes) => minutes >= 0 && minutes <= 60));
+  });
+
+  it("keeps every sound short and quiet", () => {
+    for (const [name, notes] of Object.entries(SOUND_NOTES)) {
+      const lasts = Math.max(...notes.map((note) => note.at + note.lasts));
+      assert.ok(lasts <= 0.4, `${name} lasts ${lasts}`);
+      assert.ok(notes.reduce((sum, note) => sum + note.volume, 0) <= 0.15, name);
+    }
+    // Repeated by a held direction: done before the next step
+    assert.ok(SOUND_NOTES.move[0].lasts <= 0.06);
   });
 });
