@@ -1,0 +1,90 @@
+# Big Picture
+
+A full-screen view of Kanso for a controller and a TV: one game at a time fills the screen,
+the others wait in a row below. It wears the theme in use, whichever it is.
+
+## Opening it
+
+- **F11**, or the button with the screen in the top bar, or *Big Picture* in the quick palette
+  (`Ctrl+K`).
+- Holding **☰** on the controller, where *Settings → General* leaves the controller on.
+- *Settings → General → Big Picture → Start Kanso in Big Picture*, to find it at every start.
+- From outside, by starting Kanso with the argument `--big-picture`. If Kanso is already open,
+  its window comes to the front in Big Picture.
+
+Big Picture opens on the screen Kanso's window is on. To use the TV, move the window there
+first. **F11** again, or *Menu → Back to the desktop view*, leaves it: the window goes back to
+the size and place it had.
+
+### Starting it with Windows
+
+1. In the Start menu, find Kanso, right-click it and choose *Open file location*: a folder opens
+   with Kanso's shortcut. Copy it.
+2. Right-click *Start*, choose *Run*, type `shell:startup` and press Enter
+   ([Microsoft's instructions](https://support.microsoft.com/en-us/windows/configure-startup-applications-in-windows-115a420a-0bff-4a6f-90e0-1934c844e473)).
+   Paste the shortcut in the folder that opens.
+3. Right-click the pasted shortcut, choose *Properties*, and at the end of *Target* add a space
+   and `--big-picture`, after the closing quotation mark if there is one.
+
+## Commands
+
+| Controller | Keyboard | What it does |
+|---|---|---|
+| Left stick, directional pad | Arrows | Move |
+| A | Enter | Choose, play |
+| B | Esc | Back |
+| X | F, `Ctrl+K` | Search |
+| Y | I | Details of a game; in the Store, *Like* |
+| LB, RB | Q, E | Page before, page after |
+| LT, RT | Page Up, Page Down | In the Library, another letter; in the Store, another store |
+| ☰ | M | Menu |
+
+The buttons are named here as on an Xbox controller. The line at the bottom of the screen shows
+the signs of the controller last used (Xbox, PlayStation or Nintendo), or the keys when it was
+the keyboard. The mouse works too. While searching, the letters typed on a keyboard go to the
+search.
+
+## The pages
+
+- **Home**: the games played last, then the ones in *Up next*, then the favourites.
+- **Library**: every game, with filters by collection, platform and genre, *Installed only* and
+  the order. A game's sheet has the launch profiles, the favourite, the status, the description
+  and the achievements.
+- **Store**: the same discounts as the Store of the desktop view, one store per tab. The page of
+  a deal opens in the browser, which a controller does not reach: it takes a mouse and a keyboard.
+
+News, Statistics, Emulators, the panels of the plugins, editing a game and the other settings
+are in the desktop view.
+
+## While a game is open
+
+Kanso stays behind the game, with no animation and no picture on screen, and hardly reads the
+controller. When the game closes it comes back to the front. That works for the games started
+from Big Picture whose program Kanso can recognise, the same it can measure the play time of;
+for an emulated game, what it waits for is the emulator.
+
+## Pictures
+
+The wide pictures and the logos come from Steam and, with your own key, from
+[SteamGridDB](https://www.steamgriddb.com). A game of another store takes them from the Steam
+page that has exactly its title. Where there are none, the cover, blurred, and the title take
+their place. They are looked for only while Big Picture is open, for the games in sight, and
+kept in the folder `art` of Kanso's data; what each request carries is in
+[PRIVACY.md](../PRIVACY.md).
+
+## Power, sounds, screensaver
+
+- **Menu → Power** puts the PC to sleep, restarts it or shuts it down, always after a question.
+  Kanso asks Windows without closing anything by force: a program with unsaved work can hold the
+  shutdown up, as it does from the Start menu. *Sleep* is there only on a PC that has it.
+- **Sounds** accompany moving and choosing. Turn them off in *Menu → Big Picture settings*, or
+  in *Settings → General*.
+- **The screensaver** shows the pictures of the games on Home and the time after five minutes
+  without a command, or after as many as you choose, or never. It does not start while a game is
+  open. The first button only wakes the screen up.
+
+## If the controller does something odd
+
+- **Every press counts twice, or moves the mouse**: Steam can turn a controller into a mouse and
+  a keyboard on the desktop. Switch that off in Steam's controller settings, or quit Steam.
+- **Nothing happens**: Kanso listens only while its window is the one in front. Click it once.

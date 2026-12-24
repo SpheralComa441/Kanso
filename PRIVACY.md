@@ -20,13 +20,14 @@ Without these the library would be a list of names, so they are on from the star
 | News | The public feeds of the news sites left on in the News page | When you open News | Nothing but the request itself |
 | Reviews and news of a game (the two official plugins that are on from the start) | Steam (`api.steampowered.com`, `store.steampowered.com`) | When you open a game's sheet; the review score also for the labels on the covers | The game's Steam id and the language |
 | Pictures | The image servers of the store or site a picture comes from | When a cover, a screenshot or a news picture is shown | The picture's address |
+| The wide pictures and logos of Big Picture | Steam (`api.steampowered.com` for where the pictures are, `store.steampowered.com` to find a game of another store, the pictures from `shared.akamai.steamstatic.com`) | Only while Big Picture is open, for the games in sight that still lack them; one that nobody has is asked for again after two weeks | A game's Steam id, or the title of a game from another store to find its page on Steam; the language of the interface |
 | App updates | GitHub's public Releases API (`api.github.com/repos/SpheralComa441/Kanso/releases/latest`, and `github.com` / `*.githubusercontent.com` only if you choose to download an update) | Once at startup (can be switched off in *Settings → General*), or when you click *Check now* | Nothing about you or your library: only Kanso's name and version (`User-Agent`) |
 
 ## What Kanso asks for only if you turn it on
 
 | What for | To whom | What the request carries |
 |---|---|---|
-| More covers | [SteamGridDB](https://www.steamgriddb.com), once you enter your own key | A game's Steam id or title, and your key |
+| More covers and, while Big Picture is open, more of its wide pictures and logos | [SteamGridDB](https://www.steamgriddb.com), once you enter your own key | A game's Steam id or title, and your key |
 | The weather behind the Home page | [Open-Meteo](https://open-meteo.com) | The name you type when you search for a place; afterwards that place's coordinates, rounded to two decimals |
 | Newer DLSS libraries | NVIDIA's public repository on GitHub | Nothing about you or your games: the list of versions, then the files |
 | The Game Pass catalog for PC | Microsoft's public catalog (`catalog.gamepass.com`, `displaycatalog.mp.microsoft.com`) | A country code and a language |
@@ -43,8 +44,8 @@ Opening a store page, a news article or any other link hands the address to your
 ## What stays on your PC
 
 Everything Kanso knows is kept in `%LOCALAPPDATA%\com.kanso.launcher`: your settings and the
-keys you entered, the library with your play time, statuses and favourites, the covers it
-downloaded, and, if you signed in to a store, the session that store issued (encrypted for
+keys you entered, the library with your play time, statuses and favourites, the covers and
+the pictures of Big Picture it downloaded, and, if you signed in to a store, the session that store issued (encrypted for
 your Windows user). None of it is sent anywhere.
 
 Kanso also reads, without changing them, the files the store clients keep on your PC: that is
@@ -66,7 +67,7 @@ Removing Kanso from Windows' *Installed apps* removes the program; the uninstall
 ## Checking it yourself
 
 Every address Kanso can reach is written in its source: `src-tauri/crates/kanso-core/src/`
-holds the code that talks to each service (`metadata.rs`, `deals.rs`, `news.rs`,
+holds the code that talks to each service (`metadata.rs`, `art.rs`, `deals.rs`, `news.rs`,
 `weather.rs`, `dlss.rs`, `gamepass.rs`, `updater.rs`, one file per store account), and each
 official plugin lists its hosts in `plugins/<name>/plugin.json`. The interface itself cannot
 make requests: its content security policy allows it to load pictures and nothing else.

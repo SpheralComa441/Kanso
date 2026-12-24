@@ -43,6 +43,9 @@ vulnerability, and we want to hear about it.
   only from this repository's official GitHub Releases over HTTPS (validating every redirect
   hop against GitHub's hosts) and verify the file's SHA-256 sum against `SHA256SUMS.txt` and
   GitHub's asset digest before launching the installer.
+- **Your PC's power.** Putting the PC to sleep, restarting it and shutting it down are three fixed
+  actions of Big Picture's menu, asked of Windows only while Big Picture is open and after a
+  question, and never by force. A theme, a plugin or a web page has no way to ask for them.
 - **Your games' files.** Kanso changes none of them, with one exception you have to ask for:
   updating a game's DLSS libraries, which keeps the original next to the new file and only
   accepts a library Windows confirms as signed by NVIDIA. See [docs/DLSS.md](docs/DLSS.md).
