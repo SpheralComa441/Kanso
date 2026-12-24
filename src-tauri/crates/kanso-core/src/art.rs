@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 const INDEX_FILE: &str = "index.json";
@@ -41,6 +41,9 @@ pub struct ArtEntry {
     asked_sgdb: bool,
     /// Some service did not answer.
     unanswered: bool,
+    /// The logo was looked at, and there is something drawn in it. The ones saved before this
+    /// was asked are looked at once.
+    logo_checked: bool,
 }
 
 impl ArtEntry {
@@ -96,6 +99,9 @@ impl ArtIndex {
         }
         let (hero, logo) = self.pictures(&game.id);
         if hero.is_none() && entry.hero.is_some() || logo.is_none() && entry.logo.is_some() {
+            return true;
+        }
+        if entry.logo.is_some() && !entry.logo_checked {
             return true;
         }
         if entry.is_complete() {
@@ -193,6 +199,57 @@ fn is_picture(path: &Path) -> bool {
         && picture_extension(&start).is_some()
 }
 
+/// The largest logo worth decoding: Steam asks for 1280×720 at most.
+const MAX_LOGO_SIDE: u32 = 8192;
+const MAX_LOGO_MEMORY: usize = 128 * 1024 * 1024;
+/// Under this a pixel is not seen, from the other one up hardly anything is seen through it.
+const CLEAR_ALPHA: u8 = 16;
+const SOLID_ALPHA: u8 = 200;
+/// How much the grey of a plain surface changes from a point to another, by compression alone.
+const PLAIN_SPREAD: u8 = 48;
+
+/// Whether a logo has nothing drawn in it: it is all transparent, and the title would not be
+/// seen at all, or it is a plain box of one color, as the one Steam serves for Battlefield 6.
+/// What cannot be decoded here is left to the interface, which then writes the title.
+fn is_blank_logo(bytes: &[u8]) -> bool {
+    if picture_extension(bytes) != Some("png") {
+        return false;
+    }
+    blank_png(bytes).unwrap_or(false)
+}
+
+fn blank_png(bytes: &[u8]) -> Option<bool> {
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(bytes), png::Limits { bytes: MAX_LOGO_MEMORY });
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    if info.width.max(info.height) > MAX_LOGO_SIDE {
+        return None;
+    }
+    let mut pixels = vec![0; reader.output_buffer_size()?.min(MAX_LOGO_MEMORY)];
+    let frame = reader.next_frame(&mut pixels).ok()?;
+    let (colors, has_alpha) = match frame.color_type {
+        png::ColorType::Grayscale => (1, false),
+        png::ColorType::GrayscaleAlpha => (1, true),
+        png::ColorType::Rgb => (3, false),
+        png::ColorType::Rgba => (3, true),
+        png::ColorType::Indexed => return None,
+    };
+    let (mut all_clear, mut all_solid) = (true, true);
+    let (mut low, mut high) = ([u8::MAX; 3], [u8::MIN; 3]);
+    for pixel in pixels[..frame.buffer_size()].chunks_exact(colors + usize::from(has_alpha)) {
+        let alpha = if has_alpha { pixel[colors] } else { u8::MAX };
+        all_clear &= alpha < CLEAR_ALPHA;
+        all_solid &= alpha >= SOLID_ALPHA;
+        for (at, value) in pixel[..colors].iter().enumerate() {
+            low[at] = low[at].min(*value);
+            high[at] = high[at].max(*value);
+        }
+    }
+    let is_plain = (0..colors).all(|at| high[at].saturating_sub(low[at]) <= PLAIN_SPREAD);
+    Some(all_clear || all_solid && is_plain)
+}
+
 #[derive(Clone, Copy)]
 enum Picture {
     Hero,
@@ -214,13 +271,22 @@ impl MetadataClient {
     pub fn find_big_picture_art(
         &self,
         game: &DetectedGame,
-        known: ArtEntry,
+        mut known: ArtEntry,
         api_key: Option<&str>,
         large: bool,
         dir: &Path,
         now_ms: u64,
     ) -> ArtEntry {
         let api_key = api_key.map(str::trim).filter(|key| !key.is_empty());
+        if let Some(file) = known.logo.as_deref().filter(|_| !known.logo_checked) {
+            let path = dir.join(file);
+            if fs::read(&path).is_ok_and(|bytes| is_blank_logo(&bytes)) {
+                let _ = fs::remove_file(path);
+                known.logo = None;
+            } else if known.is_complete() {
+                return ArtEntry { logo_checked: true, ..known };
+            }
+        }
         let mut look = Look {
             client: self,
             game,
@@ -231,6 +297,7 @@ impl MetadataClient {
                 looked_at: now_ms,
                 asked_sgdb: api_key.is_some(),
                 unanswered: false,
+                logo_checked: true,
                 ..known
             },
         };
@@ -354,7 +421,7 @@ impl Look<'_> {
         };
         let stem = format!("{}-{kind}", sanitize_filename_id(&self.game.id));
         for address in addresses.into_iter().flatten() {
-            match self.download(&address, &stem) {
+            match self.download(picture, &address, &stem) {
                 Ok(None) => {}
                 Ok(file) => {
                     match picture {
@@ -370,7 +437,7 @@ impl Look<'_> {
 
     /// Downloads a picture and returns the name of its file. `Ok(None)`: there is no picture
     /// at that address. `Err`: it could not be asked for, or saved.
-    fn download(&self, address: &str, stem: &str) -> Result<Option<String>, ()> {
+    fn download(&self, picture: Picture, address: &str, stem: &str) -> Result<Option<String>, ()> {
         let response = match self.client.agent.get(address).call() {
             Ok(response) => response,
             Err(ureq::Error::Status(429, _)) => return Err(()),
@@ -389,6 +456,9 @@ impl Look<'_> {
         let Some(extension) = picture_extension(&bytes) else {
             return Ok(None);
         };
+        if matches!(picture, Picture::Logo) && is_blank_logo(&bytes) {
+            return Ok(None);
+        }
         fs::create_dir_all(self.dir).map_err(|_| ())?;
         remove_existing_cover_variants(self.dir, stem);
         let file = format!("{stem}.{extension}");
@@ -608,6 +678,7 @@ mod tests {
             logo: Some("logo.webp".to_string()),
             about: subject(&portal),
             looked_at: NOW,
+            logo_checked: true,
             ..ArtEntry::default()
         };
         index.record(&portal.id, entry).unwrap();
@@ -616,6 +687,79 @@ mod tests {
         assert!(index.is_due(&portal, false, NOW + 1));
         let known = index.known(&portal);
         assert!(known.hero.is_none() && known.logo.is_some());
+    }
+
+    /// A PNG of 64×32 pixels, each one as `pixel` says by its place: grey and alpha.
+    fn drawn(pixel: impl Fn(u32, u32) -> [u8; 2]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 64, 32);
+        encoder.set_color(png::ColorType::GrayscaleAlpha);
+        encoder.set_depth(png::BitDepth::Eight);
+        let data: Vec<u8> = (0..32).flat_map(|y| (0..64).map(move |x| (x, y))).flat_map(|(x, y)| pixel(x, y)).collect();
+        encoder.write_header().unwrap().write_image_data(&data).unwrap();
+        bytes
+    }
+
+    /// The plain grey box Steam serves in place of a logo, with the noise of its compression.
+    fn grey_box() -> Vec<u8> {
+        drawn(|x, y| [72 + ((x + y) % 9) as u8, 245 + ((x * y) % 11) as u8])
+    }
+
+    fn white_letters() -> Vec<u8> {
+        drawn(|x, _| if x % 8 < 3 { [255, 255] } else { [255, 0] })
+    }
+
+    #[test]
+    fn a_logo_with_nothing_in_it_is_no_logo() {
+        assert!(is_blank_logo(&grey_box()), "a plain box");
+        assert!(is_blank_logo(&drawn(|x, _| [x as u8, 3])), "nothing to be seen, whatever color it has");
+
+        assert!(!is_blank_logo(&white_letters()), "one color is enough on a transparent background");
+        assert!(!is_blank_logo(&drawn(|x, _| if x % 8 < 3 { [250, 255] } else { [20, 255] })), "a badge with a drawing");
+        assert!(!is_blank_logo(&drawn(|x, y| if (x, y) == (9, 9) { [255, 255] } else { [0, 0] })), "small, but there");
+
+        let whole = grey_box();
+        for other in [&whole[..whole.len() / 2], b"\x89PNG\r\n\x1a\nnot a png", PICTURE.as_bytes(), b""] {
+            assert!(!is_blank_logo(other), "what cannot be read is not judged");
+        }
+    }
+
+    #[test]
+    fn an_empty_logo_saved_before_gives_its_place_to_another() {
+        let (client, asked) = services(&[(620, "Portal 2")], &["/sgdb/logo.webp"]);
+        let dir = tempdir().unwrap();
+        let portal = game("steam:620", GamePlatform::Steam, "Portal 2", Some("620"));
+        let mut index = ArtIndex::load(dir.path());
+        let save = |index: &mut ArtIndex, logo: Vec<u8>| {
+            fs::write(dir.path().join("steam_620-hero.webp"), PICTURE).unwrap();
+            fs::write(dir.path().join("steam_620-logo.png"), logo).unwrap();
+            // As the first builds of Big Picture wrote it
+            let entry = r#"{"steam:620":{"hero":"steam_620-hero.webp","logo":"steam_620-logo.png","about":"steam:620","lookedAt":1799999999999}}"#;
+            fs::write(dir.path().join(INDEX_FILE), entry).unwrap();
+            *index = ArtIndex::load(dir.path());
+        };
+
+        save(&mut index, white_letters());
+        assert!(index.is_due(&portal, false, NOW), "not looked at yet");
+        let kept = client.find_big_picture_art(&portal, index.known(&portal), Some("key"), false, dir.path(), NOW);
+        assert_eq!(kept.logo.as_deref(), Some("steam_620-logo.png"));
+        assert!(asked.lock().unwrap().is_empty(), "a good one is not downloaded again");
+        index.record(&portal.id, kept).unwrap();
+        assert!(!index.is_due(&portal, true, NOW + 1), "looked at once");
+
+        // Without a key nobody has another: the title takes its place
+        save(&mut index, grey_box());
+        let without = client.find_big_picture_art(&portal, index.known(&portal), None, false, dir.path(), NOW);
+        assert_eq!((without.hero.as_deref(), &without.logo), (Some("steam_620-hero.webp"), &None));
+        assert!(!dir.path().join("steam_620-logo.png").exists());
+        index.record(&portal.id, without).unwrap();
+        assert!(!index.is_due(&portal, false, NOW + 1), "not asked at every step");
+
+        save(&mut index, grey_box());
+        let mut portal = portal;
+        portal.steamgriddb_id = Some(77);
+        let with_key = client.find_big_picture_art(&portal, index.known(&portal), Some("key"), false, dir.path(), NOW);
+        assert_eq!(with_key.logo.as_deref(), Some("steam_620-logo.webp"));
     }
 
     #[test]

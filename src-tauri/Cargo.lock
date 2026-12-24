@@ -2003,6 +2003,7 @@ version = "0.5.1"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
+ "png",
  "ring",
  "rquickjs",
  "rusqlite",
