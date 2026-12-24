@@ -28,6 +28,7 @@ import {
   Upload,
   UserRound,
   X,
+  Tv,
 } from "lucide-react";
 import {
   LANGUAGES,
@@ -1072,6 +1073,32 @@ export function SettingsModal({
                     onChange={(e) => setGamepadNavigation(e.target.checked)}
                     className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
                   />
+                </section>
+
+                {/* Big Picture */}
+                <section
+                  id="settings-big-picture"
+                  className="space-y-2.5 rounded-lg border border-oled-border bg-oled-bg px-3.5 py-2.5"
+                >
+                  <div>
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-200">
+                      <Tv className="h-3.5 w-3.5 text-accent" />
+                      <span>{t("settings.bigPictureTitle")}</span>
+                    </span>
+                    <p className="text-2xs leading-relaxed text-zinc-500">
+                      {t("settings.bigPictureHelp")}
+                    </p>
+                  </div>
+                  <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
+                    <span>{t("big.startIn")}</span>
+                    <input
+                      id="big-picture-start-checkbox"
+                      type="checkbox"
+                      checked={bigPicture.startIn}
+                      onChange={(e) => setBigPicture({ ...bigPicture, startIn: e.target.checked })}
+                      className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                    />
+                  </label>
                 </section>
               </div>
 

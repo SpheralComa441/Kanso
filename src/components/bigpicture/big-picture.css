@@ -1,0 +1,1042 @@
+/*
+ * Big Picture: seen from the sofa, driven with a controller. Loaded with the view itself.
+ *
+ * Every size is in rem, and here a rem follows the height of the screen: the page looks the
+ * same at 800 and at 2160 lines, larger or smaller by the user's interface scale. Colors,
+ * letters, corners and motion are those of the active theme (src/theme.css), nothing else.
+ */
+:root[data-big-picture] {
+  font-size: calc(min(2.1vh, 1.45vw) * var(--ui-scale));
+  /* What a TV may cut off along its edges */
+  --big-x: 5vw;
+  --big-y: 5vh;
+}
+
+:root[data-big-picture][data-big-pointer="hidden"],
+:root[data-big-picture][data-big-pointer="hidden"] * {
+  cursor: none !important;
+}
+
+.big {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  font-size: 1rem;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.big :is(h1, h2) {
+  font-family: var(--font-heading);
+  font-weight: var(--heading-weight);
+  letter-spacing: var(--heading-spacing);
+}
+
+/* The focus is the selection: always in sight, also when the mouse put it there */
+.big :focus,
+.big :focus-visible {
+  outline: 0.2rem solid var(--accent-color) !important;
+  outline-offset: 0.18rem !important;
+}
+
+.big svg {
+  width: 1.15em;
+  height: 1.15em;
+  flex: none;
+}
+
+/* Each covers whatever is before it in the page, with all it has inside */
+.big-page,
+.big-sheet,
+.big-search,
+.big-veil {
+  isolation: isolate;
+}
+
+.big-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--big-y) 0 calc(var(--big-y) * 0.7);
+}
+
+/* ------------------------------------------------------------------ top */
+
+.big-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 1.6rem;
+  padding: 0 var(--big-x);
+}
+
+.big-mark {
+  width: 1.9rem !important;
+  height: 1.9rem !important;
+}
+
+.big-top nav {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.big-top nav button {
+  padding: 0.3rem 0.9rem;
+  border-radius: var(--radius-control);
+  font-size: 1.1rem;
+  color: var(--text-secondary);
+}
+
+.big-top nav button[aria-current] {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.big-status {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  margin-left: auto;
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-status span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text-secondary);
+}
+
+.big-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ----------------------------------------------------- the wide picture */
+
+.big-hero {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 80vh;
+  overflow: hidden;
+  /* Fades into whatever the theme has behind: a color, a gradient */
+  -webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent);
+  mask-image: linear-gradient(to bottom, #000 50%, transparent);
+}
+
+.big-hero img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  animation: big-fade-in 480ms ease-out both;
+}
+
+.big-hero img[data-leaving] {
+  animation: big-fade-out 480ms ease-in both;
+}
+
+.big-hero .big-hero-cover {
+  inset: -4rem;
+  width: calc(100% + 8rem);
+  height: calc(100% + 8rem);
+  filter: blur(2.6rem) saturate(1.15);
+}
+
+/* The words stay readable on any picture: the theme's own color comes in from their side */
+.big-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--bg-primary) 88%, transparent),
+      color-mix(in srgb, var(--bg-primary) 62%, transparent) 26%,
+      transparent 62%
+    ),
+    linear-gradient(to bottom, color-mix(in srgb, var(--bg-primary) 72%, transparent), transparent 22%),
+    linear-gradient(to top, color-mix(in srgb, var(--bg-primary) 80%, transparent), transparent 45%);
+}
+
+/* ------------------------------------------------------------------ home */
+
+.big-home {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.big-stage {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 1.1rem;
+  padding: 1rem var(--big-x) 1.6rem;
+}
+
+.big-home .big-stage > * {
+  animation: big-rise var(--motion-base) var(--motion-ease) both;
+}
+
+.big-title {
+  max-width: 46vw;
+  font-size: 3.4rem;
+  line-height: 1.06;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.big-title[data-logo] {
+  display: flex;
+  flex: 0 1 10rem;
+  min-height: 4rem;
+  width: 24rem;
+  align-items: flex-end;
+  overflow: visible;
+}
+
+.big-title img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: left bottom;
+  filter: drop-shadow(0 0.1rem 0.5rem rgb(0 0 0 / 0.45));
+}
+
+/* Logos are drawn for dark pictures, most of them in white: on a light theme they get an edge */
+:root[data-scheme="light"] .big-title img {
+  filter: drop-shadow(0 0 0.06rem rgb(0 0 0 / 0.85)) drop-shadow(0 0.08rem 0.7rem rgb(0 0 0 / 0.6));
+}
+
+.big-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 1.08rem;
+  color: var(--text-secondary);
+}
+
+.big-facts > span:not(.big-chip) + span::before {
+  content: "·";
+  margin: 0 0.6em;
+  color: var(--text-muted);
+}
+
+.big-chip {
+  margin-right: 0.8rem;
+  padding: 0.12rem 0.65rem;
+  border-radius: var(--radius-chip);
+  background: var(--accent-color);
+  color: var(--accent-contrast);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.big-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem;
+}
+
+.big-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.7rem;
+  padding: 0.45rem 1.35rem;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 70%, transparent);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
+  color: var(--text-primary);
+  font-size: 1.08rem;
+  font-weight: 600;
+}
+
+.big-button:hover {
+  background: var(--bg-elevated);
+}
+
+.big-button[data-primary] {
+  border-color: transparent;
+  background: var(--accent-color);
+  color: var(--accent-contrast);
+}
+
+/* On the button of the same color the ring needs a gap to be seen */
+.big .big-button[data-primary]:focus {
+  outline-color: var(--text-primary) !important;
+}
+
+.big-button[aria-pressed="true"] svg {
+  color: var(--accent-color);
+}
+
+.big-shelf {
+  position: relative;
+  z-index: 1;
+}
+
+.big-shelf h2 {
+  padding: 0 var(--big-x) 0.7rem;
+  font-size: 1.05rem;
+  color: var(--text-secondary);
+}
+
+.big-row {
+  margin: 0 var(--big-x);
+  /* Cut at the sides of the screen, not at its own: the ring and the next covers are whole */
+  overflow: visible;
+}
+
+.big-track {
+  display: flex;
+  gap: 0.95rem;
+  width: max-content;
+  transition: transform var(--motion-slow) var(--motion-ease);
+}
+
+.big-card {
+  position: relative;
+  flex: none;
+  width: 7.4rem;
+  border-radius: var(--card-radius);
+  transition: transform var(--motion-base) var(--motion-ease), opacity var(--motion-base) ease;
+  opacity: 0.72;
+}
+
+.big-card[data-selected] {
+  opacity: 1;
+}
+
+.big-card:focus {
+  transform: scale(1.06);
+}
+
+.big-cover {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--card-radius);
+  background: var(--bg-surface);
+  box-shadow: 0 0.3rem 0.9rem rgb(0 0 0 / 0.3);
+}
+
+.big-cover[data-absent] > :is(img, div) {
+  filter: grayscale(1);
+  opacity: 0.5;
+}
+
+.big-cover-blank {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 0.6rem;
+  background: linear-gradient(to bottom, var(--bg-elevated), var(--bg-surface));
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------- library */
+
+.big-library {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.big-filters {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 1.5rem var(--big-x) 0.3rem;
+}
+
+.big-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.42rem 0.95rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  color: var(--text-secondary);
+}
+
+.big-filter span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.big-filter[data-set] {
+  border-color: var(--accent-color);
+  color: var(--text-primary);
+}
+
+.big-filter[data-set] svg {
+  color: var(--accent-color);
+}
+
+.big-filter:disabled {
+  opacity: 0.45;
+}
+
+.big-count {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.big-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* Room above for the ring and the growth of the first row */
+  padding: 1.3rem var(--big-x) 1.6rem;
+  scrollbar-width: none;
+  /* The rows come and go softly at the edges instead of being cut */
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 0.7rem, #000 calc(100% - 1.4rem), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 0.7rem, #000 calc(100% - 1.4rem), transparent);
+}
+
+.big-scroll::-webkit-scrollbar,
+.big-sheet-body::-webkit-scrollbar {
+  display: none;
+}
+
+.big-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.7rem, 1fr));
+  gap: 1.2rem 1.1rem;
+}
+
+.big-cell {
+  display: block;
+  min-width: 0;
+  border-radius: var(--card-radius);
+  text-align: left;
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.big-cell:focus {
+  transform: scale(1.04);
+}
+
+.big-cell-title {
+  display: block;
+  height: 2rem;
+  padding: 0.45rem 0.2rem 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}
+
+.big-cell:focus .big-cell-title {
+  color: var(--text-primary);
+}
+
+.big-empty {
+  margin: auto;
+  max-width: 40rem;
+  padding: 2rem var(--big-x);
+  text-align: center;
+  font-size: 1.15rem;
+  color: var(--text-muted);
+}
+
+/* ---------------------------------------------------------------- footer */
+
+.big-footer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 1.6rem;
+  min-height: 1.8rem;
+  padding: 1rem var(--big-x) 0;
+  color: var(--text-secondary);
+}
+
+.big-footer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.big-footer button:hover {
+  color: var(--text-primary);
+}
+
+.big-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.65rem;
+  height: 1.65rem;
+  padding: 0 0.45rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.big-glyph[data-round] {
+  padding: 0;
+  border-radius: 999px;
+}
+
+/* ----------------------------------------------------- sheet and search */
+
+.big-sheet,
+.big-search {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--big-y) 0 calc(var(--big-y) * 0.7);
+  background: var(--app-background);
+  background-color: var(--bg-primary);
+  animation: big-fade-in var(--motion-base) ease-out both;
+}
+
+.big-sheet-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.big-sheet {
+  padding-top: 0;
+}
+
+/* The picture scrolls away with the page: the text below never runs over it */
+.big-sheet .big-stage {
+  min-height: 62vh;
+  padding-top: var(--big-y);
+}
+
+.big-sheet .big-title[data-logo] {
+  flex: 0 1 11.5rem;
+  width: 27rem;
+}
+
+.big-note {
+  color: var(--text-muted);
+}
+
+.big-section {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1rem;
+  max-width: 62rem;
+  padding: 0.6rem var(--big-x) 1.8rem;
+}
+
+.big-section h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1.35rem;
+}
+
+.big-section h2 svg {
+  color: var(--accent-color);
+}
+
+.big-section h2 small {
+  margin-left: 0.6rem;
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.big-about {
+  font-size: 1.12rem;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.big-genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.big-genres span {
+  padding: 0.18rem 0.75rem;
+  border-radius: var(--radius-chip);
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+}
+
+.big-meter {
+  width: 100%;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
+}
+
+.big-meter div {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-color);
+}
+
+.big-achievements {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.big-achievement {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
+}
+
+.big-achievement[data-locked] {
+  opacity: 0.68;
+}
+
+.big-achievement-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 2.6rem;
+  height: 2.6rem;
+  overflow: hidden;
+  border-radius: var(--radius-chip);
+  background: var(--bg-elevated);
+}
+
+.big-achievement-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.big-achievement-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.big-achievement-text span,
+.big-achievement small {
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.big-achievement small {
+  flex: none;
+}
+
+.big-search-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 3rem;
+  padding: 1rem var(--big-x) 0;
+}
+
+.big-query {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-height: 3.6rem;
+  margin-bottom: 1.4rem;
+  padding: 0.6rem 1.2rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  background: var(--bg-surface);
+  font-size: 1.5rem;
+}
+
+.big-query span {
+  overflow: hidden;
+  white-space: pre;
+  /* What was typed last stays in sight when it is long */
+  direction: rtl;
+  unicode-bidi: plaintext;
+  text-overflow: ellipsis;
+}
+
+.big-query span:not([data-empty])::after {
+  content: "";
+  display: inline-block;
+  width: 0.1rem;
+  height: 1.1em;
+  margin-left: 0.1rem;
+  vertical-align: text-bottom;
+  background: var(--accent-color);
+}
+
+.big-query [data-empty] {
+  font-size: 1.15rem;
+  color: var(--text-faint);
+}
+
+.big-keyboard {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.big-keyboard > div {
+  display: flex;
+  gap: 0.55rem;
+}
+
+.big-keyboard button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 3.3rem;
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  font-size: 1.3rem;
+}
+
+.big-keyboard button[data-wide] {
+  flex: 4;
+}
+
+.big-keyboard button:active {
+  background: var(--accent-color);
+  color: var(--accent-contrast);
+}
+
+.big-results {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.4rem;
+  scrollbar-width: none;
+}
+
+.big-results::-webkit-scrollbar {
+  display: none;
+}
+
+.big-result {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  flex: none;
+  padding: 0.55rem 0.8rem;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
+  text-align: left;
+}
+
+.big-result .big-cover {
+  flex: none;
+  width: 3.1rem;
+  border-radius: var(--radius-chip);
+  box-shadow: none;
+}
+
+.big-result .big-cover-blank {
+  padding: 0.2rem;
+  font-size: 0.5rem;
+}
+
+.big-result > span:last-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.big-result strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1.12rem;
+}
+
+.big-result small {
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+
+/* --------------------------------------------------------------- dialogs */
+
+.big-veil {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: rgb(0 0 0 / 0.66);
+  animation: big-fade-in var(--motion-fast) ease-out both;
+}
+
+/* Clicking beside a dialog closes it */
+.big-veil-close {
+  position: absolute;
+  inset: 0;
+}
+
+.big-dialog,
+.big-menu {
+  position: relative;
+  z-index: 1;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  animation: big-rise var(--motion-base) var(--motion-ease) both;
+}
+
+.big-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  width: min(34rem, 88vw);
+  max-height: 78vh;
+  margin: auto;
+  padding: 1.6rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.big-dialog h2,
+.big-menu h2 {
+  font-size: 1.4rem;
+}
+
+.big-dialog p {
+  color: var(--text-secondary);
+}
+
+.big-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-height: 0;
+  overflow-y: auto;
+  /* Room for the ring of the focus */
+  margin: 0 -0.45rem;
+  padding: 0.45rem;
+}
+
+.big-option,
+.big-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  flex: none;
+  min-height: 2.9rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: var(--radius-control);
+  font-size: 1.1rem;
+  text-align: left;
+}
+
+.big-option:focus,
+.big-option:hover,
+.big-menu-item:focus,
+.big-menu-item:hover {
+  background: var(--bg-elevated);
+}
+
+.big-option svg {
+  color: var(--accent-color);
+  visibility: hidden;
+}
+
+.big-option svg[data-shown] {
+  visibility: visible;
+}
+
+.big-option small {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.big-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  width: min(30rem, 80vw);
+  margin-left: auto;
+  padding: calc(var(--big-y) * 1.2) calc(var(--big-x) * 0.6);
+  overflow-y: auto;
+  border-left: 1px solid var(--border-subtle);
+  animation-name: big-from-right;
+}
+
+.big-menu h2 {
+  padding: 0 0.9rem 0.8rem;
+}
+
+.big-menu-item[aria-disabled="true"] {
+  color: var(--text-faint);
+}
+
+.big-menu-item > svg {
+  color: var(--accent-color);
+}
+
+.big-menu-item > span {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.big-menu-item small {
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.big-switch {
+  flex: none;
+  width: 2.7rem;
+  height: 1.5rem;
+  padding: 0.2rem;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background-color var(--motion-fast) ease;
+}
+
+.big-switch::before {
+  content: "";
+  display: block;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 999px;
+  background: var(--bg-primary);
+  transition: transform var(--motion-fast) ease;
+}
+
+[aria-checked="true"] > .big-switch {
+  background: var(--accent-color);
+}
+
+[aria-checked="true"] > .big-switch::before {
+  transform: translateX(1.2rem);
+}
+
+/* --------------------------------------------------------------- notices */
+
+/* Fixed colors, as in the desktop view: a notice stands out on any theme */
+.big-toast {
+  position: absolute;
+  z-index: 3;
+  top: calc(var(--big-y) + 3.4rem);
+  right: var(--big-x);
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  max-width: 36rem;
+  padding: 0.8rem 1.2rem;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: var(--radius-control);
+  background: #16181d;
+  color: #f4f5f7;
+  box-shadow: 0 0.6rem 2rem rgb(0 0 0 / 0.45);
+  animation: big-rise var(--motion-base) var(--motion-ease) both;
+}
+
+.big-toast[data-tone="error"] {
+  border-color: rgb(239 68 68 / 0.5);
+  background: #450a0a;
+  color: #fee2e2;
+}
+
+.big-toast[data-tone="success"] {
+  border-color: rgb(16 185 129 / 0.5);
+  background: #022c22;
+  color: #d1fae5;
+}
+
+.big-toast svg {
+  animation: big-turn 1s linear infinite;
+}
+
+/* ---------------------------------------------------------------- motion */
+
+@keyframes big-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes big-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes big-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-distance));
+  }
+}
+
+@keyframes big-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--motion-distance) * 3));
+  }
+}
+
+@keyframes big-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* Behind a game, and for who asked for less motion */
+.big[data-still],
+.big[data-still] * {
+  animation: none !important;
+  transition: none !important;
+}

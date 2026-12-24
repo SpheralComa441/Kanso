@@ -1,3 +1,4 @@
+import type { MessageKey } from "../i18n";
 import type {
   CustomCollection,
   DetectedGame,
@@ -274,6 +275,24 @@ export const LIBRARY_SORTS: readonly LibrarySort[] = [
   "launches",
   "achievements",
 ];
+
+/** What each of the library's own collections is called. */
+export const COLLECTION_KEYS: Record<LibraryCollection, MessageKey> = {
+  all: "collection.all",
+  favorites: "collection.favorites",
+  recent: "collection.recent",
+  notInstalled: "collection.notInstalled",
+  hidden: "collection.hidden",
+};
+
+/** What each order is called. */
+export const SORT_LABEL_KEYS: Record<LibrarySort, MessageKey> = {
+  title: "sort.title",
+  recent: "sort.recent",
+  playtime: "sort.playtime",
+  launches: "sort.launches",
+  achievements: "sort.achievements",
+};
 
 /**
  * Cross-language canonical genre alias groups so saved Smart Collections keep matching games

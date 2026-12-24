@@ -2415,7 +2415,7 @@ function withArtUrls(art: BigPictureArt): BigPictureArt {
 /**
  * The wide pictures and the logos known of `gameIds`, the most urgent first. The others are
  * looked for in the background, in that order, and arrive through {@link watchBigPictureArt}.
- * `large`: the screen is larger than Full HD, and deserves the larger pictures.
+ * `large`: the screen shows the larger pictures better than the small ones.
  */
 export async function getBigPictureArt(gameIds: string[], large: boolean): Promise<BigPictureArt[]> {
   if (isTauri()) {

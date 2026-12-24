@@ -185,7 +185,7 @@ struct Look<'a> {
     client: &'a MetadataClient,
     game: &'a DetectedGame,
     dir: &'a Path,
-    /// The screen is larger than Full HD: the larger wide picture is worth its size.
+    /// The screen shows the larger wide picture better than the small one, and it is worth its size.
     large: bool,
     entry: ArtEntry,
 }
@@ -471,7 +471,7 @@ mod tests {
         let found = client.find_big_picture_art(&portal, index.known(&portal), Some(" "), false, dir.path(), NOW);
         assert_eq!(found.hero.as_deref(), Some("steam_620-hero.webp"), "named by what it is, not by its address");
         assert_eq!(found.logo.as_deref(), Some("steam_620-logo.webp"));
-        assert!(!asked.lock().unwrap().iter().any(|path| path.contains("_2x")), "Full HD does with the small one");
+        assert!(!asked.lock().unwrap().iter().any(|path| path.contains("_2x")), "a small screen does with the small one");
         index.record(&portal.id, found).unwrap();
 
         let reread = ArtIndex::load(dir.path());

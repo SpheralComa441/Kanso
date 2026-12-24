@@ -1,0 +1,311 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { LoaderCircle } from "lucide-react";
+import "./big-picture.css";
+import { useI18n, type MessageKey } from "../../i18n";
+import { homeEntries } from "../../lib/bigPicture";
+import type { AppConfig, AppUpdateInfo, BigPictureConfig, DetectedGame, GameStatus } from "../../types/game";
+import { KansoMark } from "../KansoMark";
+import {
+  BigPictureContext,
+  useBigArt,
+  type BigPictureValue,
+  type ConfirmSpec,
+  type PickerSpec,
+} from "./bigContext";
+import { BigGameSheet } from "./BigGameSheet";
+import { BigHome } from "./BigHome";
+import { BigInputProvider, focusFirst, LAYER } from "./bigInput";
+import { BigLibrary, FIRST_LIBRARY_VIEW, type BigLibraryView } from "./BigLibrary";
+import { BigMenu } from "./BigMenu";
+import { BigConfirm, BigFooter, BigGlyph, BigPicker, BigStatus, type Hint } from "./BigParts";
+import { BigSearch } from "./BigSearch";
+
+type Page = "home" | "library";
+
+const PAGES: readonly { id: Page; label: MessageKey }[] = [
+  { id: "home", label: "big.home" },
+  { id: "library", label: "big.library" },
+];
+
+/** A game that has not opened in this long is no longer waited for. */
+const OPENING_MS = 25_000;
+/** An error leaves by itself: from the sofa nobody presses "Close". */
+const ERROR_MS = 9_000;
+
+export interface BigPictureProps {
+  config: AppConfig;
+  /** The library, the games of the emulators, the two together (hidden included), the visible ones. */
+  games: DetectedGame[];
+  emulatedGames: DetectedGame[];
+  allGames: DetectedGame[];
+  visibleGames: DetectedGame[];
+  installedOnly: boolean;
+  isScanning: boolean;
+  runningIds: ReadonlySet<string>;
+  /** The game started from here that is open now. */
+  playingId: string | null;
+  /** The game whose sheet is open. */
+  sheetGame: DetectedGame | null;
+  onOpenSheet: (gameId: string | null) => void;
+  update: AppUpdateInfo | null;
+  onOpenUpdate: () => void;
+  notice: { text: string; tone: "error" | "success" | "info" } | null;
+  onDismissNotice: () => void;
+  /** Nothing moves: the user or the theme asked for it. */
+  motionOff: boolean;
+  onLaunch: (game: DetectedGame, profileId?: string | null) => Promise<void>;
+  onToggleFavorite: (game: DetectedGame) => void;
+  onSetStatus: (game: DetectedGame, status: GameStatus | null) => void;
+  onSelectLaunchProfile: (game: DetectedGame, profileId: string | null) => void;
+  onScan: () => void;
+  onChangeSettings: (next: BigPictureConfig) => void;
+  onExit: () => void;
+  onQuit: () => void;
+}
+
+/** Whether Kanso is the window in front. */
+function useInFront(): boolean {
+  const [inFront, setInFront] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const read = () => setInFront(document.hasFocus());
+    window.addEventListener("focus", read);
+    window.addEventListener("blur", read);
+    return () => {
+      window.removeEventListener("focus", read);
+      window.removeEventListener("blur", read);
+    };
+  }, []);
+  return inFront;
+}
+
+/** The full-screen view for a controller and a TV, in place of the whole desktop view. */
+export default function BigPicture(props: BigPictureProps) {
+  const {
+    config,
+    games,
+    emulatedGames,
+    allGames,
+    visibleGames,
+    installedOnly,
+    isScanning,
+    runningIds,
+    playingId,
+    sheetGame,
+    onOpenSheet,
+    notice,
+    onDismissNotice,
+    motionOff,
+    onLaunch,
+  } = props;
+  const { t } = useI18n();
+  const [page, setPage] = useState<Page>("home");
+  const [homeId, setHomeId] = useState<string | null>(null);
+  const [libraryView, setLibraryView] = useState<BigLibraryView>({ ...FIRST_LIBRARY_VIEW, installedOnly });
+  const [isSearching, setIsSearching] = useState(false);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [picker, setPicker] = useState<PickerSpec | null>(null);
+  const [asking, setAsking] = useState<ConfirmSpec | null>(null);
+  const [opening, setOpening] = useState<DetectedGame | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const { artOf, wantArt } = useBigArt();
+  const inFront = useInFront();
+  // Behind a game nothing moves and the large pictures are let go: the PC is all for the game
+  const resting = !inFront && (playingId !== null || runningIds.size > 0);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.bigPicture = "";
+    return () => {
+      delete root.dataset.bigPicture;
+    };
+  }, []);
+
+  const entries = useMemo(() => homeEntries(visibleGames, config.home.upNext), [visibleGames, config.home.upNext]);
+
+  // The focus is never nowhere: it goes to the page when it opens, and when its games arrive
+  const hasGames = visibleGames.length > 0;
+  useEffect(() => {
+    if (document.querySelector("[role=dialog]")) return;
+    if (!document.activeElement?.closest("[data-big-tab]")) focusFirst(pageRef.current);
+  }, [page, hasGames, resting]);
+
+  /* --------------------------------------------------------- starting games */
+
+  const openingRef = useRef(opening);
+  openingRef.current = opening;
+  const play = useCallback(
+    (game: DetectedGame, profileId?: string | null) => {
+      if (!game.isInstalled) {
+        onOpenSheet(game.id);
+        return;
+      }
+      // Pressed twice while it opens: once is enough
+      if (openingRef.current?.id === game.id) return;
+      setOpening(game);
+      void onLaunch(game, profileId);
+    },
+    [onLaunch, onOpenSheet]
+  );
+  useEffect(() => {
+    if (!opening) return;
+    const timer = window.setTimeout(() => setOpening(null), OPENING_MS);
+    return () => window.clearTimeout(timer);
+  }, [opening]);
+  const failed = notice?.tone === "error";
+  useEffect(() => {
+    if (failed || playingId !== null) setOpening(null);
+  }, [failed, playingId]);
+  useEffect(() => {
+    if (!failed) return;
+    const timer = window.setTimeout(onDismissNotice, ERROR_MS);
+    return () => window.clearTimeout(timer);
+  }, [failed, notice, onDismissNotice]);
+
+  /* --------------------------------------------------------------- commands */
+
+  const value = useMemo<BigPictureValue>(
+    () => ({
+      config,
+      artOf,
+      wantArt,
+      isRunning: (gameId) => gameId === playingId || runningIds.has(gameId),
+      play,
+      install: (game) => void onLaunch(game),
+      openSheet: (game) => onOpenSheet(game.id),
+      toggleFavorite: props.onToggleFavorite,
+      setStatus: props.onSetStatus,
+      selectLaunchProfile: props.onSelectLaunchProfile,
+      pick: setPicker,
+      confirm: setAsking,
+      still: motionOff || resting,
+    }),
+    [
+      config,
+      artOf,
+      wantArt,
+      playingId,
+      runningIds,
+      play,
+      onLaunch,
+      onOpenSheet,
+      props.onToggleFavorite,
+      props.onSetStatus,
+      props.onSelectLaunchProfile,
+      motionOff,
+      resting,
+    ]
+  );
+
+  const turnPage = (delta: -1 | 1) => {
+    const at = PAGES.findIndex((one) => one.id === page);
+    const next = PAGES[(at + delta + PAGES.length) % PAGES.length];
+    // The focus follows the page, also from the names at the top
+    (document.activeElement as HTMLElement | null)?.blur();
+    setPage(next.id);
+  };
+
+  const hints: Hint[] =
+    page === "home"
+      ? [
+          { name: "confirm", label: t("big.play") },
+          { name: "details", label: t("big.details") },
+          { name: "search", label: t("common.search") },
+          { name: "menu", label: t("big.menu") },
+        ]
+      : [
+          { name: "confirm", label: t("big.details") },
+          { name: "jump", label: t("big.hintJump") },
+          { name: "search", label: t("common.search") },
+          { name: "menu", label: t("big.menu") },
+        ];
+
+  return (
+    <BigPictureContext.Provider value={value}>
+      <BigInputProvider
+        pageCommands={(command) => {
+          if (command.type === "page") turnPage(command.delta);
+          else if (command.type === "search") setIsSearching(true);
+          else if (command.type === "menu" || (command.type === "back" && page === "home")) setIsMenuOpen(true);
+          else if (command.type === "back") setPage("home");
+          else return false;
+          return true;
+        }}
+      >
+        <div className="big" data-page={page} data-resting={resting ? "" : undefined} data-still={value.still ? "" : undefined}>
+          <div data-big-layer={LAYER.page} className="big-page">
+            <header className="big-top">
+              <KansoMark className="big-mark" />
+              <nav>
+                <BigGlyph name="before" />
+                {PAGES.map((one) => (
+                  <button
+                    key={one.id}
+                    type="button"
+                    data-big-tab=""
+                    aria-current={one.id === page ? "page" : undefined}
+                    onClick={() => setPage(one.id)}
+                  >
+                    {t(one.label)}
+                  </button>
+                ))}
+                <BigGlyph name="after" />
+              </nav>
+              <BigStatus />
+            </header>
+            <div ref={pageRef} className="big-main">
+              {resting ? (
+                <p className="big-empty">{t("big.resting")}</p>
+              ) : page === "home" ? (
+                <BigHome entries={entries} selectedId={homeId} onSelect={setHomeId} />
+              ) : (
+                <BigLibrary
+                  games={games}
+                  emulatedGames={emulatedGames}
+                  allGames={allGames}
+                  view={libraryView}
+                  onChange={(patch) => setLibraryView((view) => ({ ...view, ...patch }))}
+                />
+              )}
+            </div>
+            <BigFooter hints={hints} />
+          </div>
+
+          {isSearching && !resting && <BigSearch games={visibleGames} onClose={() => setIsSearching(false)} />}
+          {sheetGame && !resting && (
+            <BigGameSheet key={sheetGame.id} game={sheetGame} onClose={() => onOpenSheet(null)} />
+          )}
+          {isMenuOpen && (
+            <BigMenu
+              update={props.update}
+              isScanning={isScanning}
+              onScan={() => {
+                setIsMenuOpen(false);
+                props.onScan();
+              }}
+              onOpenUpdate={props.onOpenUpdate}
+              onExit={props.onExit}
+              onQuit={props.onQuit}
+              onChange={(patch) => props.onChangeSettings({ ...config.bigPicture, ...patch })}
+              onClose={() => setIsMenuOpen(false)}
+            />
+          )}
+          {picker && <BigPicker spec={picker} onClose={() => setPicker(null)} />}
+          {asking && <BigConfirm spec={asking} onClose={() => setAsking(null)} />}
+
+          {notice ? (
+            <div className="big-toast" role={failed ? "alert" : "status"} data-tone={notice.tone} onClick={onDismissNotice}>
+              {notice.text}
+            </div>
+          ) : (
+            (opening || isScanning) && (
+              <div className="big-toast" role="status">
+                <LoaderCircle aria-hidden="true" />
+                {opening ? t("big.opening", { title: opening.title }) : t("header.scanning")}
+              </div>
+            )
+          )}
+        </div>
+      </BigInputProvider>
+    </BigPictureContext.Provider>
+  );
+}

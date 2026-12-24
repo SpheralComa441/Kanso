@@ -1,0 +1,125 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useI18n } from "../../i18n";
+import { getBigPictureArt, resolveCoverUrl, watchBigPictureArt } from "../../lib/backend";
+import { platformLabel, sourceOf } from "../../lib/platforms";
+import type { AppConfig, BigPictureArt, DetectedGame, GameStatus } from "../../types/game";
+
+/** What a dialog with a list asks and what it offers. */
+export interface PickerOption {
+  id: string;
+  label: string;
+  /** Something about it on the right: how many games, a state. */
+  note?: string;
+  chosen?: boolean;
+}
+
+export interface PickerSpec {
+  title: string;
+  options: PickerOption[];
+  onPick: (id: string) => void;
+}
+
+export interface ConfirmSpec {
+  title: string;
+  text?: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}
+
+/** What every part of Big Picture can read and do. */
+export interface BigPictureValue {
+  config: AppConfig;
+  /** The wide picture and the logo of a game, as far as they are known. */
+  artOf: (gameId: string) => BigPictureArt | null;
+  /** Looks for the pictures of these games, the most urgent first. */
+  wantArt: (gameIds: string[]) => void;
+  isRunning: (gameId: string) => boolean;
+  /** Starts a game, or opens its sheet when there is nothing to start. */
+  play: (game: DetectedGame, profileId?: string | null) => void;
+  install: (game: DetectedGame) => void;
+  openSheet: (game: DetectedGame) => void;
+  toggleFavorite: (game: DetectedGame) => void;
+  setStatus: (game: DetectedGame, status: GameStatus | null) => void;
+  selectLaunchProfile: (game: DetectedGame, profileId: string | null) => void;
+  pick: (spec: PickerSpec) => void;
+  confirm: (spec: ConfirmSpec) => void;
+  /** Nothing moves: the user asked for it, or a game is in front. */
+  still: boolean;
+}
+
+export const BigPictureContext = createContext<BigPictureValue | null>(null);
+
+export function useBigPicture(): BigPictureValue {
+  const value = useContext(BigPictureContext);
+  if (!value) throw new Error("useBigPicture outside Big Picture");
+  return value;
+}
+
+/** From this height in real pixels up, the smaller wide pictures (620 lines) look soft. */
+const LARGE_ART_FROM = 1000;
+
+/** The pictures found so far, and the way to ask for more. Each game is asked for once. */
+export function useBigArt(): Pick<BigPictureValue, "artOf" | "wantArt"> {
+  const [art, setArt] = useState<ReadonlyMap<string, BigPictureArt>>(new Map());
+  const asked = useRef(new Set<string>());
+  const add = useCallback((found: BigPictureArt[]) => {
+    if (found.length > 0) setArt((known) => new Map([...known, ...found.map((one) => [one.gameId, one] as const)]));
+  }, []);
+
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let gone = false;
+    watchBigPictureArt((one) => add([one]))
+      .then((stopWatching) => {
+        if (gone) stopWatching();
+        else stop = stopWatching;
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, [add]);
+
+  const wantArt = useCallback(
+    (gameIds: string[]) => {
+      const missing = gameIds.filter((id) => !asked.current.has(id));
+      if (missing.length === 0) return;
+      missing.forEach((id) => asked.current.add(id));
+      const large = window.screen.height * window.devicePixelRatio > LARGE_ART_FROM;
+      getBigPictureArt(missing, large)
+        .then(add)
+        // Without them the cover stands in; the next time they are wanted they are asked for again
+        .catch(() => missing.forEach((id) => asked.current.delete(id)));
+    },
+    [add]
+  );
+  const artOf = useCallback((gameId: string) => art.get(gameId) ?? null, [art]);
+  return useMemo(() => ({ artOf, wantArt }), [artOf, wantArt]);
+}
+
+export function coverOf(game: DetectedGame): string | null {
+  return resolveCoverUrl(game.coverPath, game.updatedAt);
+}
+
+/** The line about a game: where it is from, how long and when it was played, what was unlocked. */
+export function useFacts(): (game: DetectedGame) => string[] {
+  const { t, duration, relativePast, number } = useI18n();
+  return (game) => {
+    const facts = [platformLabel(sourceOf(game), t)];
+    const minutes = game.playtimeMinutes ?? 0;
+    // From ten hours up the minutes say nothing from the sofa
+    if (minutes > 0) facts.push(duration(minutes >= 600 ? Math.round(minutes / 60) * 60 : minutes));
+    if (game.lastPlayedAt) facts.push(t("big.played", { when: relativePast(game.lastPlayedAt) }));
+    if ((game.achievementsTotal ?? 0) > 0) {
+      facts.push(
+        t("big.achievements", {
+          unlocked: number(game.achievementsUnlocked ?? 0),
+          total: number(game.achievementsTotal ?? 0),
+        })
+      );
+    }
+    if (!game.isInstalled) facts.push(t("game.notInstalled"));
+    return facts;
+  };
+}
