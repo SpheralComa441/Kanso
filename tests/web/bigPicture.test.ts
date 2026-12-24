@@ -31,6 +31,7 @@ describe("commands", () => {
       [{ type: "press", button: "a", pad: 0 }, key("Enter")],
       [{ type: "press", button: "b", pad: 0 }, key("Escape")],
       [{ type: "press", button: "menu", pad: 0 }, key("KeyM", "m")],
+      [{ type: "press", button: "view", pad: 0 }, key("KeyR", "r")],
       [{ type: "press", button: "rb", pad: 0 }, key("KeyE", "e")],
       [{ type: "press", button: "lt", pad: 0 }, key("PageUp")],
       [{ type: "direction", direction: "left", repeat: false, pad: 0 }, key("ArrowLeft")],
@@ -65,9 +66,9 @@ describe("commands", () => {
     assert.equal(commandOfKey(key("Space", " ", { repeat: true })), null);
   });
 
-  it("has nothing for a button held, nor for one without a use", () => {
+  it("has nothing for a button held", () => {
     assert.equal(commandOfPad({ type: "hold", button: "menu", pad: 0 }), null);
-    assert.equal(commandOfPad({ type: "press", button: "view", pad: 0 }), null);
+    assert.equal(commandOfPad({ type: "hold", button: "view", pad: 0 }), null);
   });
 });
 

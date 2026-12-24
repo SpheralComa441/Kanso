@@ -30,8 +30,13 @@ interface BigGrid {
   focusedAt: () => number | null;
   /** Selects an item, with its row in the middle of the page. */
   goTo: (index: number, smooth: boolean) => void;
-  /** Moves in the grid, into it and out of it; `false` when the move is not about the grid. */
+  /**
+   * Moves in the grid, into it and out of it, Back from the controls included; `false` when the
+   * command is not about the grid.
+   */
   move: (command: BigCommand) => boolean;
+  /** From the grid to the controls over it, leaving the list where it is, and back. */
+  toggleAbove: () => void;
 }
 
 const columnsOf = (grid: HTMLElement) => getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length;
@@ -86,22 +91,37 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     return cell && containerRef.current?.contains(cell) ? Number(cell.dataset.index) : null;
   };
 
+  /** The control over the grid that had the focus last. */
+  const lastAbove = useRef<HTMLElement | null>(null);
+  const isAbove = () => document.activeElement?.closest(above) != null;
+  const focusAbove = () => {
+    const last = lastAbove.current?.isConnected && lastAbove.current.closest(above) ? lastAbove.current : null;
+    // The one in use, where there is one: the tab of a store
+    const marked = document.querySelector<HTMLElement>(`${above} [data-big-up]`);
+    return focusBig(marked ?? last ?? document.querySelector<HTMLElement>(`${above} button`));
+  };
+  const backToGrid = () => {
+    if (!isAbove() || ids.length === 0) return false;
+    lastAbove.current = document.activeElement as HTMLElement;
+    goTo(selectedAt, true);
+    return true;
+  };
+  const toggleAbove = () => {
+    if (!backToGrid()) focusAbove();
+  };
+
   const move = (command: BigCommand) => {
     const grid = containerRef.current;
+    if (command.type === "back") return backToGrid();
     if (command.type !== "move" || !grid) return false;
     const at = focusedAt();
     if (at === null) {
       // From the controls down to the item that was selected, not to the one below the button
-      if (command.direction !== "down" || !document.activeElement?.closest(above) || ids.length === 0) return false;
-      goTo(selectedAt, true);
-      return true;
+      return command.direction === "down" && backToGrid();
     }
     const next = stepInGrid(at, ids.length, columnsOf(grid), command.direction);
     if (next !== null) goTo(next, true);
-    else if (command.direction === "up") {
-      const marked = document.querySelector<HTMLElement>(`${above} [data-big-up]`);
-      return focusBig(marked ?? document.querySelector<HTMLElement>(`${above} button`));
-    }
+    else if (command.direction === "up") return focusAbove();
     else if (command.direction === "down" && below) focusBig(document.querySelector<HTMLElement>(below));
     return true;
   };
@@ -127,5 +147,5 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids, listKey]);
 
-  return { containerRef, start, end, style, selectedAt, focusedAt, goTo, move };
+  return { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove };
 }

@@ -724,8 +724,10 @@
   position: relative;
   z-index: 1;
   display: flex;
+  /* A second line only where one is not enough: long words, in large text */
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 1.6rem;
+  gap: 0.5rem 1.6rem;
   min-height: 1.8rem;
   padding: 1rem var(--big-x) 0;
   color: var(--text-secondary);
@@ -735,6 +737,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
+  white-space: nowrap;
 }
 
 .big-footer button:hover {
@@ -761,6 +764,11 @@
 .big-glyph[data-round] {
   padding: 0;
   border-radius: 999px;
+}
+
+.big-glyph svg {
+  width: 0.95rem;
+  height: 0.95rem;
 }
 
 /* ----------------------------------------------------- sheet and search */

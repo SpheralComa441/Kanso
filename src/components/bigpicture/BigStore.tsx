@@ -179,7 +179,7 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
 
   const searchTab: StoreTab | undefined = listTab ? undefined : tabs.find(([name]) => name !== "picks" && name !== "liked")?.[0];
   const canSearch = listTab || searchTab !== undefined;
-  const { containerRef, start, end, style, selectedAt, focusedAt, goTo, move } = useBigGrid({
+  const { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove } = useBigGrid({
     ids,
     selectedId,
     onSelect: setSelectedId,
@@ -238,6 +238,10 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
     if (command.type === "details") {
       const at = focusedAt();
       if (at !== null && items[at]) like(items[at]);
+      return true;
+    }
+    if (command.type === "filters") {
+      toggleAbove();
       return true;
     }
     return move(command);

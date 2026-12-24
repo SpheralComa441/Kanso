@@ -295,10 +295,16 @@ export default function BigPicture(props: BigPictureProps) {
   ];
   const hints: Record<Page, Hint[]> = {
     home: [{ name: "confirm", label: t("big.play") }, { name: "details", label: t("big.details") }, ...everywhere],
-    library: [{ name: "confirm", label: t("big.details") }, { name: "jump", label: t("big.hintJump") }, ...everywhere],
+    library: [
+      { name: "confirm", label: t("big.details") },
+      { name: "details", label: t("big.filters") },
+      { name: "jump", label: t("big.hintJump") },
+      ...everywhere,
+    ],
     store: [
       { name: "confirm", label: t("big.details") },
       { name: "details", label: t("big.like") },
+      { name: "filters", label: t("big.filters") },
       { name: "jump", label: t("big.hintStore") },
       ...everywhere,
     ],

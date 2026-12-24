@@ -88,7 +88,7 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
   }, [pool, view.platform, view.genre, view.sort, lang]);
 
   const ids = useMemo(() => shown.map((game) => game.id), [shown]);
-  const { containerRef, start, end, style, selectedAt, focusedAt, goTo, move } = useBigGrid({
+  const { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove } = useBigGrid({
     ids,
     selectedId: view.selectedId,
     onSelect: (selectedId) => onChange({ selectedId }),
@@ -110,8 +110,9 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
       );
       return true;
     }
-    if (command.type === "details" && at !== null && shown[at]) {
-      openSheet(shown[at]);
+    // The details of a game are what A opens already
+    if (command.type === "filters" || command.type === "details") {
+      toggleAbove();
       return true;
     }
     return move(command);

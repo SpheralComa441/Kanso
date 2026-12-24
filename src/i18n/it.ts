@@ -1091,6 +1091,7 @@ export const it = {
   "big.library": "Libreria",
   "big.play": "Gioca",
   "big.details": "Dettagli",
+  "big.filters": "Filtri",
   "big.played": "giocato {when}",
   "big.achievements": "{unlocked}/{total} obiettivi",
   "big.empty": "Nessun gioco nella libreria. Premi il tasto del menu e scegli «Cerca nuovi giochi».",
