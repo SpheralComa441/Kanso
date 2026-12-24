@@ -195,7 +195,8 @@
 
 .big-title {
   max-width: 46vw;
-  font-size: 3.4rem;
+  /* Large as it is, it does not follow the text size up: the room is for what is small */
+  font-size: min(3.4rem, 7.2vh);
   line-height: 1.06;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -207,7 +208,7 @@
 .big-title[data-logo] {
   display: flex;
   flex: 0 1 10rem;
-  min-height: 4rem;
+  min-height: 0;
   width: 24rem;
   align-items: flex-end;
   overflow: visible;
@@ -316,7 +317,8 @@
 .big-card {
   position: relative;
   flex: none;
-  width: 7.4rem;
+  /* A picture, not a text: with large letters it leaves them its room */
+  width: min(7.4rem, 16vh);
   border-radius: var(--card-radius);
   transition: transform var(--motion-base) var(--motion-ease), opacity var(--motion-base) ease;
   opacity: 0.72;
@@ -372,6 +374,7 @@
 
 .big-filters {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.7rem;
   padding: 1.5rem var(--big-x) 0.3rem;
@@ -382,6 +385,7 @@
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
+  max-width: 18rem;
   padding: 0.42rem 0.95rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
