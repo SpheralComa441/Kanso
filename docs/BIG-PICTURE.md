@@ -31,7 +31,7 @@ the size and place it had.
 | Controller | Keyboard | What it does |
 |---|---|---|
 | Left stick, directional pad | Arrows | Move |
-| A | Enter | Choose, play |
+| A | Enter, Space | Choose, play |
 | B | Esc | Back |
 | X | F, `Ctrl+K` | Search |
 | Y | I | Details of a game; in the Store, *Like* |
@@ -87,6 +87,9 @@ kept in the folder `art` of Kanso's data; what each request carries is in
 
 ## If the controller does something odd
 
-- **Every press counts twice, or moves the mouse**: Steam can turn a controller into a mouse and
-  a keyboard on the desktop. Switch that off in Steam's controller settings, or quit Steam.
+- **It moves the mouse, or a press does something else as well**: on the desktop, Steam can turn
+  a controller into a mouse and a keyboard. In Big Picture, Kanso ignores the keys and the clicks
+  that arrive together with a press of the controller, whichever they are; the desktop view does
+  not. To switch it off in Steam: *Settings → Controller → Desktop Layout → Edit → Disable Steam
+  Input*, or quit Steam.
 - **Nothing happens**: Kanso listens only while its window is the one in front. Click it once.

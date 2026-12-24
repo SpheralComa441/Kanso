@@ -58,6 +58,7 @@ const NAMED_KEYS: Record<string, BigCommand> = {
   ArrowLeft: { type: "move", direction: "left", repeat: false },
   ArrowRight: { type: "move", direction: "right", repeat: false },
   Enter: { type: "confirm" },
+  " ": { type: "confirm" },
   Escape: { type: "back" },
   ContextMenu: { type: "menu" },
   PageUp: { type: "jump", delta: -1 },
