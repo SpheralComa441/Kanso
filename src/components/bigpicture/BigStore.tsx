@@ -1,0 +1,479 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ArrowDownWideNarrow, BadgePercent, ExternalLink, EyeOff, Heart, LoaderCircle, RotateCw, Tag, X } from "lucide-react";
+import { useI18n } from "../../i18n";
+import { storeLabel } from "../../lib/deals";
+import { DEAL_SORTS, MAX_PRICES, MIN_DISCOUNTS, useDeals, useDealWords } from "../../lib/useDeals";
+import type { Deal, DealSort, DetectedGame, LikedDeal, StoreConfig, StoreTab, ThemeStore } from "../../types/game";
+import { useBigPicture } from "./bigContext";
+import { useBigGrid } from "./bigGrid";
+import { BigLayer, focusBig, LAYER, useBigCommands } from "./bigInput";
+import { BigFilter } from "./BigParts";
+import { BigTyping } from "./BigSearch";
+
+const MAX_RESULTS = 40;
+const ANY = "";
+
+interface BigStoreProps {
+  /** The games that are not hidden, for what the user plays. */
+  games: DetectedGame[];
+  ownedSteamAppIds: ReadonlySet<string>;
+  /** How the active theme arranges the Store: here, its tabs. */
+  theme: ThemeStore;
+  onChangeStore: (next: StoreConfig) => void;
+  onError: (message: string) => void;
+}
+
+/** A place of the grid: a deal, or one the user liked that the stores no longer list. */
+interface StoreItem {
+  id: string;
+  deal: Deal | null;
+  entry: Pick<LikedDeal, "store" | "title" | "url">;
+  /** Something to say about it that is not in the deal. */
+  note?: string;
+}
+
+const itemOf = (deal: Deal, note?: string): StoreItem => ({ id: deal.id, deal, entry: deal, note });
+
+function DealPicture({ item, children }: { item: StoreItem; children?: React.ReactNode }) {
+  const url = item.deal?.imageUrl ?? null;
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <span className="big-deal-art">
+      {url && failed !== url ? (
+        <img src={url} alt="" draggable={false} onError={() => setFailed(url)} />
+      ) : (
+        <span className="big-cover-blank">{item.entry.title}</span>
+      )}
+      {children}
+    </span>
+  );
+}
+
+function DealPrice({ deal }: { deal: Deal }) {
+  const { t, money } = useI18n();
+  if (deal.upcoming) {
+    return <span className="big-price">{deal.originalPrice !== null && money(deal.originalPrice, deal.currency)}</span>;
+  }
+  return (
+    <span className="big-price">
+      {deal.originalPrice !== null && deal.originalPrice > deal.finalPrice && (
+        <s>{money(deal.originalPrice, deal.currency)}</s>
+      )}
+      <strong>{deal.finalPrice === 0 ? t("deals.free") : money(deal.finalPrice, deal.currency)}</strong>
+    </span>
+  );
+}
+
+/** On the picture of a tile, which has no room for every date: only what cannot wait. */
+function DealEnding({ deal }: { deal: Deal }) {
+  const { endsSoon, timing } = useDealWords(deal);
+  return endsSoon || deal.upcoming ? timing && <span className="big-ending">{timing}</span> : null;
+}
+
+function DealDiscount({ deal }: { deal: Deal }) {
+  const { t } = useI18n();
+  if (deal.upcoming) return null;
+  return <span className="big-discount">{deal.finalPrice === 0 ? t("deals.free") : `-${deal.discountPercent}%`}</span>;
+}
+
+/** Who sells it and until when. */
+function DealWhere({ deal }: { deal: Deal }) {
+  const { store, endsSoon, timing } = useDealWords(deal);
+  return (
+    <>
+      {store}
+      {timing && <span data-soon={endsSoon ? "" : undefined}>{timing}</span>}
+    </>
+  );
+}
+
+/** A deal up close: what it is, what it costs, and the way to the store's page. */
+function BigDeal({ item, owned, liked, onOpen, onToggleLike, onHide, onClose }: {
+  item: StoreItem;
+  owned: boolean;
+  liked: boolean;
+  onOpen: () => void;
+  onToggleLike: () => void;
+  onHide: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const { deal, entry } = item;
+  useBigCommands(LAYER.sheet, (command) => {
+    if (command.type === "back") onClose();
+    else if (command.type === "details") onToggleLike();
+    else return false;
+    return true;
+  });
+  return (
+    <BigLayer layer={LAYER.sheet} label={entry.title} className="big-veil">
+      <div className="big-dialog big-deal-sheet">
+        <DealPicture item={item}>{deal && <DealDiscount deal={deal} />}</DealPicture>
+        <div className="big-deal-head">
+          <h2>{entry.title}</h2>
+          {deal && <DealPrice deal={deal} />}
+        </div>
+        <p className="big-deal-where">
+          {deal ? <DealWhere deal={deal} /> : storeLabel(entry.store, t)}
+          {item.note && <span>{item.note}</span>}
+          {owned && <span>{t("deals.owned")}</span>}
+        </p>
+        {deal && deal.genres.length > 0 && (
+          <div className="big-genres">
+            {deal.genres.slice(0, 5).map((genre) => (
+              <span key={genre}>{genre}</span>
+            ))}
+          </div>
+        )}
+        <p className="big-note">{t("big.browserNote")}</p>
+        <div className="big-actions">
+          <button type="button" className="big-button" data-primary="" data-big-first="" onClick={onOpen}>
+            <ExternalLink aria-hidden="true" />
+            <span>{t("big.openIn", { store: deal?.seller ?? storeLabel(entry.store, t) })}</span>
+          </button>
+          <button type="button" className="big-button" aria-pressed={liked} onClick={onToggleLike}>
+            <Heart aria-hidden="true" className={liked ? "fill-current" : ""} />
+            <span>{t("big.like")}</span>
+          </button>
+          {deal && (
+            <button type="button" className="big-button" onClick={onHide}>
+              <EyeOff aria-hidden="true" />
+              <span>{t("big.hide")}</span>
+            </button>
+          )}
+        </div>
+      </div>
+      <button type="button" tabIndex={-1} aria-hidden="true" className="big-veil-close" onClick={onClose} />
+    </BigLayer>
+  );
+}
+
+/**
+ * The Store seen from the sofa: the same deals, tabs and choices as the page of the desktop
+ * (both are lib/useDeals.ts), in a grid. A deal is bought in the browser, where the controller
+ * does not reach: the sheet of a deal says so before opening it.
+ */
+export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onError }: BigStoreProps) {
+  const { t, number } = useI18n();
+  const { config, pick, overlay } = useBigPicture();
+  const store = config.store;
+  const deals = useDeals({ games, ownedSteamAppIds, store, onChangeStore, theme, onError });
+  const { tabs, tab, listTab, ordered, picks, likedNow, likedIds, narrowed } = deals;
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<StoreItem | null>(null);
+  const [isSearching, setIsSearching] = useState(false);
+
+  const items: StoreItem[] =
+    tab === "picks"
+      ? [...picks.alike.map((deal) => itemOf(deal)), ...picks.different.map((deal) => itemOf(deal, t("store.picksDifferent")))]
+      : tab === "liked"
+        ? likedNow.map(({ entry, deal, state }) =>
+            deal
+              ? itemOf(deal)
+              : { id: entry.id, deal, entry, note: t(state === "gone" ? "store.likedGone" : "store.likedUnknown") }
+          )
+        : ordered.map((deal) => itemOf(deal));
+  const idsKey = items.map((item) => item.id).join("\n");
+  const ids = useMemo(() => (idsKey === "" ? [] : idsKey.split("\n")), [idsKey]);
+
+  const searchTab: StoreTab | undefined = listTab ? undefined : tabs.find(([name]) => name !== "picks" && name !== "liked")?.[0];
+  const canSearch = listTab || searchTab !== undefined;
+  const { containerRef, start, end, style, selectedAt, focusedAt, goTo, move } = useBigGrid({
+    ids,
+    selectedId,
+    onSelect: setSelectedId,
+    listKey: [tab, deals.sort, deals.minDiscount, deals.maxPrice, deals.searched].join("|"),
+    above: listTab ? ".big-filters" : ".big-tabs",
+    below: ".big-more button",
+  });
+
+  /**
+   * Nobody chose where the focus is: it waits on the tab while the deals arrive, and goes to
+   * the first of them when they do.
+   */
+  const waiting = useRef(true);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (document.querySelector("[role=dialog]") || at?.closest("[data-big-tab]")) return;
+    if (ids.length > 0) {
+      if (waiting.current) goTo(selectedAt, false);
+      waiting.current = false;
+    } else if (at === document.body || waiting.current) {
+      waiting.current = true;
+      focusBig(document.querySelector<HTMLElement>(".big-tabs [aria-selected=true]"));
+    }
+    // Only when the list becomes another one: not at every step in it
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids, tab]);
+
+  const showTab = (name: StoreTab) => {
+    setSelectedId(null);
+    deals.setTab(name);
+  };
+  const turnTab = (delta: -1 | 1) => {
+    if (tabs.length < 2) return;
+    const at = tabs.findIndex(([name]) => name === tab);
+    const [next] = tabs[(at + delta + tabs.length) % tabs.length];
+    const onTabs = document.activeElement?.closest(".big-tabs");
+    // From the tabs the focus goes with them, from the grid to the first deal of the new list
+    if (onTabs) focusBig(document.getElementById(`big-store-${next}`));
+    else (document.activeElement as HTMLElement | null)?.blur();
+    showTab(next);
+  };
+  const like = (item: StoreItem) => (item.deal ? deals.toggleLike(item.deal) : deals.forgetLiked(item.id));
+
+  useBigCommands(LAYER.page, (command) => {
+    waiting.current = false;
+    if (command.type === "jump") {
+      turnTab(command.delta);
+      return true;
+    }
+    if (command.type === "search" && canSearch) {
+      // The liked ones and the suggestions are not searched: the lists of the stores are
+      if (searchTab) showTab(searchTab);
+      setIsSearching(true);
+      return true;
+    }
+    if (command.type === "details") {
+      const at = focusedAt();
+      if (at !== null && items[at]) like(items[at]);
+      return true;
+    }
+    return move(command);
+  });
+
+  const pickNumber = (title: string, any: string, values: number[], chosen: number | null, label: (value: number) => string, onPick: (value: number | null) => void) =>
+    pick({
+      title,
+      options: [
+        { id: ANY, label: any, chosen: chosen === null },
+        ...values.map((value) => ({ id: String(value), label: label(value), chosen: chosen === value })),
+      ],
+      onPick: (id) => {
+        setSelectedId(null);
+        onPick(id === ANY ? null : Number(id));
+      },
+    });
+  const discountLabel = (percent: number) => t("store.discountAtLeast", { percent });
+  const priceLabel = (price: number) => t("store.priceUpTo", { price: deals.priceLimit(price) });
+  const sortLabel = t(DEAL_SORTS.find(([name]) => name === deals.sort)?.[1] ?? "store.sortFeatured");
+
+  const isLoading = listTab ? deals.tabLoading : deals.isLoading;
+  const emptyText =
+    tab === "liked"
+      ? t("store.likedEmpty")
+      : deals.shownStores.length === 0 || tab === null
+        ? t("big.noStores")
+        : isLoading
+          ? t("deals.loading")
+          : tab === "picks"
+            ? t("store.picksEmpty")
+            : t(deals.tabFailed || deals.offline ? "deals.offline" : narrowed ? "store.noMatches" : "deals.empty");
+  const isWaiting = isLoading && tab !== "liked";
+  // What is typed is asked a moment later: until then what was found before stays
+  const results = deals.typed.trim() && deals.searched.trim() ? ordered.slice(0, MAX_RESULTS) : [];
+
+  return (
+    <section className="big-store">
+      {tabs.length > 0 && (
+        <div className="big-tabs scroll-area" role="tablist" aria-label={t("store.tabs")}>
+          {tabs.map(([name, label, count]) => (
+            <button
+              key={name}
+              id={`big-store-${name}`}
+              type="button"
+              role="tab"
+              aria-selected={tab === name}
+              data-big-up={tab === name ? "" : undefined}
+              onClick={() => showTab(name)}
+            >
+              {name === "liked" && <Heart aria-hidden="true" />}
+              <span>{label}</span>
+              <small>{count}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      {listTab && (
+        <div className="big-filters">
+          {deals.searched.trim() !== "" && (
+            <button
+              type="button"
+              className="big-filter"
+              data-set=""
+              aria-label={`${t("store.clearSearch")}: ${deals.searched}`}
+              onClick={deals.clearSearch}
+            >
+              <X aria-hidden="true" />
+              <span>{deals.searched}</span>
+            </button>
+          )}
+          <BigFilter
+            icon={<BadgePercent aria-hidden="true" />}
+            label={t("store.minDiscount")}
+            value={deals.minDiscount === null ? t("store.anyDiscount") : discountLabel(deals.minDiscount)}
+            isSet={deals.minDiscount !== null}
+            onClick={() =>
+              pickNumber(t("store.minDiscount"), t("store.anyDiscount"), MIN_DISCOUNTS, deals.minDiscount, discountLabel, deals.setMinDiscount)
+            }
+          />
+          <BigFilter
+            icon={<Tag aria-hidden="true" />}
+            label={t("store.maxPrice")}
+            value={deals.maxPrice === null ? t("store.anyPrice") : priceLabel(deals.maxPrice)}
+            isSet={deals.maxPrice !== null}
+            onClick={() =>
+              pickNumber(t("store.maxPrice"), t("store.anyPrice"), MAX_PRICES, deals.maxPrice, priceLabel, deals.setMaxPrice)
+            }
+          />
+          <BigFilter
+            icon={<ArrowDownWideNarrow aria-hidden="true" />}
+            label={t("store.sort")}
+            value={sortLabel}
+            isSet={false}
+            onClick={() =>
+              pick({
+                title: t("store.sort"),
+                options: DEAL_SORTS.map(([name, label]) => ({ id: name, label: t(label), chosen: deals.sort === name })),
+                onPick: (id) => {
+                  setSelectedId(null);
+                  deals.setSort(id as DealSort);
+                },
+              })
+            }
+          />
+          {deals.failedStores.length > 0 && (
+            <button type="button" className="big-filter" data-warning="" onClick={deals.retryFailed}>
+              <RotateCw aria-hidden="true" />
+              <span>
+                {t("store.retry")}: {deals.failedStores.map((name) => storeLabel(name, t)).join(", ")}
+              </span>
+            </button>
+          )}
+          {ordered.length > 0 && (
+            <p className="big-count">
+              {t("store.shownOf", { shown: number(ordered.length), total: deals.countLabel(deals.tabCount) })}
+            </p>
+          )}
+        </div>
+      )}
+      <div className="big-scroll scroll-area">
+        {items.length === 0 && (
+          <p className="big-empty">
+            {isWaiting && <LoaderCircle aria-hidden="true" className="big-spinner" />}
+            {emptyText}
+          </p>
+        )}
+        <div ref={containerRef} className="big-grid big-deals" style={style}>
+          {items.slice(start, end).map((item, offset) => {
+            const index = start + offset;
+            const { deal, entry } = item;
+            const owned = deal?.steamAppid != null && ownedSteamAppIds.has(deal.steamAppid);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className="big-cell"
+                data-index={index}
+                data-big-first={index === selectedAt ? "" : undefined}
+                aria-label={entry.title}
+                onFocus={() => setSelectedId(item.id)}
+                onClick={() => setOpened(item)}
+              >
+                <DealPicture item={item}>
+                  {deal && <DealDiscount deal={deal} />}
+                  {likedIds.has(item.id) && (
+                    <span className="big-liked">
+                      <Heart role="img" aria-label={t("store.liked")} className="favorite-on-cover" />
+                    </span>
+                  )}
+                  {owned && <span className="big-owned">{t("deals.owned")}</span>}
+                  {deal && <DealEnding deal={deal} />}
+                </DealPicture>
+                <span className="big-cell-title">{entry.title}</span>
+                <span className="big-deal-line">
+                  <span className="big-deal-where">
+                    {item.note ?? deal?.seller ?? storeLabel(entry.store, t)}
+                  </span>
+                  {deal && <DealPrice deal={deal} />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {listTab && (
+          <div className="big-more">
+            <div ref={deals.setListEnd} aria-hidden="true" />
+            {deals.loadingMore && <p role="status">{t("store.loadingMore")}</p>}
+            {!deals.loadingMore && deals.stalled && (
+              <button type="button" className="big-button" onClick={deals.loadMore}>
+                {t("store.loadMore")}
+              </button>
+            )}
+            {deals.capped && <p>{t("store.refine")}</p>}
+          </div>
+        )}
+      </div>
+
+      {overlay &&
+        createPortal(
+          <>
+            {isSearching && (
+              <BigTyping
+                label={t("store.search")}
+                hint={t("store.search")}
+                query={deals.typed}
+                onChange={deals.setTyped}
+                onClose={() => {
+                  // Leaving means it: what was typed last is not waited for
+                  deals.searchNow();
+                  setIsSearching(false);
+                }}
+              >
+                {deals.typed.trim() !== "" && results.length === 0 && (
+                  <p className="big-empty">
+                    {deals.tabLoading || deals.typed !== deals.searched ? t("deals.loading") : emptyText}
+                  </p>
+                )}
+                {results.map((deal) => (
+                  <button key={deal.id} type="button" className="big-result" onClick={() => setOpened(itemOf(deal))}>
+                    <DealPicture item={itemOf(deal)} />
+                    <span>
+                      <strong>{deal.title}</strong>
+                      <small className="big-deal-where">
+                        <DealWhere deal={deal} />
+                      </small>
+                    </span>
+                    <DealPrice deal={deal} />
+                  </button>
+                ))}
+              </BigTyping>
+            )}
+            {opened && (
+              <BigDeal
+                item={opened}
+                owned={opened.deal?.steamAppid != null && ownedSteamAppIds.has(opened.deal.steamAppid)}
+                liked={likedIds.has(opened.id)}
+                onOpen={() => {
+                  setOpened(null);
+                  void deals.openDeal(opened.entry);
+                }}
+                onToggleLike={() => {
+                  like(opened);
+                  // One the stores no longer list was here only for being liked
+                  if (!opened.deal) setOpened(null);
+                }}
+                onHide={() => {
+                  setOpened(null);
+                  if (opened.deal) deals.hideDeal(opened.deal);
+                }}
+                onClose={() => setOpened(null)}
+              />
+            )}
+          </>,
+          overlay
+        )}
+    </section>
+  );
+}

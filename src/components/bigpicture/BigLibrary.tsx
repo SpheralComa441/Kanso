@@ -1,8 +1,7 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { ArrowDownAZ, HardDrive, Layers, Library, Tags } from "lucide-react";
-import type { ReactNode } from "react";
 import { useI18n } from "../../i18n";
-import { jumpByLetter, stepInGrid } from "../../lib/bigPicture";
+import { jumpByLetter } from "../../lib/bigPicture";
 import {
   applyLibraryFilters,
   COLLECTION_KEYS,
@@ -16,11 +15,11 @@ import {
   type LibraryCollection,
 } from "../../lib/library";
 import { offeredPlatforms, sourceGroupLabel, sourceOf } from "../../lib/platforms";
-import { useWindowedItems } from "../../lib/useWindowedItems";
 import type { CustomCollection, DetectedGame, GameSource, LibrarySort } from "../../types/game";
 import { useBigPicture } from "./bigContext";
-import { focusBig, LAYER, useBigCommands } from "./bigInput";
-import { BigCover } from "./BigParts";
+import { useBigGrid } from "./bigGrid";
+import { LAYER, useBigCommands } from "./bigInput";
+import { BigCover, BigFilter } from "./BigParts";
 
 /** Hidden games stay out of here: what is hidden is hidden from who is on the sofa too. */
 const COLLECTIONS: readonly LibraryCollection[] = ["all", "favorites", "recent", "notInstalled"];
@@ -58,21 +57,6 @@ interface BigLibraryProps {
   onChange: (patch: Partial<BigLibraryView>) => void;
 }
 
-function Filter({ icon, label, value, isSet, onClick }: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  isSet: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button type="button" className="big-filter" data-set={isSet ? "" : undefined} aria-label={`${label}: ${value}`} onClick={onClick}>
-      {icon}
-      <span>{value}</span>
-    </button>
-  );
-}
-
 export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: BigLibraryProps) {
   const { t, lang, plural } = useI18n();
   const { config, openSheet, pick } = useBigPicture();
@@ -103,81 +87,35 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
       : [...visible, ...applyLibraryFilters(hidden, { ...filters, collection: "hidden" }, "", false, view.sort, lang)];
   }, [pool, view.platform, view.genre, view.sort, lang]);
 
-  const { containerRef, start, end, style } = useWindowedItems<HTMLDivElement>(shown.length, "big");
-  const selectedAt = Math.max(0, shown.findIndex((game) => game.id === view.selectedId));
-  /** The game to give the focus to as soon as it is drawn. */
-  const wanted = useRef<number | null>(null);
-
-  const focusWanted = () => {
-    if (wanted.current === null) return;
-    const cell = containerRef.current?.querySelector<HTMLElement>(`[data-index="${wanted.current}"]`);
-    if (!cell) return;
-    wanted.current = null;
-    cell.focus({ preventScroll: true });
-  };
-  useLayoutEffect(focusWanted);
-
-  /** Selects the game at `index`, with its row in the middle of the page. */
-  const goTo = (index: number, smooth: boolean) => {
-    const grid = containerRef.current;
-    const scroller = grid?.closest<HTMLElement>(".scroll-area");
-    const cell = grid?.firstElementChild;
-    if (!grid || !scroller || !cell || !shown[index]) return;
-    const gridStyle = getComputedStyle(grid);
-    const columns = gridStyle.gridTemplateColumns.split(" ").filter(Boolean).length;
-    const pitch = cell.getBoundingClientRect().height + (parseFloat(gridStyle.rowGap) || 0);
-    const gridTop = grid.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    const top = gridTop + Math.floor(index / columns) * pitch - (scroller.clientHeight - pitch) / 2;
-    wanted.current = index;
-    onChange({ selectedId: shown[index].id });
-    scroller.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
-    focusWanted();
-  };
+  const ids = useMemo(() => shown.map((game) => game.id), [shown]);
+  const { containerRef, start, end, style, selectedAt, focusedAt, goTo, move } = useBigGrid({
+    ids,
+    selectedId: view.selectedId,
+    onSelect: (selectedId) => onChange({ selectedId }),
+    listKey: `${view.collection}|${view.customId}|${view.platform}|${view.genre}|${view.installedOnly}|${view.sort}`,
+    above: ".big-filters",
+  });
 
   useBigCommands(LAYER.page, (command) => {
-    const grid = containerRef.current;
-    const cell = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-index]");
-    const inGrid = Boolean(grid && cell && grid.contains(cell));
-    const at = inGrid ? Number(cell?.dataset.index) : selectedAt;
+    const at = focusedAt();
     if (command.type === "jump") {
       if (shown.length === 0) return true;
+      const from = at ?? selectedAt;
       // Only a list in order of title has letters to jump to; the others go by a screenful
       goTo(
         view.sort === "title" && view.collection !== "recent"
-          ? jumpByLetter(shown.map((game) => game.title), at, command.delta)
-          : Math.min(shown.length - 1, Math.max(0, at + command.delta * 14)),
+          ? jumpByLetter(shown.map((game) => game.title), from, command.delta)
+          : Math.min(shown.length - 1, Math.max(0, from + command.delta * 14)),
         false
       );
       return true;
     }
-    if (command.type === "details" && inGrid && shown[at]) {
+    if (command.type === "details" && at !== null && shown[at]) {
       openSheet(shown[at]);
       return true;
     }
-    if (command.type !== "move" || !grid) return false;
-    if (!inGrid) {
-      // From the filters down to the game that was selected, not to the one below the button
-      if (command.direction !== "down" || !document.activeElement?.closest(".big-filters") || shown.length === 0) return false;
-      goTo(selectedAt, true);
-      return true;
-    }
-    const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length;
-    const next = stepInGrid(at, shown.length, columns, command.direction);
-    if (next !== null) goTo(next, true);
-    else if (command.direction === "up") return focusBig(document.querySelector<HTMLElement>(".big-filters button"));
-    return true;
+    return move(command);
   });
-
-  // Back on the page, or with other games in it: the selected one is brought into view
-  const listKey = `${view.collection}|${view.customId}|${view.platform}|${view.genre}|${view.installedOnly}|${view.sort}`;
-  useLayoutEffect(() => {
-    const scroller = containerRef.current?.closest<HTMLElement>(".scroll-area");
-    if (!scroller) return;
-    if (selectedAt === 0) scroller.scrollTop = 0;
-    else goTo(selectedAt, false);
-    // Only when the list becomes another one: not at every step in it
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listKey]);
 
   const platformCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -253,21 +191,21 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
   return (
     <section className="big-library">
       <div className="big-filters">
-        <Filter
+        <BigFilter
           icon={<Library aria-hidden="true" />}
           label={t("big.collection")}
           value={custom?.name ?? t(COLLECTION_KEYS[view.collection])}
           isSet={custom !== null || view.collection !== "all"}
           onClick={pickCollection}
         />
-        <Filter
+        <BigFilter
           icon={<Layers aria-hidden="true" />}
           label={t("big.platform")}
           value={view.platform ? sourceGroupLabel(view.platform, t) : t("big.allPlatforms")}
           isSet={view.platform !== null}
           onClick={pickPlatform}
         />
-        <Filter
+        <BigFilter
           icon={<Tags aria-hidden="true" />}
           label={t("big.genre")}
           value={genres.find((genre) => genre.key === view.genre)?.label ?? view.genre ?? t("big.allGenres")}
@@ -285,7 +223,7 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
           <HardDrive aria-hidden="true" />
           <span>{t("big.installed")}</span>
         </button>
-        <Filter
+        <BigFilter
           icon={<ArrowDownAZ aria-hidden="true" />}
           label={t("sort.label")}
           value={t(SORT_LABEL_KEYS[view.sort])}

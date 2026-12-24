@@ -3,7 +3,15 @@ import { LoaderCircle } from "lucide-react";
 import "./big-picture.css";
 import { useI18n, type MessageKey } from "../../i18n";
 import { homeEntries } from "../../lib/bigPicture";
-import type { AppConfig, AppUpdateInfo, BigPictureConfig, DetectedGame, GameStatus } from "../../types/game";
+import type {
+  AppConfig,
+  AppUpdateInfo,
+  BigPictureConfig,
+  DetectedGame,
+  GameStatus,
+  StoreConfig,
+  ThemeStore,
+} from "../../types/game";
 import { KansoMark } from "../KansoMark";
 import {
   BigPictureContext,
@@ -19,12 +27,14 @@ import { BigLibrary, FIRST_LIBRARY_VIEW, type BigLibraryView } from "./BigLibrar
 import { BigMenu } from "./BigMenu";
 import { BigConfirm, BigFooter, BigGlyph, BigPicker, BigStatus, type Hint } from "./BigParts";
 import { BigSearch } from "./BigSearch";
+import { BigStore } from "./BigStore";
 
-type Page = "home" | "library";
+type Page = "home" | "library" | "store";
 
-const PAGES: readonly { id: Page; label: MessageKey }[] = [
+const ALL_PAGES: readonly { id: Page; label: MessageKey }[] = [
   { id: "home", label: "big.home" },
   { id: "library", label: "big.library" },
+  { id: "store", label: "sidebar.store" },
 ];
 
 /** A game that has not opened in this long is no longer waited for. */
@@ -58,6 +68,12 @@ export interface BigPictureProps {
   onSetStatus: (game: DetectedGame, status: GameStatus | null) => void;
   onSelectLaunchProfile: (game: DetectedGame, profileId: string | null) => void;
   onScan: () => void;
+  /** The Store has its page: neither the user nor the theme left it out. */
+  storeOffered: boolean;
+  storeTheme: ThemeStore;
+  ownedSteamAppIds: ReadonlySet<string>;
+  onChangeStore: (next: StoreConfig) => void;
+  onError: (message: string) => void;
   onChangeSettings: (next: BigPictureConfig) => void;
   onExit: () => void;
   onQuit: () => void;
@@ -98,7 +114,9 @@ export default function BigPicture(props: BigPictureProps) {
     onLaunch,
   } = props;
   const { t } = useI18n();
-  const [page, setPage] = useState<Page>("home");
+  const [chosenPage, setPage] = useState<Page>("home");
+  const pages = ALL_PAGES.filter((one) => one.id !== "store" || props.storeOffered);
+  const page: Page = pages.some((one) => one.id === chosenPage) ? chosenPage : "home";
   const [homeId, setHomeId] = useState<string | null>(null);
   const [libraryView, setLibraryView] = useState<BigLibraryView>({ ...FIRST_LIBRARY_VIEW, installedOnly });
   const [isSearching, setIsSearching] = useState(false);
@@ -106,6 +124,7 @@ export default function BigPicture(props: BigPictureProps) {
   const [picker, setPicker] = useState<PickerSpec | null>(null);
   const [asking, setAsking] = useState<ConfirmSpec | null>(null);
   const [opening, setOpening] = useState<DetectedGame | null>(null);
+  const [overlay, setOverlay] = useState<HTMLElement | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const { artOf, wantArt } = useBigArt();
   const inFront = useInFront();
@@ -178,6 +197,7 @@ export default function BigPicture(props: BigPictureProps) {
       pick: setPicker,
       confirm: setAsking,
       still: motionOff || resting,
+      overlay,
     }),
     [
       config,
@@ -193,31 +213,32 @@ export default function BigPicture(props: BigPictureProps) {
       props.onSelectLaunchProfile,
       motionOff,
       resting,
+      overlay,
     ]
   );
 
   const turnPage = (delta: -1 | 1) => {
-    const at = PAGES.findIndex((one) => one.id === page);
-    const next = PAGES[(at + delta + PAGES.length) % PAGES.length];
+    const at = pages.findIndex((one) => one.id === page);
+    const next = pages[(at + delta + pages.length) % pages.length];
     // The focus follows the page, also from the names at the top
     (document.activeElement as HTMLElement | null)?.blur();
     setPage(next.id);
   };
 
-  const hints: Hint[] =
-    page === "home"
-      ? [
-          { name: "confirm", label: t("big.play") },
-          { name: "details", label: t("big.details") },
-          { name: "search", label: t("common.search") },
-          { name: "menu", label: t("big.menu") },
-        ]
-      : [
-          { name: "confirm", label: t("big.details") },
-          { name: "jump", label: t("big.hintJump") },
-          { name: "search", label: t("common.search") },
-          { name: "menu", label: t("big.menu") },
-        ];
+  const everywhere: Hint[] = [
+    { name: "search", label: t("common.search") },
+    { name: "menu", label: t("big.menu") },
+  ];
+  const hints: Record<Page, Hint[]> = {
+    home: [{ name: "confirm", label: t("big.play") }, { name: "details", label: t("big.details") }, ...everywhere],
+    library: [{ name: "confirm", label: t("big.details") }, { name: "jump", label: t("big.hintJump") }, ...everywhere],
+    store: [
+      { name: "confirm", label: t("big.details") },
+      { name: "details", label: t("big.like") },
+      { name: "jump", label: t("big.hintStore") },
+      ...everywhere,
+    ],
+  };
 
   return (
     <BigPictureContext.Provider value={value}>
@@ -237,7 +258,7 @@ export default function BigPicture(props: BigPictureProps) {
               <KansoMark className="big-mark" />
               <nav>
                 <BigGlyph name="before" />
-                {PAGES.map((one) => (
+                {pages.map((one) => (
                   <button
                     key={one.id}
                     type="button"
@@ -257,6 +278,14 @@ export default function BigPicture(props: BigPictureProps) {
                 <p className="big-empty">{t("big.resting")}</p>
               ) : page === "home" ? (
                 <BigHome entries={entries} selectedId={homeId} onSelect={setHomeId} />
+              ) : page === "store" ? (
+                <BigStore
+                  games={visibleGames}
+                  ownedSteamAppIds={props.ownedSteamAppIds}
+                  theme={props.storeTheme}
+                  onChangeStore={props.onChangeStore}
+                  onError={props.onError}
+                />
               ) : (
                 <BigLibrary
                   games={games}
@@ -267,9 +296,10 @@ export default function BigPicture(props: BigPictureProps) {
                 />
               )}
             </div>
-            <BigFooter hints={hints} />
+            <BigFooter hints={hints[page]} />
           </div>
 
+          <div ref={setOverlay} className="big-overlay" />
           {isSearching && !resting && <BigSearch games={visibleGames} onClose={() => setIsSearching(false)} />}
           {sheetGame && !resting && (
             <BigGameSheet key={sheetGame.id} game={sheetGame} onClose={() => onOpenSheet(null)} />

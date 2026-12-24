@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, Play } from "lucide-react";
 import { useI18n } from "../../i18n";
 import type { BigCommand } from "../../lib/bigPicture";
@@ -132,6 +132,22 @@ export function BigCover({ game }: { game: DetectedGame }) {
         <span className="big-cover-blank">{game.title}</span>
       )}
     </span>
+  );
+}
+
+/** A choice over a list: what it is about, for who cannot see it, and what is chosen. */
+export function BigFilter({ icon, label, value, isSet, onClick }: {
+  icon: ReactNode;
+  label: string;
+  value: string;
+  isSet: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" className="big-filter" data-set={isSet ? "" : undefined} aria-label={`${label}: ${value}`} onClick={onClick}>
+      {icon}
+      <span>{value}</span>
+    </button>
   );
 }
 

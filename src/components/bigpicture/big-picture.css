@@ -473,6 +473,247 @@
   color: var(--text-muted);
 }
 
+/* ----------------------------------------------------------------- store */
+
+.big-store {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.big-tabs {
+  display: flex;
+  flex: none;
+  gap: 0.45rem;
+  /* Room for the ring of the focus, which the scrolling would cut */
+  padding: 1.35rem var(--big-x) 0.5rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.big-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.big-tabs button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 0.45rem;
+  padding: 0.42rem 0.95rem;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.big-tabs small {
+  font-size: 0.85rem;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-tabs [aria-selected="true"] {
+  background: var(--accent-color);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.big .big-tabs [aria-selected="true"]:focus {
+  outline-color: var(--text-primary) !important;
+}
+
+.big-store .big-filters {
+  padding-top: 0.6rem;
+}
+
+.big-filter[data-warning] svg {
+  color: #f59e0b;
+}
+
+.big-deals {
+  grid-template-columns: repeat(auto-fill, minmax(13.4rem, 1fr));
+}
+
+.big-deal-art {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 460 / 215;
+  overflow: hidden;
+  border-radius: var(--card-radius);
+  background: var(--bg-surface);
+  box-shadow: 0 0.3rem 0.9rem rgb(0 0 0 / 0.3);
+}
+
+.big-deal-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.big-discount,
+.big-owned,
+.big-ending,
+.big-liked {
+  position: absolute;
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-chip);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.big-discount {
+  top: 0.5rem;
+  left: 0.5rem;
+  background: var(--accent-color);
+  color: var(--accent-contrast);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Over a picture, whatever the theme */
+.big-owned,
+.big-ending,
+.big-liked {
+  background: rgb(0 0 0 / 0.76);
+  color: #fff;
+}
+
+.big-owned,
+.big-ending {
+  bottom: 0.5rem;
+  left: 0.5rem;
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+
+.big-ending {
+  right: 0.5rem;
+  left: auto;
+}
+
+.big-liked {
+  top: 0.5rem;
+  right: 0.5rem;
+  padding: 0.3rem;
+}
+
+.big-liked svg {
+  display: block;
+}
+
+.big-deals .big-cell-title {
+  height: 1.85rem;
+  color: var(--text-primary);
+}
+
+.big-deal-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  height: 1.7rem;
+  padding: 0 0.2rem;
+}
+
+.big-deal-where {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.big-deal-line .big-deal-where {
+  font-size: 0.85rem;
+}
+
+.big-deal-where span::before {
+  content: "·";
+  margin: 0 0.45em;
+}
+
+.big-deal-where [data-soon] {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.big-price {
+  display: inline-flex;
+  align-items: baseline;
+  flex: none;
+  gap: 0.45rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-price s {
+  font-size: 0.82em;
+  color: var(--text-muted);
+}
+
+.big-result .big-price {
+  margin-left: auto;
+}
+
+.big-result .big-deal-art {
+  flex: none;
+  width: 7rem;
+  border-radius: var(--radius-chip);
+  box-shadow: none;
+}
+
+.big-deal-art .big-cover-blank {
+  padding: 0.5rem;
+}
+
+.big-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.8rem;
+  padding-top: 1.2rem;
+  color: var(--text-muted);
+}
+
+.big-more > div {
+  height: 1px;
+}
+
+.big-spinner {
+  display: inline-block;
+  margin-right: 0.6rem;
+  vertical-align: -0.2em;
+  animation: big-turn 1s linear infinite;
+}
+
+.big-dialog.big-deal-sheet {
+  width: min(42rem, 88vw);
+  max-height: 86vh;
+  overflow: hidden;
+}
+
+.big-deal-sheet .big-deal-art {
+  flex: 0 1 auto;
+  min-height: 7rem;
+}
+
+.big-deal-sheet .big-discount {
+  font-size: 1.15rem;
+}
+
+.big-deal-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+
+.big-deal-head .big-price {
+  font-size: 1.4rem;
+}
+
 /* ---------------------------------------------------------------- footer */
 
 .big-footer {
