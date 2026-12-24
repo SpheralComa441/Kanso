@@ -8,6 +8,7 @@ import type {
   AppConfig,
   AppUpdateInfo,
   AutoBackupConfig,
+  BigPictureConfig,
   AutoBackupEntry,
   BackupImportReport,
   BackupSummary,
@@ -401,6 +402,17 @@ export function withExportDefaults(raw: unknown): ExportDefaultsConfig {
   };
 }
 
+export const DEFAULT_BIG_PICTURE: BigPictureConfig = { startIn: false, sounds: true, screensaverMinutes: 5 };
+
+function withBigPicture(raw: unknown): BigPictureConfig {
+  const cfg = (raw && typeof raw === "object" ? raw : {}) as Partial<BigPictureConfig>;
+  return {
+    startIn: cfg.startIn === true,
+    sounds: cfg.sounds !== false,
+    screensaverMinutes: clampInt(cfg.screensaverMinutes, 0, 60, DEFAULT_BIG_PICTURE.screensaverMinutes),
+  };
+}
+
 const DEFAULT_CONFIG: AppConfig = {
   steamgriddbApiKey: "",
   customFolders: [],
@@ -428,6 +440,7 @@ const DEFAULT_CONFIG: AppConfig = {
   gamepadNavigation: true,
   expandGenresOnClick: true,
   compactDetailWindowed: true,
+  bigPicture: DEFAULT_BIG_PICTURE,
   disabledScanners: [],
   autoBackup: {
     enabled: true,
@@ -768,6 +781,7 @@ export async function getSettings(): Promise<AppConfig> {
       gamepadNavigation: parsed.gamepadNavigation !== false,
       expandGenresOnClick: parsed.expandGenresOnClick !== false,
       compactDetailWindowed: parsed.compactDetailWindowed !== false,
+      bigPicture: withBigPicture(parsed.bigPicture),
       disabledScanners: withDisabledScanners(parsed.disabledScanners),
       autoBackup: withAutoBackup(parsed.autoBackup),
       exportDefaults: withExportDefaults(parsed.exportDefaults),
@@ -853,6 +867,7 @@ export async function saveSettings(config: AppConfig): Promise<AppConfig> {
     gamepadNavigation: config.gamepadNavigation !== false,
     expandGenresOnClick: config.expandGenresOnClick !== false,
     compactDetailWindowed: config.compactDetailWindowed !== false,
+    bigPicture: withBigPicture(config.bigPicture),
     disabledScanners: withDisabledScanners(config.disabledScanners),
     autoBackup: withAutoBackup(config.autoBackup),
     exportDefaults: withExportDefaults(config.exportDefaults),
@@ -2351,6 +2366,39 @@ export async function watchWindowExpanded(
   };
   sync();
   return appWindow.onResized(sync);
+}
+
+/* ------------------------------------------------------------ big picture */
+
+/**
+ * Whether Kanso is in Big Picture: it may have started there. The preview starts there with
+ * `?big-picture` in its address.
+ */
+export async function isBigPicture(): Promise<boolean> {
+  if (isTauri()) return invoke<boolean>("is_big_picture");
+  return new URLSearchParams(window.location.search).has("big-picture");
+}
+
+/** Puts the window in full screen for Big Picture, or back as it was. */
+export async function setBigPicture(enabled: boolean): Promise<void> {
+  if (isTauri()) await invoke("set_big_picture", { enabled });
+}
+
+/**
+ * Reports that Big Picture was asked for from outside (a shortcut, another program), and
+ * which game started from it is open, `null` once it closes. Resolves to the function that
+ * stops watching.
+ */
+export async function watchBigPicture(handlers: {
+  onOpen: () => void;
+  onPlaying: (gameId: string | null) => void;
+}): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const stops = await Promise.all([
+    listen("big-picture:open", () => handlers.onOpen()),
+    listen<string | null>("big-picture:playing", (ev) => handlers.onPlaying(ev.payload)),
+  ]);
+  return () => stops.forEach((stop) => stop());
 }
 
 /* ------------------------------------------------- play time & achievements */

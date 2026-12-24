@@ -37,6 +37,7 @@ import {
   type MessageKey,
 } from "./i18n";
 import {
+  DEFAULT_BIG_PICTURE,
   DEFAULT_EXPORT_COLUMNS,
   checkForUpdate,
   completeGameDetails,
@@ -217,6 +218,7 @@ const INITIAL_CONFIG: AppConfig = {
   gamepadNavigation: true,
   expandGenresOnClick: true,
   compactDetailWindowed: true,
+  bigPicture: DEFAULT_BIG_PICTURE,
   disabledScanners: [],
   autoBackup: {
     enabled: true,

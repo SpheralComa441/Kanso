@@ -378,6 +378,16 @@ export interface AccessibilityConfig {
   strongFocus: boolean;
 }
 
+/** How the user wants Big Picture, the full-screen view for a controller and a TV. */
+export interface BigPictureConfig {
+  /** Open Kanso straight in Big Picture. */
+  startIn: boolean;
+  /** The short sounds of moving and choosing. */
+  sounds: boolean;
+  /** Minutes without a command before the screensaver starts (up to 60); 0 for never. */
+  screensaverMinutes: number;
+}
+
 export interface AppConfig {
   steamgriddbApiKey: string;
   customFolders: string[];
@@ -430,6 +440,7 @@ export interface AppConfig {
   expandGenresOnClick: boolean;
   /** Whether opening a game sheet while Kanso is windowed uses compact essentials-only mode. */
   compactDetailWindowed?: boolean;
+  bigPicture: BigPictureConfig;
   /** Scanner IDs skipped during library discovery. */
   disabledScanners?: string[];
   /** Periodic automatic backup configuration. */

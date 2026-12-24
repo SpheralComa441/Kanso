@@ -88,6 +88,34 @@ pub struct WeatherPlace {
 // Coordinates that are not numbers never get past `sanitized`: equality holds
 impl Eq for WeatherPlace {}
 
+/// Longest wait, in minutes, before Big Picture's screensaver starts.
+pub const MAX_SCREENSAVER_MINUTES: u32 = 60;
+
+/// How the user wants Big Picture, the full-screen view for a controller and a TV.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct BigPictureConfig {
+    /// Open Kanso straight in Big Picture. Off until the user turns it on.
+    pub start_in: bool,
+    /// The short sounds of moving and choosing.
+    pub sounds: bool,
+    /// Minutes without a command before the screensaver starts; 0 for never, at most
+    /// [`MAX_SCREENSAVER_MINUTES`].
+    pub screensaver_minutes: u32,
+}
+
+impl Default for BigPictureConfig {
+    fn default() -> Self {
+        Self { start_in: false, sounds: true, screensaver_minutes: 5 }
+    }
+}
+
+impl BigPictureConfig {
+    fn sanitized(self) -> Self {
+        Self { screensaver_minutes: self.screensaver_minutes.min(MAX_SCREENSAVER_MINUTES), ..self }
+    }
+}
+
 /// How the user wants the Home page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -866,6 +894,8 @@ pub struct AppConfig {
     /// Whether opening a game sheet while the window is not maximized/fullscreen uses compact
     /// essentials-only mode. On by default; can be toggled in Settings → General.
     pub compact_detail_windowed: bool,
+    /// How the user wants Big Picture.
+    pub big_picture: BigPictureConfig,
     /// Store / source scanner IDs skipped during library scans (from [`SCANNABLE_PLATFORMS`]).
     pub disabled_scanners: Vec<String>,
     /// Periodic automated backup snapshot schedule, retention, and optional custom folder.
@@ -1030,6 +1060,7 @@ impl Default for AppConfig {
             gamepad_navigation: true,
             expand_genres_on_click: true,
             compact_detail_windowed: true,
+            big_picture: BigPictureConfig::default(),
             disabled_scanners: Vec::new(),
             auto_backup: AutoBackupConfig::default(),
             export_defaults: ExportDefaultsConfig::default(),
@@ -1169,6 +1200,7 @@ impl AppConfig {
             gamepad_navigation: self.gamepad_navigation,
             expand_genres_on_click: self.expand_genres_on_click,
             compact_detail_windowed: self.compact_detail_windowed,
+            big_picture: self.big_picture.sanitized(),
             disabled_scanners: SCANNABLE_PLATFORMS
                 .iter()
                 .filter(|known| {
@@ -1371,6 +1403,7 @@ mod tests {
             gamepad_navigation: false,
             expand_genres_on_click: false,
             compact_detail_windowed: false,
+            big_picture: BigPictureConfig { start_in: true, sounds: false, screensaver_minutes: 9_000 },
             ..AppConfig::default()
         };
 
@@ -1492,12 +1525,21 @@ mod tests {
         assert!(old.gamepad_navigation, "gamepad navigation is on unless switched off");
         assert!(old.expand_genres_on_click, "genres list unfolds on click unless switched off");
         assert!(old.compact_detail_windowed, "windowed game sheet opens compact unless switched off");
+        assert_eq!(
+            old.big_picture,
+            BigPictureConfig { start_in: false, sounds: true, screensaver_minutes: 5 },
+            "Kanso opens on the desktop view until asked otherwise"
+        );
         assert!(old.collections.is_empty());
         assert_eq!(old.skipped_update_version, None);
         assert!(!saved.check_for_updates);
         assert!(!saved.gamepad_navigation);
         assert!(!saved.expand_genres_on_click);
         assert!(!saved.compact_detail_windowed);
+        assert_eq!(
+            saved.big_picture,
+            BigPictureConfig { start_in: true, sounds: false, screensaver_minutes: MAX_SCREENSAVER_MINUTES }
+        );
         assert_eq!(saved.collections.len(), 1);
         assert_eq!(saved.collections[0].id, "gdr-backlog");
         assert_eq!(saved.collections[0].platform.as_deref(), Some("steam"));
