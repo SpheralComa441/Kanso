@@ -67,6 +67,10 @@
   (including individual launch profiles), add a local `.exe` game, switch Smart Collections, jump
   between pages, export the library, change themes or run plugin commands, or navigate spatially
   with a connected controller / gamepad.
+- **Big Picture**: a full-screen view for a controller and a TV, in the theme in use, with the
+  Home, the Library, the search and the Store. It opens with `F11`, comes back when a game
+  closes, and can put the PC to sleep or shut it down.
+  See [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
 - **Portable local backup & automatic snapshots**: export and import settings, Smart
   Collections, curations, notes, play sessions and user themes in a single secret-free
   `.kanso-backup.json` file, and enable periodic background snapshot rotation (configurable

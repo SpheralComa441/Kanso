@@ -68,6 +68,12 @@ What no automated test covers is in [MANUAL-TESTS.md](MANUAL-TESTS.md).
     statistics, emulators), the game's sheet and the settings.
   - `lib/backend.ts` is the only door to the backend: every command is called from there, and
     the same functions answer with sample data in the browser preview.
+  - `components/bigpicture/` is Big Picture, the full-screen view for a controller (what it does:
+    [BIG-PICTURE.md](BIG-PICTURE.md)). It takes the place of the whole desktop view and is loaded
+    only when opened, with its own `big-picture.css`. `lib/gamepad.ts` reads the controllers for
+    both views; `lib/bigPicture.ts` holds what can be decided, and tested, without drawing;
+    `bigInput.tsx` gives each command to the layer on top. In the browser preview it opens with
+    `/?big-picture`.
   - `lib/themes.ts` applies a theme as CSS variables and data attributes on the root element;
     `index.css` reads them. A theme never carries CSS of its own.
   - `i18n/` has one dictionary per language (Italian, English, Spanish, Russian).
@@ -84,6 +90,8 @@ What no automated test covers is in [MANUAL-TESTS.md](MANUAL-TESTS.md).
     building the command line that starts a game.
   - `metadata.rs`, `owned.rs` — covers, descriptions, genres and tags (SteamGridDB and the
     Steam store), and the games that are owned but not installed.
+  - `art.rs` — the wide pictures and logos of Big Picture, kept in `art/` with an `index.json`
+    and never in the database; `power.rs` — sleep, restart and shutdown.
   - `store.rs`, `db.rs`, `backup.rs` — the library: merge rules, the SQLite database (`library.db` in
     the app's local data folder) as single source of truth for games, metadata, favourites,
     play history and manual edits, plus library/settings backup and Smart Collections export/import.
@@ -96,7 +104,8 @@ What no automated test covers is in [MANUAL-TESTS.md](MANUAL-TESTS.md).
   - `deals.rs`, `news.rs`, `gamepass.rs`, `weather.rs`, `dlss.rs`, `playtime.rs`,
     `achievements.rs` — what their names say.
 - **`src-tauri/src/`** — the desktop shell: the IPC commands, the tray icon, the sign-in
-  window, the threads that measure play time and run plugins in the background. Games are
+  window, the threads that measure play time and run plugins in the background, and
+  `big_picture.rs` (full screen, coming back when a game closes). Games are
   started by their id in the database; an address or a path never comes from the interface.
 - **`plugins/`** — the official plugins, compiled into the app and run by the tests.
 - **`docs/`** — the guides, and the example themes in `docs/themes/`.

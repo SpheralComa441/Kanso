@@ -63,6 +63,9 @@ Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e rus
   giochi o profili di avvio, aggiungere un gioco locale (`.exe`), aprire collezioni, cambiare
   pagina o tema ed eseguire azioni rapide e comandi dei plugin, oppure muoviti nello spazio con
   un controller / gamepad collegato.
+- **Big Picture**: una vista a schermo intero per controller e TV, nel tema in uso, con Home,
+  Libreria, ricerca e Store. Si apre con `F11`, torna davanti quando un gioco si chiude e può
+  sospendere o spegnere il PC. Vedi [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
 - **Backup locale portabile**: esporta e importa impostazioni, collezioni, preferiti, stati,
   appunti, sessioni di gioco e temi utente in un singolo file `.kanso-backup.json` privo di
   chiavi segrete, con supporto agli snapshot automatici in background.
