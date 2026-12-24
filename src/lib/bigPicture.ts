@@ -9,8 +9,11 @@ import type { Direction, PadButton, PadEvent } from "./gamepad";
 
 export type BigCommand =
   | { type: "move"; direction: Direction; repeat: boolean }
-  /** `details`: more about what is selected. `search`: look for a game. */
-  | { type: "confirm" | "back" | "search" | "details" | "menu" }
+  /**
+   * `details`: more about what is selected. `search`: look for a game. `filters`: from anywhere
+   * in a list to the controls over it, and back.
+   */
+  | { type: "confirm" | "back" | "search" | "details" | "filters" | "menu" }
   /** The page before or after (Home, Library, Store). */
   | { type: "page"; delta: -1 | 1 }
   /** The next letter of a list, or a screenful. */
@@ -25,6 +28,7 @@ const PAD_COMMANDS: Partial<Record<PadButton, BigCommand>> = {
   rb: { type: "page", delta: 1 },
   lt: { type: "jump", delta: -1 },
   rt: { type: "jump", delta: 1 },
+  view: { type: "filters" },
   menu: { type: "menu" },
 };
 
@@ -48,6 +52,7 @@ const KEY_COMMANDS: Record<string, BigCommand> = {
   KeyF: { type: "search" },
   KeyI: { type: "details" },
   KeyM: { type: "menu" },
+  KeyR: { type: "filters" },
   KeyQ: { type: "page", delta: -1 },
   KeyE: { type: "page", delta: 1 },
 };

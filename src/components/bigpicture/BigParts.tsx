@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, Play } from "lucide-react";
+import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, Copy, Play } from "lucide-react";
 import { useI18n } from "../../i18n";
 import type { BigCommand } from "../../lib/bigPicture";
 import { PAD_LABELS, type PadButton } from "../../lib/gamepad";
@@ -153,13 +153,14 @@ export function BigFilter({ icon, label, value, isSet, onClick }: {
 
 /* ------------------------------------------------------------------ footer */
 
-export type HintName = "confirm" | "back" | "search" | "details" | "menu" | "before" | "after" | "jump";
+export type HintName = "confirm" | "back" | "search" | "details" | "filters" | "menu" | "before" | "after" | "jump";
 
 const HINTS: Record<HintName, { command: BigCommand; buttons: readonly PadButton[]; keys: string }> = {
   confirm: { command: { type: "confirm" }, buttons: ["a"], keys: "↵" },
   back: { command: { type: "back" }, buttons: ["b"], keys: "Esc" },
   search: { command: { type: "search" }, buttons: ["x"], keys: "F" },
   details: { command: { type: "details" }, buttons: ["y"], keys: "I" },
+  filters: { command: { type: "filters" }, buttons: ["view"], keys: "R" },
   menu: { command: { type: "menu" }, buttons: ["menu"], keys: "M" },
   before: { command: { type: "page", delta: -1 }, buttons: ["lb"], keys: "Q" },
   after: { command: { type: "page", delta: 1 }, buttons: ["rb"], keys: "E" },
@@ -182,7 +183,8 @@ export function BigGlyph({ name, keys }: { name: HintName; keys?: string }) {
     <>
       {signs.filter(Boolean).map((sign) => (
         <kbd key={sign} className="big-glyph" data-round={device !== "keyboard" && sign.length === 1 ? "" : undefined}>
-          {sign}
+          {/* Few fonts have the two windows of Xbox's View button: they are drawn */}
+          {sign === PAD_LABELS.xbox.view ? <Copy aria-hidden="true" /> : sign}
         </kbd>
       ))}
     </>

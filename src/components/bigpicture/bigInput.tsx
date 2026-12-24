@@ -137,6 +137,7 @@ const SOUNDS: Record<BigCommand["type"], BigSound> = {
   page: "page",
   search: "open",
   details: "open",
+  filters: "move",
   menu: "open",
 };
 

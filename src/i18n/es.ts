@@ -1086,6 +1086,7 @@ export const es: Dictionary = {
   "big.library": "Biblioteca",
   "big.play": "Jugar",
   "big.details": "Detalles",
+  "big.filters": "Filtros",
   "big.played": "jugado {when}",
   "big.achievements": "{unlocked}/{total} logros",
   "big.empty": "No hay juegos en la biblioteca. Pulsa el botón de menú y elige «Buscar juegos nuevos».",

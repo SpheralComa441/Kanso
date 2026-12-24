@@ -34,7 +34,8 @@ the size and place it had.
 | A | Enter, Space | Choose, play |
 | B | Esc | Back |
 | X | F, `Ctrl+K` | Search |
-| Y | I | Details of a game; in the Store, *Like* |
+| Y | I | On Home, details of a game; in the Library, the filters; in the Store, *Like* |
+| ⧉ (View) | R | In the Library and in the Store, the filters |
 | LB, RB | Q, E | Page before, page after |
 | LT, RT | Page Up, Page Down | In the Library, another letter; in the Store, another store |
 | ☰ | M | Menu |
@@ -43,6 +44,9 @@ The buttons are named here as on an Xbox controller. The line at the bottom of t
 the signs of the controller last used (Xbox, PlayStation or Nintendo), or the keys when it was
 the keyboard. The mouse works too. While searching, the letters typed on a keyboard go to the
 search.
+
+From anywhere in a long list, the button of the filters goes to them without moving the list.
+B, down, or the same button again go back to the game that was selected.
 
 ## The pages
 

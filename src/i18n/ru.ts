@@ -1081,6 +1081,7 @@ export const ru: Dictionary = {
   "big.library": "Библиотека",
   "big.play": "Играть",
   "big.details": "Подробнее",
+  "big.filters": "Фильтры",
   "big.played": "последний запуск: {when}",
   "big.achievements": "{unlocked}/{total} достижений",
   "big.empty": "В библиотеке нет игр. Нажмите кнопку меню и выберите «Искать новые игры».",
