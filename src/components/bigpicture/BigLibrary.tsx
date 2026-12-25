@@ -19,7 +19,7 @@ import type { CustomCollection, DetectedGame, GameSource, LibrarySort } from "..
 import { useBigPicture } from "./bigContext";
 import { useBigGrid } from "./bigGrid";
 import { LAYER, useBigCommands } from "./bigInput";
-import { BigCover, BigFilter } from "./BigParts";
+import { BigCover, BigFilter, BigScroll } from "./BigParts";
 
 /** Hidden games stay out of here: what is hidden is hidden from who is on the sofa too. */
 const COLLECTIONS: readonly LibraryCollection[] = ["all", "favorites", "recent", "notInstalled"];
@@ -244,7 +244,7 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
           />
         </div>
       </div>
-      <div className="big-scroll scroll-area">
+      <BigScroll className="big-scroll">
         {shown.length === 0 && <p className="big-empty">{t("big.noneHere")}</p>}
         <div ref={containerRef} className="big-grid" style={style}>
           {shown.slice(start, end).map((game, offset) => {
@@ -268,7 +268,7 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
             );
           })}
         </div>
-      </div>
+      </BigScroll>
     </section>
   );
 }

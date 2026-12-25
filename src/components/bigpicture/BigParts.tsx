@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, ChevronDown, Copy, Play, Search } from "lucide-react";
 import { useI18n } from "../../i18n";
 import type { BigCommand } from "../../lib/bigPicture";
@@ -154,6 +154,49 @@ export function BigFilter({ icon, label, value, text, isSet, onClick }: {
   );
 }
 
+/* ------------------------------------------------------------------- lists */
+
+/**
+ * A list as tall as the screen: it goes on behind what is written over and under it on the page.
+ * How much room that takes is measured, since it depends on the language and on the size of the
+ * text: `--over` and `--under` keep the first and the last row, and whatever is selected, clear.
+ */
+export function BigScroll({ className, children }: { className: string; children: ReactNode }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** What is left free between the two. */
+  const clearRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    const clear = clearRef.current;
+    if (!scroll || !clear) return;
+    const measure = () => {
+      const all = scroll.getBoundingClientRect();
+      const free = clear.getBoundingClientRect();
+      scroll.style.setProperty("--over", `${Math.max(0, free.top - all.top)}px`);
+      scroll.style.setProperty("--under", `${Math.max(0, all.bottom - free.bottom)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroll);
+    observer.observe(clear);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <>
+      <div ref={scrollRef} className={`${className} scroll-area`}>
+        {children}
+      </div>
+      <div ref={clearRef} className="big-clear" />
+    </>
+  );
+}
+
+/** What `BigScroll` keeps clear at the top and at the bottom of a list, in pixels. */
+export function clearOf(scroller: HTMLElement): { over: number; under: number } {
+  const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(scroller);
+  return { over: parseFloat(scrollPaddingTop) || 0, under: parseFloat(scrollPaddingBottom) || 0 };
+}
+
 /* ------------------------------------------------------------------ footer */
 
 export type HintName = "confirm" | "back" | "search" | "details" | "filters" | "menu" | "before" | "after" | "jump";
@@ -217,21 +260,23 @@ export function BigFooter({ hints, next }: { hints: readonly Hint[]; next?: stri
   return (
     <footer className="big-footer">
       {next && <BigNext label={next} />}
-      {hints
-        .filter((hint) => device !== "keyboard" || hint.keys !== "")
-        .map((hint) => (
-          <button
-            key={hint.name}
-            type="button"
-            tabIndex={-1}
-            // The click must find the focus where it was
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => perform(HINTS[hint.name].command)}
-          >
-            <BigGlyph name={hint.name} keys={hint.keys} />
-            <span>{hint.label}</span>
-          </button>
-        ))}
+      <div className="big-hints">
+        {hints
+          .filter((hint) => device !== "keyboard" || hint.keys !== "")
+          .map((hint) => (
+            <button
+              key={hint.name}
+              type="button"
+              tabIndex={-1}
+              // The click must find the focus where it was
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => perform(HINTS[hint.name].command)}
+            >
+              <BigGlyph name={hint.name} keys={hint.keys} />
+              <span>{hint.label}</span>
+            </button>
+          ))}
+      </div>
     </footer>
   );
 }

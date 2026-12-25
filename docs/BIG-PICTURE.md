@@ -70,6 +70,11 @@ first row goes to the pages and the search at the top.
 - **Store**: the same discounts as the Store of the desktop view, one store per tab. The page of
   a deal opens in the browser, which a controller does not reach: it takes a mouse and a keyboard.
 
+In the Library and in the Store the covers take the whole height of the screen: they go on, dimmed,
+behind the bar at the top, the filters and the line at the bottom. What is selected stops between
+them, where nothing covers it. *High contrast*, in *Settings*, makes what is behind the words
+almost solid.
+
 News, Statistics, Emulators, the panels of the plugins, editing a game and the other settings
 are in the desktop view.
 

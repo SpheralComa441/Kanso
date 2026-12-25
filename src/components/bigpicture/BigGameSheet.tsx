@@ -9,7 +9,7 @@ import { usePluginPanels } from "../GameExtras";
 import { STATUS_LABEL_KEYS, StatusIcon } from "../StatusIcon";
 import { roundPlaytime, useBigPicture } from "./bigContext";
 import { BigLayer, focusBig, LAYER, useBigCommands } from "./bigInput";
-import { BigFacts, BigFooter, BigHero, BigNext, BigTitle, PlayButton } from "./BigParts";
+import { BigFacts, BigFooter, BigHero, BigNext, BigScroll, BigTitle, PlayButton } from "./BigParts";
 import { findSpatialNext } from "../../lib/spatialFocus";
 
 const NO_STATUS = "none";
@@ -221,7 +221,7 @@ export function BigGameSheet({ game, plugins, onClose }: {
 
   return (
     <BigLayer layer={LAYER.sheet} label={game.title} className="big-sheet">
-      <div className="big-sheet-body scroll-area">
+      <BigScroll className="big-sheet-body">
         <BigHero game={game} />
         <header ref={stageRef} className="big-stage">
           <BigTitle game={game} />
@@ -278,7 +278,7 @@ export function BigGameSheet({ game, plugins, onClose }: {
           {(game.achievementsTotal ?? 0) > 0 && <BigNext label={t("achievements.title")} />}
         </header>
         <Achievements game={game} />
-      </div>
+      </BigScroll>
       <BigFooter
         hints={[
           { name: "confirm", label: t("big.hintSelect") },
