@@ -22,7 +22,9 @@ pub mod gog_account;
 pub mod i18n;
 pub mod metadata;
 pub mod models;
+pub mod network;
 pub mod news;
+pub mod open_game;
 pub mod owned;
 pub mod pe_version;
 pub mod playtime;
@@ -39,6 +41,7 @@ pub mod ubisoft_account;
 pub mod updater;
 pub mod xbox_account;
 pub mod vdf;
+pub mod volume;
 pub mod weather;
 
 pub use achievements::{Achievement, GameAchievements};

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { LoaderCircle } from "lucide-react";
 import "./big-picture.css";
 import { useI18n, type MessageKey } from "../../i18n";
-import { MAX_UP_NEXT, runPowerAction } from "../../lib/backend";
+import { isGameOpen, MAX_UP_NEXT, runPowerAction } from "../../lib/backend";
 import { FIRST_HOME_PLACE, homeGames, homeRows, placeInRow, rowOfPlace, type HomePlace } from "../../lib/bigPicture";
 import { BigSounds } from "../../lib/bigPictureSounds";
 import type {
@@ -33,12 +33,14 @@ import { BigInputProvider, focusFirst, LAYER } from "./bigInput";
 import { BigLibrary, FIRST_LIBRARY_VIEW, type BigLibraryView } from "./BigLibrary";
 import { BigMenu, type MenuPage } from "./BigMenu";
 import { BigNews } from "./BigNews";
+import { BigNowPlaying } from "./BigNowPlaying";
 import { BigConfirm, BigFooter, BigGlyph, BigPicker, BigStatus, type Hint } from "./BigParts";
 import { BigProposals } from "./BigProposals";
 import { BigScreensaver } from "./BigScreensaver";
 import { BigSearch } from "./BigSearch";
 import { BigStats } from "./BigStats";
 import { BigStore, CLOSED_STORE_BAR, type StoreBar } from "./BigStore";
+import { PcStatusProvider } from "./pcStatus";
 
 type Page = "home" | "library" | "store" | MenuPage;
 
@@ -97,6 +99,8 @@ export interface BigPictureProps {
   onChangeStore: (next: StoreConfig) => void;
   onChangeHome: (next: HomeConfig) => void;
   onError: (message: string) => void;
+  /** A game that was open has been closed from here. */
+  onGameClosed: (gameId: string) => void;
   onChangeSettings: (next: BigPictureConfig) => void;
   onExit: () => void;
   onQuit: () => void;
@@ -189,7 +193,8 @@ export default function BigPicture(props: BigPictureProps) {
   const [newsChoice, setNewsChoice] = useState<string | null>(null);
   const [proposing, setProposing] = useState<PluginCommandEntry | null>(null);
   const [isSearching, setIsSearching] = useState(false);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  /** Open, and where: on its first entry, or on the volume. */
+  const [isMenuOpen, setIsMenuOpen] = useState<boolean | "volume">(false);
   const [picker, setPicker] = useState<PickerSpec | null>(null);
   const [asking, setAsking] = useState<ConfirmSpec | null>(null);
   const [opening, setOpening] = useState<DetectedGame | null>(null);
@@ -199,6 +204,43 @@ export default function BigPicture(props: BigPictureProps) {
   const inFront = useInFront();
   // Behind a game nothing moves and the large pictures are let go: the PC is all for the game
   const resting = !inFront && (playingId !== null || runningIds.size > 0);
+
+  /* ----------------------------------------------------- the game that is open */
+
+  /** The one started from here, or else any that is open. */
+  const openGame = useMemo(
+    () =>
+      allGames.find((game) => game.id === playingId) ?? allGames.find((game) => runningIds.has(game.id)) ?? null,
+    [allGames, playingId, runningIds]
+  );
+  /** The game whose way back is on screen: gone by itself once the game closes. */
+  const [nowId, setNowId] = useState<string | null>(null);
+  const nowGame =
+    nowId !== null && (nowId === playingId || runningIds.has(nowId))
+      ? (allGames.find((game) => game.id === nowId) ?? null)
+      : null;
+  // Who comes to Kanso with a game open most likely wants to go back to it, or to close it. Not
+  // who just quit it: Kanso comes in front then too, a little before it is known that it closed
+  const openGameId = useRef<string | null>(null);
+  openGameId.current = openGame?.id ?? null;
+  const wasResting = useRef(resting);
+  useEffect(() => {
+    const isBack = wasResting.current && !resting;
+    wasResting.current = resting;
+    if (resting) {
+      setNowId(null);
+      setIsMenuOpen(false);
+    }
+    const id = openGameId.current;
+    if (!isBack || id === null) return;
+    let gone = false;
+    isGameOpen(id)
+      .then((isOpen) => isOpen && !gone && setNowId(id))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [resting]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -235,10 +277,20 @@ export default function BigPicture(props: BigPictureProps) {
       }
       // Pressed twice while it opens: once is enough
       if (openingRef.current?.id === game.id) return;
-      setOpening(game);
-      void onLaunch(game, profileId);
+      const start = () => {
+        setOpening(game);
+        void onLaunch(game, profileId);
+      };
+      if (game.id !== playingId && !runningIds.has(game.id)) {
+        start();
+        return;
+      }
+      // Open already, unless it was closed a moment ago: a second one is not what is wanted
+      isGameOpen(game.id)
+        .catch(() => false)
+        .then((isOpen) => (isOpen ? setNowId(game.id) : start()));
     },
-    [onLaunch, onOpenSheet]
+    [onLaunch, onOpenSheet, playingId, runningIds]
   );
   useEffect(() => {
     if (!opening) return;
@@ -405,7 +457,7 @@ export default function BigPicture(props: BigPictureProps) {
   // What A does depends on what is selected: a game that is not on disk only has a sheet to open
   const homeHints: Hint[] = homeGame?.isInstalled
     ? [
-        { name: "confirm", label: t("big.play") },
+        { name: "confirm", label: t(value.isRunning(homeGame.id) ? "big.nowPlaying" : "big.play") },
         { name: "details", label: t("big.details") },
       ]
     : homeDeal
@@ -452,166 +504,183 @@ export default function BigPicture(props: BigPictureProps) {
 
   return (
     <BigPictureContext.Provider value={value}>
-      <BigInputProvider
-        onActivity={onActivity}
-        onSound={(sound) => sounds.current?.play(sound)}
-        pageCommands={(command) => {
-          if (command.type === "page") turnPage(command.delta);
-          else if (command.type === "search") setIsSearching(true);
-          else if (command.type === "back" && page === "library" && search) leaveSearch();
-          else if (command.type === "menu" || (command.type === "back" && page === "home")) setIsMenuOpen(true);
-          else if (command.type === "back") goToPage(isMenuPage(page) ? cameFrom.current : "home");
-          else return false;
-          return true;
-        }}
-      >
-        <div className="big" data-page={page} data-resting={resting ? "" : undefined} data-still={value.still ? "" : undefined}>
-          <div data-big-layer={LAYER.page} className="big-page">
-            <header className="big-top">
-              <KansoMark className="big-mark" />
-              <nav>
-                <BigGlyph name="before" />
-                {pages.map((one) => (
-                  <button
-                    key={one.id}
-                    type="button"
-                    data-big-tab=""
-                    data-big-up={one.id === page ? "" : undefined}
-                    aria-current={one.id === page ? "page" : undefined}
-                    onClick={() => showPage(one.id)}
-                  >
-                    {t(one.label)}
-                  </button>
-                ))}
-                <BigGlyph name="after" />
-              </nav>
-              <BigStatus search={search} />
-            </header>
-            <div ref={pageRef} className="big-main">
-              {resting ? (
-                <p className="big-empty">{t("big.resting")}</p>
-              ) : page === "home" ? (
-                <BigHome
-                  rows={rows}
-                  place={homePlace}
-                  onPlace={setHomePlace}
-                  total={visibleGames.length}
-                  onOpenLibrary={() => {
-                    beforeSearch.current = null;
-                    setLibraryView((view) => ({ ...FIRST_LIBRARY_VIEW, sort: view.sort }));
-                    goToPage("library");
-                  }}
-                  commands={props.pluginCommands}
-                  onCommand={setProposing}
-                  ownedSteamAppIds={props.ownedSteamAppIds}
-                  onChangeStore={props.onChangeStore}
-                  onOpenStore={() => goToPage("store", "picks")}
-                  onError={props.onError}
-                />
-              ) : page === "store" ? (
-                <BigStore
-                  games={visibleGames}
-                  ownedSteamAppIds={props.ownedSteamAppIds}
-                  theme={props.storeTheme}
-                  onChangeStore={props.onChangeStore}
-                  onError={props.onError}
-                  onBar={setStoreBar}
-                  firstTab={storeTab}
-                />
-              ) : page === "news" ? (
-                <BigNews sourcesKey={props.newsSourcesKey} onChoice={setNewsChoice} onError={props.onError} />
-              ) : page === "stats" ? (
-                <BigStats games={allGames} onError={props.onError} />
-              ) : (
-                <BigLibrary
-                  games={games}
-                  emulatedGames={emulatedGames}
-                  allGames={allGames}
-                  view={libraryView}
-                  onChange={(patch) => setLibraryView((view) => ({ ...view, ...patch }))}
-                />
-              )}
-            </div>
-            <BigFooter hints={hints[page]} next={nextRow && t(ROW_LABELS[nextRow.id])} />
-          </div>
-
-          {hasDeals && (
-            <BigHomeDeals
-              games={visibleGames}
-              ownedSteamAppIds={props.ownedSteamAppIds}
-              store={config.store}
-              onChangeStore={props.onChangeStore}
-              theme={props.storeTheme}
-              onError={props.onError}
-              onDeals={setDeals}
-            />
-          )}
-
-          <div ref={setOverlay} className="big-overlay" />
-          {isSearching && !resting && (
-            <BigSearch games={allGames} first={search} onSearch={searchLibrary} onClose={() => setIsSearching(false)} />
-          )}
-          {proposing && !resting && (
-            <BigProposals command={proposing} games={allGames} onClose={() => setProposing(null)} />
-          )}
-          {sheetGame && !resting && (
-            <BigGameSheet
-              key={sheetGame.id}
-              game={sheetGame}
-              plugins={props.detailPlugins}
-              onClose={() => onOpenSheet(null)}
-            />
-          )}
-          {isMenuOpen && (
-            <BigMenu
-              update={props.update}
-              isScanning={isScanning}
-              commands={props.pluginCommands}
-              onCommand={(command) => {
-                setIsMenuOpen(false);
-                setProposing(command);
-              }}
-              pages={MENU_PAGES.filter(isMenuPage).filter((one) => isOffered(one) && one !== page)}
-              onPage={(next) => {
-                setIsMenuOpen(false);
-                goToPage(next);
-              }}
-              onScan={() => {
-                setIsMenuOpen(false);
-                props.onScan();
-              }}
-              openGame={allGames.find((game) => value.isRunning(game.id)) ?? null}
-              onOpenUpdate={props.onOpenUpdate}
-              onPower={(action) => {
-                setIsMenuOpen(false);
-                runPowerAction(action).catch((err) =>
-                  props.onError(typeof err === "string" ? err : t("big.powerError"))
-                );
-              }}
-              onExit={props.onExit}
-              onQuit={props.onQuit}
-              onChange={(patch) => props.onChangeSettings({ ...config.bigPicture, ...patch })}
-              onClose={() => setIsMenuOpen(false)}
-            />
-          )}
-          {picker && <BigPicker spec={picker} onClose={() => setPicker(null)} />}
-          {asking && <BigConfirm spec={asking} onClose={() => setAsking(null)} />}
-
-          {notice ? (
-            <div className="big-toast" role={failed ? "alert" : "status"} data-tone={notice.tone} onClick={onDismissNotice}>
-              {notice.text}
-            </div>
-          ) : (
-            (opening || isScanning) && (
-              <div className="big-toast" role="status">
-                <LoaderCircle aria-hidden="true" />
-                {opening ? t("big.opening", { title: opening.title }) : t("header.scanning")}
+      <PcStatusProvider watching={!resting} onVolumeError={() => onError(t("big.volumeError"))}>
+        <BigInputProvider
+          onActivity={onActivity}
+          onSound={(sound) => sounds.current?.play(sound)}
+          pageCommands={(command) => {
+            if (command.type === "page") turnPage(command.delta);
+            else if (command.type === "search") setIsSearching(true);
+            else if (command.type === "back" && page === "library" && search) leaveSearch();
+            else if (command.type === "menu" || (command.type === "back" && page === "home")) setIsMenuOpen(true);
+            else if (command.type === "back") goToPage(isMenuPage(page) ? cameFrom.current : "home");
+            else return false;
+            return true;
+          }}
+        >
+          <div className="big" data-page={page} data-resting={resting ? "" : undefined} data-still={value.still ? "" : undefined}>
+            <div data-big-layer={LAYER.page} className="big-page">
+              <header className="big-top">
+                <KansoMark className="big-mark" />
+                <nav>
+                  <BigGlyph name="before" />
+                  {pages.map((one) => (
+                    <button
+                      key={one.id}
+                      type="button"
+                      data-big-tab=""
+                      data-big-up={one.id === page ? "" : undefined}
+                      aria-current={one.id === page ? "page" : undefined}
+                      onClick={() => showPage(one.id)}
+                    >
+                      {t(one.label)}
+                    </button>
+                  ))}
+                  <BigGlyph name="after" />
+                </nav>
+                <BigStatus search={search} onVolume={() => setIsMenuOpen("volume")} />
+              </header>
+              <div ref={pageRef} className="big-main">
+                {resting ? (
+                  <p className="big-empty">{t("big.resting")}</p>
+                ) : page === "home" ? (
+                  <BigHome
+                    rows={rows}
+                    place={homePlace}
+                    onPlace={setHomePlace}
+                    total={visibleGames.length}
+                    onOpenLibrary={() => {
+                      beforeSearch.current = null;
+                      setLibraryView((view) => ({ ...FIRST_LIBRARY_VIEW, sort: view.sort }));
+                      goToPage("library");
+                    }}
+                    commands={props.pluginCommands}
+                    onCommand={setProposing}
+                    ownedSteamAppIds={props.ownedSteamAppIds}
+                    onChangeStore={props.onChangeStore}
+                    onOpenStore={() => goToPage("store", "picks")}
+                    onError={props.onError}
+                  />
+                ) : page === "store" ? (
+                  <BigStore
+                    games={visibleGames}
+                    ownedSteamAppIds={props.ownedSteamAppIds}
+                    theme={props.storeTheme}
+                    onChangeStore={props.onChangeStore}
+                    onError={props.onError}
+                    onBar={setStoreBar}
+                    firstTab={storeTab}
+                  />
+                ) : page === "news" ? (
+                  <BigNews sourcesKey={props.newsSourcesKey} onChoice={setNewsChoice} onError={props.onError} />
+                ) : page === "stats" ? (
+                  <BigStats games={allGames} onError={props.onError} />
+                ) : (
+                  <BigLibrary
+                    games={games}
+                    emulatedGames={emulatedGames}
+                    allGames={allGames}
+                    view={libraryView}
+                    onChange={(patch) => setLibraryView((view) => ({ ...view, ...patch }))}
+                  />
+                )}
               </div>
-            )
-          )}
-          {isSaving && <BigScreensaver games={saverGames} />}
-        </div>
-      </BigInputProvider>
+              <BigFooter hints={hints[page]} next={nextRow && t(ROW_LABELS[nextRow.id])} />
+            </div>
+
+            {hasDeals && (
+              <BigHomeDeals
+                games={visibleGames}
+                ownedSteamAppIds={props.ownedSteamAppIds}
+                store={config.store}
+                onChangeStore={props.onChangeStore}
+                theme={props.storeTheme}
+                onError={props.onError}
+                onDeals={setDeals}
+              />
+            )}
+
+            <div ref={setOverlay} className="big-overlay" />
+            {isSearching && !resting && (
+              <BigSearch games={allGames} first={search} onSearch={searchLibrary} onClose={() => setIsSearching(false)} />
+            )}
+            {proposing && !resting && (
+              <BigProposals command={proposing} games={allGames} onClose={() => setProposing(null)} />
+            )}
+            {sheetGame && !resting && (
+              <BigGameSheet
+                key={sheetGame.id}
+                game={sheetGame}
+                plugins={props.detailPlugins}
+                onClose={() => onOpenSheet(null)}
+              />
+            )}
+            {isMenuOpen && (
+              <BigMenu
+                onVolume={isMenuOpen === "volume"}
+                update={props.update}
+                isScanning={isScanning}
+                commands={props.pluginCommands}
+                onCommand={(command) => {
+                  setIsMenuOpen(false);
+                  setProposing(command);
+                }}
+                pages={MENU_PAGES.filter(isMenuPage).filter((one) => isOffered(one) && one !== page)}
+                onPage={(next) => {
+                  setIsMenuOpen(false);
+                  goToPage(next);
+                }}
+                onScan={() => {
+                  setIsMenuOpen(false);
+                  props.onScan();
+                }}
+                openGame={openGame}
+                onOpenGame={(game) => {
+                  setIsMenuOpen(false);
+                  setNowId(game.id);
+                }}
+                onOpenUpdate={props.onOpenUpdate}
+                onPower={(action) => {
+                  setIsMenuOpen(false);
+                  runPowerAction(action).catch((err) =>
+                    props.onError(typeof err === "string" ? err : t("big.powerError"))
+                  );
+                }}
+                onExit={props.onExit}
+                onQuit={props.onQuit}
+                onChange={(patch) => props.onChangeSettings({ ...config.bigPicture, ...patch })}
+                onClose={() => setIsMenuOpen(false)}
+              />
+            )}
+            {nowGame && !resting && (
+              <BigNowPlaying
+                // Not the same as its sheet, which may be open beneath
+                key={`now:${nowGame.id}`}
+                game={nowGame}
+                onClosed={props.onGameClosed}
+                onError={onError}
+                onClose={() => setNowId(null)}
+              />
+            )}
+            {picker && <BigPicker spec={picker} onClose={() => setPicker(null)} />}
+            {asking && <BigConfirm spec={asking} onClose={() => setAsking(null)} />}
+
+            {notice ? (
+              <div className="big-toast" role={failed ? "alert" : "status"} data-tone={notice.tone} onClick={onDismissNotice}>
+                {notice.text}
+              </div>
+            ) : (
+              (opening || isScanning) && (
+                <div className="big-toast" role="status">
+                  <LoaderCircle aria-hidden="true" />
+                  {opening ? t("big.opening", { title: opening.title }) : t("header.scanning")}
+                </div>
+              )
+            )}
+            {isSaving && <BigScreensaver games={saverGames} />}
+          </div>
+        </BigInputProvider>
+      </PcStatusProvider>
     </BigPictureContext.Provider>
   );
 }

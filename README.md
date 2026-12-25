@@ -65,8 +65,10 @@ with the button in the top bar, by holding **☰** on the controller, or have Ka
 - **Everything is a button away**: the filters of the Library and of the Store from any point of
   a long list, the next letter, the next store, a search with a keyboard on screen. The line at
   the bottom shows the signs of the controller in hand: Xbox, PlayStation or Nintendo.
-- **It steps aside for the game**, comes back to the front when the game closes, and can put the
-  PC to sleep, restart it or shut it down. It has sounds and a screensaver, both can be turned off.
+- **It steps aside for the game** and comes back to the front when the game closes. Go to it
+  before that, and it asks: back to the game, or close it?
+- **The PC, from the sofa**: volume, network, battery, sleep, restart and shutdown. It has sounds
+  and a screensaver, both can be turned off.
 
 | | |
 |---|---|

@@ -18,6 +18,7 @@ import {
   rowOfPlace,
   SCREENSAVER_CHOICES,
   stepInGrid,
+  stepVolume,
   type HomePlace,
   type KeyPress,
 } from "../../src/lib/bigPicture.ts";
@@ -291,5 +292,29 @@ describe("the deals on Home", () => {
 
   it("are left out with the part of the desktop's Home that has them", () => {
     assert.deepEqual(homeRows([game("a", { lastPlayedAt: 1 })], [], ["recommendations"], deals).map((row) => row.id), ["recent"]);
+  });
+});
+
+describe("the volume in the menu", () => {
+  const from = (percent: number, muted = false) => ({ percent, muted });
+
+  it("goes by round numbers, wherever it was", () => {
+    assert.deepEqual(stepVolume(from(40), "right"), from(45));
+    assert.deepEqual(stepVolume(from(40), "left"), from(35));
+    assert.deepEqual(stepVolume(from(43), "right"), from(45));
+    assert.deepEqual(stepVolume(from(43), "left"), from(40));
+  });
+
+  it("stops at the ends", () => {
+    assert.deepEqual(stepVolume(from(98), "right"), from(100));
+    assert.deepEqual(stepVolume(from(100), "right"), from(100));
+    assert.deepEqual(stepVolume(from(2), "left"), from(0));
+    assert.deepEqual(stepVolume(from(0), "left"), from(0));
+  });
+
+  it("is heard again when it is turned up, and not when it is turned down", () => {
+    assert.deepEqual(stepVolume(from(100, true), "right"), from(100));
+    assert.deepEqual(stepVolume(from(30, true), "right"), from(35));
+    assert.deepEqual(stepVolume(from(30, true), "left"), from(25, true));
   });
 });

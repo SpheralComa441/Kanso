@@ -55,7 +55,12 @@ there only meanwhile: the button makes them appear, and going back takes them aw
 
 On Home, down and up go from one row to the next and back; each row keeps the game that was
 selected in it. The line at the bottom says, on the left, which row comes next. Up from the
-first row goes to the pages and the search at the top.
+first row goes to the pages and to the search and the volume at the top.
+
+At the top right are the search, the volume of the PC, how it is connected (cable, Wi-Fi, or *No
+internet*), the battery where there is one, and the time. In very large text only what fits is
+there. The volume opens the menu on its line: left and right change it by five, A mutes it, and
+the mouse drags it.
 
 ## The pages
 
@@ -104,6 +109,22 @@ the desktop view.
 
 ## While a game is open
 
+Going to Kanso without closing the game, with `Alt+Tab` for instance, opens **Now playing**:
+
+![Now playing: the picture of the open game fills the screen, with its logo and, below, Back to the game and Close game](screenshots/big-picture-now.webp)
+
+- **Back to the game** puts it in front again.
+- **Close game** asks first, then tells the game to close as the cross of its window does, and
+  waits up to eight seconds: the game can save, or ask something. If it is still open Kanso says so,
+  and only then is there *Force it to close*, which stops the game at once, after another question.
+- **B** stays in Kanso, with the game open behind. *Menu → Now playing*, or *Play* on that game,
+  opens the page again.
+
+Kanso finds the game by its program, as it does to measure the play time: a game whose program it
+does not recognise has no such page. For an emulated game, what is closed is the emulator.
+Windows does not let Kanso close a game that runs as administrator: that one is closed from the
+game.
+
 Kanso stays behind the game, with no animation and no picture on screen, and hardly reads the
 controller. When the game closes it comes back to the front. That works for the games started
 from Big Picture whose program Kanso can recognise, the same it can measure the play time of;
@@ -121,11 +142,16 @@ serves for Battlefield 6. They are looked for only while Big Picture is open, fo
 sight, and kept in the folder `art` of Kanso's data; what each request carries is in
 [PRIVACY.md](../PRIVACY.md).
 
-## Power, sounds, screensaver
+## Power, volume, sounds, screensaver
 
 - **Menu → Power** puts the PC to sleep, restarts it or shuts it down, always after a question.
   Kanso asks Windows without closing anything by force: a program with unsaved work can hold the
   shutdown up, as it does from the Start menu. *Sleep* is there only on a PC that has it.
+- **The volume** is the one of the PC, for the speakers or the TV in use at that moment: what
+  Windows shows changes too. Turning it up also takes the mute away.
+- **The network** says only whether there is internet and by which way. The name and the strength
+  of a Wi-Fi are not shown: Windows gives them only to
+  the programs allowed to know where the PC is.
 - **Sounds** accompany moving and choosing. Turn them off in *Menu → Big Picture settings*, or
   in *Settings → General*.
 - **The screensaver** shows the pictures of the games on Home and the time after five minutes

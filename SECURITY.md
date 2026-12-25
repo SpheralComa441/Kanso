@@ -46,6 +46,10 @@ vulnerability, and we want to hear about it.
 - **Your PC's power.** Putting the PC to sleep, restarting it and shutting it down are three fixed
   actions of Big Picture's menu, asked of Windows only while Big Picture is open and after a
   question, and never by force. A theme, a plugin or a web page has no way to ask for them.
+- **The game that is open.** Big Picture can close it, after a question: by asking it to, and by
+  force only if it stays open and after a second question. The interface names the game, by its id
+  in the database, never a process: Kanso ends only the processes of that game's own program, and
+  checks each one again just before.
 - **Your games' files.** Kanso changes none of them, with one exception you have to ask for:
   updating a game's DLSS libraries, which keeps the original next to the new file and only
   accepts a library Windows confirms as signed by NVIDIA. See [docs/DLSS.md](docs/DLSS.md).

@@ -91,7 +91,9 @@ What no automated test covers is in [MANUAL-TESTS.md](MANUAL-TESTS.md).
   - `metadata.rs`, `owned.rs` — covers, descriptions, genres and tags (SteamGridDB and the
     Steam store), and the games that are owned but not installed.
   - `art.rs` — the wide pictures and logos of Big Picture, kept in `art/` with an `index.json`
-    and never in the database; `power.rs` — sleep, restart and shutdown.
+    and never in the database; `power.rs` — sleep, restart and shutdown; `volume.rs`,
+    `network.rs` — how loud the PC is and how it is connected; `open_game.rs` — bringing a running
+    game to the front and closing it.
   - `store.rs`, `db.rs`, `backup.rs` — the library: merge rules, the SQLite database (`library.db` in
     the app's local data folder) as single source of truth for games, metadata, favourites,
     play history and manual edits, plus library/settings backup and Smart Collections export/import.
@@ -105,7 +107,8 @@ What no automated test covers is in [MANUAL-TESTS.md](MANUAL-TESTS.md).
     `achievements.rs` — what their names say.
 - **`src-tauri/src/`** — the desktop shell: the IPC commands, the tray icon, the sign-in
   window, the threads that measure play time and run plugins in the background, and
-  `big_picture.rs` (full screen, coming back when a game closes). Games are
+  `big_picture.rs` (full screen, coming back when a game closes) and `console.rs` (volume,
+  network, going back to the open game or closing it). Games are
   started by their id in the database; an address or a path never comes from the interface.
 - **`plugins/`** — the official plugins, compiled into the app and run by the tests.
 - **`docs/`** — the guides, and the example themes in `docs/themes/`.

@@ -1,0 +1,404 @@
+//! Going back to a game that is open, and closing it, from Big Picture.
+//!
+//! What is touched is only what [`crate::playtime::ProcessMatcher`] says is the game: its own
+//! processes and their windows. Closing is what the cross of a window does: the game can save,
+//! ask, or say no. Ending it by force is another function, for when the user has said so.
+
+use crate::playtime::RunningProcess;
+
+/// Whether the game has a window that can be gone back to. One that is closing has none left
+/// well before its last process ends.
+pub fn has_window(game: &[RunningProcess]) -> bool {
+    #[cfg(windows)]
+    {
+        !windows::windows_of(game).is_empty()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = game;
+        false
+    }
+}
+
+/// Puts the game in front, out of the taskbar when it is there. An error when it did not come:
+/// Windows has the last word on what is in front.
+pub fn bring_forward(game: &[RunningProcess]) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::bring_forward(game)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = game;
+        Err(NOT_HERE.to_string())
+    }
+}
+
+/// Asks the windows of the game to close, and answers whether there was one to ask. It does not
+/// wait: the game may take its time, or have something to ask first.
+pub fn ask_to_close(game: &[RunningProcess]) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        windows::ask_to_close(game).map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = game;
+        Err(NOT_HERE.to_string())
+    }
+}
+
+/// Ends the processes of the game at once: what was not saved is lost.
+pub fn end(game: &[RunningProcess]) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::end(game).map_err(|error| error.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = game;
+        Err(NOT_HERE.to_string())
+    }
+}
+
+#[cfg(not(windows))]
+const NOT_HERE: &str = "not available on this system";
+
+#[cfg(windows)]
+mod windows {
+    use crate::playtime::{path_key, RunningProcess};
+    use std::io::{Error, Result};
+    use std::ptr::null;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, BOOL, ERROR_INVALID_PARAMETER, HANDLE, HWND, LPARAM, RECT, TRUE,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetLastActivePopup, GetWindow, GetWindowLongW,
+        GetWindowPlacement, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow,
+        ShowWindowAsync, GWL_EXSTYLE, GW_OWNER, SW_RESTORE, WINDOWPLACEMENT, WM_CLOSE, WS_EX_TOOLWINDOW,
+    };
+
+    /// How long a game may take to come forward.
+    const FORWARD: Duration = Duration::from_millis(2000);
+    /// Between a look at what is in front and the next.
+    const LOOK: Duration = Duration::from_millis(100);
+    /// How long a process that was ended may take to be gone, in milliseconds.
+    const GONE_MS: u32 = 3000;
+
+    /// The frame Windows puts around the apps of its Store: the app itself is a window inside.
+    const APP_FRAME: &str = "ApplicationFrameWindow";
+    const APP_INSIDE: &str = "Windows.UI.Core.CoreWindow";
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(Some(0)).collect()
+    }
+
+    fn class_of(window: HWND) -> String {
+        let mut name = [0u16; 128];
+        // SAFETY: the buffer is as long as it is said to be; a window that is gone gives 0.
+        let length = unsafe { GetClassNameW(window, name.as_mut_ptr(), name.len() as i32) };
+        String::from_utf16_lossy(&name[..length.max(0) as usize])
+    }
+
+    /// The number of the process a window is of, 0 when the window is gone.
+    fn process_of(window: HWND) -> u32 {
+        let of = |window: HWND| {
+            let mut pid = 0;
+            // SAFETY: `pid` is valid for writing for the whole call.
+            unsafe { GetWindowThreadProcessId(window, &mut pid) };
+            pid
+        };
+        if class_of(window) == APP_FRAME {
+            // SAFETY: the name ends with a zero and lives for the whole call.
+            let inside = unsafe { FindWindowExW(window, 0, wide(APP_INSIDE).as_ptr(), null()) };
+            if inside != 0 {
+                return of(inside);
+            }
+        }
+        of(window)
+    }
+
+    /// How large a window is when it is not in the taskbar.
+    fn area_of(window: HWND) -> i64 {
+        // SAFETY: a plain structure of numbers, for which zero is a value; Windows fills it in.
+        let mut placement: WINDOWPLACEMENT = unsafe { std::mem::zeroed() };
+        placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+        // SAFETY: `placement` is valid for writing for the whole call and says its own size.
+        if unsafe { GetWindowPlacement(window, &mut placement) } == 0 {
+            return 0;
+        }
+        let RECT { left, top, right, bottom } = placement.rcNormalPosition;
+        i64::from(right - left).max(0) * i64::from(bottom - top).max(0)
+    }
+
+    /// A window somebody would call one: on the taskbar, not a hidden helper, not a dialog of
+    /// another window.
+    fn is_of_its_own(window: HWND) -> bool {
+        // SAFETY: questions about a window, which answer 0 when it is gone.
+        unsafe {
+            IsWindowVisible(window) != 0
+                && GetWindow(window, GW_OWNER) == 0
+                && GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
+        }
+    }
+
+    struct Search<'a> {
+        game: &'a [RunningProcess],
+        found: Vec<(i64, HWND)>,
+    }
+
+    unsafe extern "system" fn look_at(window: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: the search `windows_of` passes, which nobody else touches during the call.
+        let search = unsafe { &mut *(search as *mut Search) };
+        if is_of_its_own(window) {
+            let pid = process_of(window);
+            let area = area_of(window);
+            if area > 0 && search.game.iter().any(|process| process.pid == pid) {
+                search.found.push((area, window));
+            }
+        }
+        TRUE
+    }
+
+    /// The windows of the game, the largest first: the game itself, before what is around it.
+    pub(super) fn windows_of(game: &[RunningProcess]) -> Vec<HWND> {
+        let mut search = Search { game, found: Vec::new() };
+        // SAFETY: `search` lives for the whole call, which is over before it is read.
+        unsafe { EnumWindows(Some(look_at), &mut search as *mut Search as LPARAM) };
+        search.found.sort_by_key(|(area, _)| std::cmp::Reverse(*area));
+        search.found.into_iter().map(|(_, window)| window).collect()
+    }
+
+    fn is_in_front(game: &[RunningProcess]) -> bool {
+        // SAFETY: a question without arguments.
+        let front = unsafe { GetForegroundWindow() };
+        front != 0 && {
+            let pid = process_of(front);
+            game.iter().any(|process| process.pid == pid)
+        }
+    }
+
+    pub(super) fn bring_forward(game: &[RunningProcess]) -> std::result::Result<(), String> {
+        let Some(window) = windows_of(game).first().copied() else {
+            return Err("no window".to_string());
+        };
+        // SAFETY: requests about a window, refused when it is gone. The game is not waited for:
+        // one that does not answer does not hold Kanso up.
+        unsafe {
+            if IsIconic(window) != 0 {
+                ShowWindowAsync(window, SW_RESTORE);
+            }
+            // The question it is asking, if it is asking one, or else the window itself
+            SetForegroundWindow(GetLastActivePopup(window));
+        }
+        let start = Instant::now();
+        while !is_in_front(game) {
+            if start.elapsed() > FORWARD {
+                return Err("still behind".to_string());
+            }
+            std::thread::sleep(LOOK);
+        }
+        Ok(())
+    }
+
+    pub(super) fn ask_to_close(game: &[RunningProcess]) -> Result<bool> {
+        let mut asked = false;
+        let mut refused = None;
+        for window in windows_of(game) {
+            // SAFETY: a message without pointers, left in the queue of the window.
+            if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } != 0 {
+                asked = true;
+            } else {
+                // A game started as administrator does not listen to a program that is not
+                refused = Some(Error::last_os_error());
+            }
+        }
+        match refused {
+            Some(error) if !asked => Err(error),
+            _ => Ok(asked),
+        }
+    }
+
+    /// Closes the handle when it goes out of scope.
+    struct Process(HANDLE);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            // SAFETY: the handle was opened by `end` and is closed only here.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    impl Process {
+        fn executable(&self) -> Option<String> {
+            let mut path = vec![0u16; 32_768];
+            let mut length = path.len() as u32;
+            // SAFETY: the buffer is as long as `length` says, which becomes that of the path.
+            let done = unsafe { QueryFullProcessImageNameW(self.0, 0, path.as_mut_ptr(), &mut length) };
+            (done != 0).then(|| String::from_utf16_lossy(&path[..length as usize]))
+        }
+    }
+
+    pub(super) fn end(game: &[RunningProcess]) -> Result<()> {
+        let mut refused = None;
+        for process in game.iter().filter(|process| process.pid != std::process::id()) {
+            // SAFETY: takes three numbers; the handle is closed by its guard.
+            let handle = unsafe {
+                OpenProcess(
+                    PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                    0,
+                    process.pid,
+                )
+            };
+            if handle == 0 {
+                let error = Error::last_os_error();
+                // Gone by itself meanwhile
+                if error.raw_os_error() != Some(ERROR_INVALID_PARAMETER as i32) {
+                    refused = Some(error);
+                }
+                continue;
+            }
+            let open = Process(handle);
+            // Windows gives the number of a process that ended to a new one: that one is not ours
+            if open.executable().map(|path| path_key(&path)) != Some(path_key(&process.executable)) {
+                continue;
+            }
+            // SAFETY: a handle that is open, with the right to do so.
+            unsafe {
+                if TerminateProcess(open.0, 1) == 0 {
+                    refused = Some(Error::last_os_error());
+                } else {
+                    WaitForSingleObject(open.0, GONE_MS);
+                }
+            }
+        }
+        refused.map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_with_no_process_has_nothing_to_go_back_to() {
+        assert!(!has_window(&[]));
+        assert!(bring_forward(&[]).is_err());
+    }
+
+    #[cfg(windows)]
+    mod on_windows {
+        use super::*;
+        use crate::playtime::ProcessLister;
+        use std::os::windows::process::CommandExt;
+        use std::process::{Child, Command};
+        use std::time::{Duration, Instant};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DispatchMessageW, GetMessageW, IsWindow, WM_CLOSE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        };
+
+        /// Set for the copy of this test program that plays the part of the game.
+        const PART: &str = "KANSO_TEST_GAME";
+
+        fn wait_for(what: impl Fn() -> bool) -> bool {
+            let start = Instant::now();
+            while !what() {
+                if start.elapsed() > Duration::from_secs(20) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            true
+        }
+
+        /// Not a test by itself: with [`PART`] set it is a game with one window, which either
+        /// closes when it is asked to or only when it is ended.
+        #[test]
+        fn plays_the_part_of_a_game() {
+            let Ok(part) = std::env::var(PART) else {
+                return;
+            };
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            // SAFETY: a window of a class Windows always has, used only on this thread; the loop
+            // reads its messages as every program does.
+            unsafe {
+                let window = CreateWindowExW(
+                    0,
+                    class.as_ptr(),
+                    class.as_ptr(),
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    50,
+                    50,
+                    400,
+                    300,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null(),
+                );
+                assert_ne!(window, 0);
+                let mut message = std::mem::zeroed();
+                while IsWindow(window) != 0 && GetMessageW(&mut message, 0, 0, 0) > 0 {
+                    if part == "stubborn" && message.message == WM_CLOSE {
+                        continue;
+                    }
+                    DispatchMessageW(&message);
+                }
+            }
+        }
+
+        fn start(part: &str) -> (Child, Vec<RunningProcess>) {
+            let program = std::env::current_exe().unwrap();
+            let child = Command::new(&program)
+                .args(["--exact", "open_game::tests::on_windows::plays_the_part_of_a_game", "--test-threads=1"])
+                .env(PART, part)
+                // Without a console of its own, which would be a window too
+                .creation_flags(0x0800_0000)
+                .spawn()
+                .unwrap();
+            let game = vec![RunningProcess {
+                pid: child.id(),
+                executable: program.to_string_lossy().to_string(),
+            }];
+            (child, game)
+        }
+
+        #[test]
+        fn a_game_that_is_asked_closes_by_itself() {
+            let (mut child, game) = start("polite");
+            assert!(wait_for(|| has_window(&game)), "its window did not show");
+            assert!(ProcessLister::new().processes().iter().any(|process| process.pid == child.id()));
+            assert_eq!(ask_to_close(&game), Ok(true));
+            assert!(wait_for(|| !has_window(&game)), "its window did not close");
+            assert!(child.wait().unwrap().success());
+            // Closed already: there is nothing to ask, and nothing to end
+            assert_eq!(ask_to_close(&game), Ok(false));
+            assert_eq!(end(&game), Ok(()));
+        }
+
+        #[test]
+        fn a_game_that_says_no_stays_open_until_it_is_ended() {
+            let (mut child, game) = start("stubborn");
+            assert!(wait_for(|| has_window(&game)), "its window did not show");
+            assert_eq!(ask_to_close(&game), Ok(true));
+            std::thread::sleep(Duration::from_millis(500));
+            assert!(has_window(&game));
+
+            // Another program that got the same number is left alone
+            let other = [RunningProcess {
+                pid: child.id(),
+                executable: "C:\\Games\\Other\\other.exe".to_string(),
+            }];
+            assert_eq!(end(&other), Ok(()));
+            assert!(has_window(&game));
+
+            assert_eq!(end(&game), Ok(()));
+            assert_eq!(child.wait().unwrap().code(), Some(1));
+            assert!(!has_window(&game));
+        }
+    }
+}

@@ -4,7 +4,7 @@
  * keyboard. No React and no Tauri here: plain functions, tested on their own
  * (tests/web/bigPicture.test.ts).
  */
-import type { Achievement, Deal, DetectedGame } from "../types/game";
+import type { Achievement, Deal, DetectedGame, PcVolume } from "../types/game";
 import type { Direction, PadButton, PadEvent } from "./gamepad";
 
 export type BigCommand =
@@ -288,3 +288,18 @@ export const KEYBOARD_ROWS: Record<KeyboardLayout, readonly string[]> = {
   latin: ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-:."],
   cyrillic: ["1234567890-", "йцукенгшщзх", "фывапролджэ", "ячсмитьбюъё"],
 };
+
+/* ----------------------------------------------------------------- volume */
+
+const VOLUME_STEP = 5;
+
+/**
+ * The volume one step up or down, on the round numbers. Turning it up is also how one hears
+ * again; turning it down is not.
+ */
+export function stepVolume({ percent, muted }: PcVolume, direction: "left" | "right"): PcVolume {
+  const step = percent / VOLUME_STEP;
+  return direction === "right"
+    ? { percent: Math.min(100, (Math.floor(step) + 1) * VOLUME_STEP), muted: false }
+    : { percent: Math.max(0, (Math.ceil(step) - 1) * VOLUME_STEP), muted };
+}
