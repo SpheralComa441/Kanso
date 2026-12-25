@@ -46,14 +46,15 @@ Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e rus
 
 ## Big Picture
 
-![La Home della Big Picture: il gioco scelto riempie lo schermo con la sua immagine larga e il suo logo, sotto ci sono Gioca e Dettagli e una fila con gli ultimi giochi avviati](docs/screenshots/big-picture.webp)
+![La Home della Big Picture: il gioco scelto riempie lo schermo con la sua immagine larga e il suo logo, sotto ci sono le ore e gli obiettivi, e in basso una fila con gli ultimi giochi avviati](docs/screenshots/big-picture.webp)
 
 Una vista a schermo intero per controller e TV, nel tema in uso, qualunque sia. Si apre con
 `F11`, con il pulsante nella barra in alto o tenendo premuto **☰** sul controller, e Kanso può
 anche avviarsi direttamente così.
 
-- **Il gioco scelto riempie lo schermo** con la sua immagine larga e il suo logo. La sua scheda
-  ha i profili di avvio, il preferito, lo stato, la descrizione e gli obiettivi.
+- **Il gioco scelto riempie lo schermo** con la sua immagine larga e il suo logo, e si vede una
+  fila di giochi alla volta: ultimi avviati, prossimi, preferiti, più giocati. La scheda di un
+  gioco ha i profili di avvio, il preferito, lo stato, la descrizione, i suoi numeri e gli obiettivi.
 - **Tutto è a portata di tasto**: i filtri della Libreria e dello Store da qualunque punto di una
   lista lunga, la lettera dopo, lo store dopo, una ricerca con la tastiera sullo schermo. La riga
   in basso mostra i simboli del controller che hai in mano: Xbox, PlayStation o Nintendo.
@@ -62,8 +63,8 @@ anche avviarsi direttamente così.
 
 | | |
 |---|---|
-| ![La Libreria in Big Picture con il tema Aurora: filtri per collezione, piattaforma e genere sopra le copertine, con un gioco selezionato](docs/screenshots/big-picture-library.webp) | ![Lo Store in Big Picture con il tema Kanso Viola: una scheda per ogni store e gli sconti con prezzo vecchio, prezzo nuovo e scadenza](docs/screenshots/big-picture-store.webp) |
-| ![La scheda di un gioco in Big Picture con il tema Kanso Menta, con Gioca, preferito, stato, descrizione, tag e obiettivi](docs/screenshots/big-picture-game.webp) | ![La ricerca in Big Picture con il tema Kanso Ambra, con la tastiera sullo schermo e i giochi trovati](docs/screenshots/big-picture-search.webp) |
+| ![La Libreria in Big Picture con il tema Aurora: sei copertine per riga sotto il nome della raccolta, con i filtri accanto e un gioco selezionato](docs/screenshots/big-picture-library.webp) | ![Lo Store in Big Picture con il tema Kanso Viola: una scheda per ogni store e gli sconti con prezzo vecchio, prezzo nuovo e scadenza](docs/screenshots/big-picture-store.webp) |
+| ![La scheda di un gioco in Big Picture con il tema Kanso Menta, con la descrizione e i generi, Gioca, e una riga con tempo di gioco, ultima sessione, obiettivi, durata della storia e gradimento su Steam](docs/screenshots/big-picture-game.webp) | ![La ricerca in Big Picture con il tema Kanso Ambra, con la tastiera sullo schermo e i giochi trovati](docs/screenshots/big-picture-search.webp) |
 
 Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
