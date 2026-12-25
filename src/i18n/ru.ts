@@ -1127,6 +1127,8 @@ export const ru: Dictionary = {
   "big.gameOpenUnsaved": "Игра {title} ещё открыта: несохранённое может быть потеряно.",
   "big.powerError": "ПК не принял команду.",
   "big.sounds": "Звуки навигации",
+  "big.compactLibrary": "Компактная библиотека",
+  "big.compactLibraryNote": "Больше обложек сразу, но меньшего размера.",
   "big.screensaver": "Заставка",
   "big.screensaverNote": "Изображения недавних игр и время, пока никто ничего не трогает.",
   "big.screensaverNever": "Никогда",

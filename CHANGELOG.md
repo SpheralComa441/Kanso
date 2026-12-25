@@ -2,6 +2,14 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## Unreleased
+
+- **Big Picture: more room.** On Home the picture of the selected game fills the whole screen, its logo is at the top and the covers, larger, at the bottom, with nothing in between; *Play* and *Details* are no longer buttons, since the line at the bottom already says which button does what. The Library shows six larger covers in a line instead of eight, and only the selected one has its title below; its filters are on one line beside the name of the collection. *Compact Library*, in *Menu → Big Picture settings* and in *Settings → General*, makes the covers smaller and shows more of them.
+- **Big Picture: more rows on Home.** Down goes from the games played last to *Up next*, to the favourites and to the most played, one row in sight at a time, and each row keeps its place. The rows switched off for the desktop's Home are off here too. *All games*, at the end of each row, opens the Library.
+- **Big Picture: a game's figures in one line.** The sheet shows, beside *Play*, the play time, the last session, the achievements and what the plugins in use say in a word, such as how long the story takes from HowLongToBeat. The achievements are below, one press down.
+- **Big Picture: large text.** At 160% text the filters of the Library no longer push the covers out of sight, and with a theme that enlarges the text as well the title on Home is no longer squashed.
+- **Big Picture: the search has a button** beside the clock, for the mouse and for who does not know X.
+
 ## 0.6.0
 
 - **Big Picture: Kanso on a TV, with a controller.** A full-screen view in the theme in use: the selected game fills the screen with its wide picture and its logo, the others wait in a row below. It has the Home, the Library with its filters, a game's sheet (play or install, launch profiles, favourite, status, description, achievements), a search with a keyboard on screen (Latin, and Cyrillic in Russian) and the Store. It opens with **F11**, from the button in the top bar, from `Ctrl+K`, by holding ☰ on the controller, at every start if you choose so in *Settings → General*, or with the argument `--big-picture`, also when Kanso is already open. From anywhere in a long list, Y in the Library and ⧉ (View) in the Store go to the filters, and B back to the same place. A game started from there leaves Kanso behind it, at rest, and Kanso comes back to the front when the game closes. The menu can put the PC to sleep, restart it or shut it down, always after a question and never by force. Moving has quiet sounds, and after five minutes without a command a screensaver shows the games' pictures and the time; both can be changed or switched off. The guide: [docs/BIG-PICTURE.md](https://github.com/SpheralComa441/Kanso/blob/main/docs/BIG-PICTURE.md).

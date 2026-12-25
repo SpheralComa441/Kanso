@@ -127,6 +127,12 @@ export function BigMenu(props: BigMenuProps) {
             />
             <Item label={t("big.sounds")} isOn={settings.sounds} onClick={() => onChange({ sounds: !settings.sounds })} />
             <Item
+              label={t("big.compactLibrary")}
+              note={t("big.compactLibraryNote")}
+              isOn={settings.compactLibrary}
+              onClick={() => onChange({ compactLibrary: !settings.compactLibrary })}
+            />
+            <Item
               label={t("big.screensaver")}
               note={t("big.screensaverNote")}
               value={minutesLabel(settings.screensaverMinutes)}

@@ -1,6 +1,6 @@
 /**
  * What Big Picture decides without drawing: which command a button or a key is, which games
- * are on its Home and in which order, where a jump by letter lands, the keys of its on-screen
+ * are on its Home and in which rows, where a jump by letter lands, the keys of its on-screen
  * keyboard. No React and no Tauri here: plain functions, tested on their own
  * (tests/web/bigPicture.test.ts).
  */
@@ -88,50 +88,91 @@ export function commandKey(command: BigCommand): string {
 
 /* ------------------------------------------------------------------- home */
 
-/** Why a game is on the row of Home. */
-export type HomeGroup = "recent" | "upNext" | "favorites" | "library";
+/** The rows of Home, in the order they are in. */
+export type HomeRowId = "recent" | "upNext" | "favorites" | "mostPlayed" | "library";
 
-export interface HomeEntry {
-  game: DetectedGame;
-  group: HomeGroup;
+export interface HomeRow {
+  id: HomeRowId;
+  /** Never empty: a row with nothing in it is not there. */
+  games: DetectedGame[];
 }
 
-const MAX_RECENT = 10;
-const MAX_FAVORITES = 10;
-/** With fewer games than this, the row is filled from the library. */
+/** The rows that are also a part of the desktop's Home, by the name of that part. */
+const DESKTOP_PARTS: Partial<Record<HomeRowId, string>> = {
+  recent: "resume",
+  upNext: "upNext",
+  mostPlayed: "mostPlayed",
+};
+/** As many as one goes through without tiring; the Library has them all. */
+const ROW_MAX = 12;
+/** With fewer different games than this on Home, a last row lists others from the library. */
 const HOME_FILL = 12;
 
 /**
- * The games on the row of Home, each once: the ones played last that are still on disk, the
- * ones the user lined up to play next, the favourites; then, while there are few, the others
- * that are on disk. `games`: the ones not hidden.
+ * The rows of Home: the games played last that are still on disk, the ones the user lined up to
+ * play next, the favourites, the ones played most; then, while these show few games, others that
+ * are on disk. A game can be in more than one row. `games`: the ones not hidden. `hidden`: the
+ * parts the user left out of Home.
  */
-export function homeEntries(games: readonly DetectedGame[], upNext: readonly string[]): HomeEntry[] {
-  const entries: HomeEntry[] = [];
-  const seen = new Set<string>();
-  const add = (group: HomeGroup, list: readonly (DetectedGame | undefined)[], most: number) => {
-    let added = 0;
-    for (const game of list) {
-      if (!game || seen.has(game.id)) continue;
-      if (added >= most) return;
-      seen.add(game.id);
-      entries.push({ game, group });
-      added += 1;
-    }
-  };
+export function homeRows(
+  games: readonly DetectedGame[],
+  upNext: readonly string[],
+  hidden: readonly string[] = []
+): HomeRow[] {
   const byLastPlayed = (a: DetectedGame, b: DetectedGame) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0);
   const byId = new Map(games.map((game) => [game.id, game]));
-  add("recent", games.filter((game) => game.isInstalled && game.lastPlayedAt !== null).sort(byLastPlayed), MAX_RECENT);
-  add("upNext", upNext.map((id) => byId.get(id)), upNext.length);
+  const rows: HomeRow[] = [];
+  const add = (id: HomeRowId, list: DetectedGame[]) => {
+    const part = DESKTOP_PARTS[id];
+    if (list.length > 0 && !(part && hidden.includes(part))) rows.push({ id, games: list.slice(0, ROW_MAX) });
+  };
+  add("recent", games.filter((game) => game.isInstalled && game.lastPlayedAt !== null).sort(byLastPlayed));
+  add("upNext", upNext.flatMap((id) => byId.get(id) ?? []));
   add(
     "favorites",
-    games.filter((game) => game.isFavorite).sort((a, b) => Number(b.isInstalled) - Number(a.isInstalled) || byLastPlayed(a, b)),
-    MAX_FAVORITES
+    games.filter((game) => game.isFavorite).sort((a, b) => Number(b.isInstalled) - Number(a.isInstalled) || byLastPlayed(a, b))
   );
-  add("library", games.filter((game) => game.isInstalled), Math.max(0, HOME_FILL - entries.length));
-  // Nothing on disk at all: what there is in the library is still worth showing
-  if (entries.length === 0) add("library", games, HOME_FILL);
-  return entries;
+  add(
+    "mostPlayed",
+    games
+      .filter((game) => (game.playtimeMinutes ?? 0) > 0)
+      .sort((a, b) => (b.playtimeMinutes ?? 0) - (a.playtimeMinutes ?? 0))
+  );
+  const shown = new Set(rows.flatMap((row) => row.games.map((game) => game.id)));
+  if (shown.size < HOME_FILL) {
+    const others = games.filter((game) => game.isInstalled && !shown.has(game.id));
+    // Nothing on disk at all: what there is in the library is still worth showing
+    add("library", (others.length > 0 || rows.length > 0 ? others : [...games]).slice(0, HOME_FILL - shown.size));
+  }
+  return rows;
+}
+
+/** The games on Home, each once, in the order one meets them. */
+export function homeGames(rows: readonly HomeRow[]): DetectedGame[] {
+  return [...new Map(rows.flatMap((row) => row.games.map((game) => [game.id, game] as const))).values()];
+}
+
+/** Where one is on Home, and where one was in each of its rows. */
+export interface HomePlace {
+  row: HomeRowId | null;
+  /** `gameId` is `null` on what closes every row, the way to all the games. */
+  at: Partial<Record<HomeRowId, { gameId: string | null; index: number }>>;
+}
+
+export const FIRST_HOME_PLACE: HomePlace = { row: null, at: {} };
+
+/** The place in a row: the game that was selected wherever it is now, or what took its place. */
+export function placeInRow({ id, games }: HomeRow, place: HomePlace): number {
+  const spot = place.at[id];
+  if (!spot) return 0;
+  if (spot.gameId === null) return games.length;
+  const found = games.findIndex((game) => game.id === spot.gameId);
+  return found >= 0 ? found : Math.min(spot.index, games.length - 1);
+}
+
+/** The row one is in; the first one when that row is gone. */
+export function rowOfPlace(rows: readonly HomeRow[], place: HomePlace): number {
+  return Math.max(0, rows.findIndex((row) => row.id === place.row));
 }
 
 /** After how many minutes the screensaver can be told to start; 0 for never. */

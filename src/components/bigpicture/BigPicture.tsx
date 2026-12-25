@@ -3,7 +3,7 @@ import { LoaderCircle } from "lucide-react";
 import "./big-picture.css";
 import { useI18n, type MessageKey } from "../../i18n";
 import { runPowerAction } from "../../lib/backend";
-import { homeEntries } from "../../lib/bigPicture";
+import { FIRST_HOME_PLACE, homeGames, homeRows, placeInRow, rowOfPlace, type HomePlace } from "../../lib/bigPicture";
 import { BigSounds } from "../../lib/bigPictureSounds";
 import type {
   AppConfig,
@@ -11,6 +11,7 @@ import type {
   BigPictureConfig,
   DetectedGame,
   GameStatus,
+  PluginInfo,
   StoreConfig,
   ThemeStore,
 } from "../../types/game";
@@ -23,7 +24,7 @@ import {
   type PickerSpec,
 } from "./bigContext";
 import { BigGameSheet } from "./BigGameSheet";
-import { BigHome } from "./BigHome";
+import { BigHome, ROW_LABELS } from "./BigHome";
 import { BigInputProvider, focusFirst, LAYER } from "./bigInput";
 import { BigLibrary, FIRST_LIBRARY_VIEW, type BigLibraryView } from "./BigLibrary";
 import { BigMenu } from "./BigMenu";
@@ -71,6 +72,8 @@ export interface BigPictureProps {
   onSetStatus: (game: DetectedGame, status: GameStatus | null) => void;
   onSelectLaunchProfile: (game: DetectedGame, profileId: string | null) => void;
   onScan: () => void;
+  /** The plugins in use that have a figure for a game: how long it takes, how it is rated. */
+  figurePlugins: PluginInfo[];
   /** The Store has its page: neither the user nor the theme left it out. */
   storeOffered: boolean;
   storeTheme: ThemeStore;
@@ -158,7 +161,7 @@ export default function BigPicture(props: BigPictureProps) {
   const [chosenPage, setPage] = useState<Page>("home");
   const pages = ALL_PAGES.filter((one) => one.id !== "store" || props.storeOffered);
   const page: Page = pages.some((one) => one.id === chosenPage) ? chosenPage : "home";
-  const [homeId, setHomeId] = useState<string | null>(null);
+  const [homePlace, setHomePlace] = useState<HomePlace>(FIRST_HOME_PLACE);
   const [libraryView, setLibraryView] = useState<BigLibraryView>({ ...FIRST_LIBRARY_VIEW, installedOnly });
   const [isSearching, setIsSearching] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -180,7 +183,8 @@ export default function BigPicture(props: BigPictureProps) {
     };
   }, []);
 
-  const entries = useMemo(() => homeEntries(visibleGames, config.home.upNext), [visibleGames, config.home.upNext]);
+  const { upNext, hidden } = config.home;
+  const rows = useMemo(() => homeRows(visibleGames, upNext, hidden), [visibleGames, upNext, hidden]);
 
   // The focus is never nowhere: it goes to the page when it opens, and when its games arrive
   const hasGames = visibleGames.length > 0;
@@ -240,7 +244,7 @@ export default function BigPicture(props: BigPictureProps) {
   // Never over a game, nor while one is opening: what is on the TV then is not Kanso's to cover
   const isPlaying = playingId !== null || runningIds.size > 0;
   const [isSaving, onActivity] = useIdle(config.bigPicture.screensaverMinutes, inFront && !isPlaying && !opening);
-  const saverGames = useMemo(() => entries.slice(0, SAVER_GAMES).map((entry) => entry.game), [entries]);
+  const saverGames = useMemo(() => homeGames(rows).slice(0, SAVER_GAMES), [rows]);
 
   /* --------------------------------------------------------------- commands */
 
@@ -293,8 +297,19 @@ export default function BigPicture(props: BigPictureProps) {
     { name: "search", label: t("common.search") },
     { name: "menu", label: t("big.menu") },
   ];
+  const rowAt = rowOfPlace(rows, homePlace);
+  const row = rows[rowAt];
+  const nextRow = page === "home" && !resting ? rows[rowAt + 1] : undefined;
+  const homeGame = row?.games[placeInRow(row, homePlace)];
+  // What A does depends on what is selected: a game that is not on disk only has a sheet to open
+  const homeHints: Hint[] = homeGame?.isInstalled
+    ? [
+        { name: "confirm", label: t("big.play") },
+        { name: "details", label: t("big.details") },
+      ]
+    : [{ name: "confirm", label: t(homeGame ? "big.details" : "big.hintSelect") }];
   const hints: Record<Page, Hint[]> = {
-    home: [{ name: "confirm", label: t("big.play") }, { name: "details", label: t("big.details") }, ...everywhere],
+    home: [...homeHints, ...everywhere],
     library: [
       { name: "confirm", label: t("big.details") },
       { name: "details", label: t("big.filters") },
@@ -349,7 +364,16 @@ export default function BigPicture(props: BigPictureProps) {
               {resting ? (
                 <p className="big-empty">{t("big.resting")}</p>
               ) : page === "home" ? (
-                <BigHome entries={entries} selectedId={homeId} onSelect={setHomeId} />
+                <BigHome
+                  rows={rows}
+                  place={homePlace}
+                  onPlace={setHomePlace}
+                  total={visibleGames.length}
+                  onOpenLibrary={() => {
+                    setLibraryView((view) => ({ ...FIRST_LIBRARY_VIEW, sort: view.sort }));
+                    goToPage("library");
+                  }}
+                />
               ) : page === "store" ? (
                 <BigStore
                   games={visibleGames}
@@ -368,13 +392,18 @@ export default function BigPicture(props: BigPictureProps) {
                 />
               )}
             </div>
-            <BigFooter hints={hints[page]} />
+            <BigFooter hints={hints[page]} next={nextRow && t(ROW_LABELS[nextRow.id])} />
           </div>
 
           <div ref={setOverlay} className="big-overlay" />
           {isSearching && !resting && <BigSearch games={visibleGames} onClose={() => setIsSearching(false)} />}
           {sheetGame && !resting && (
-            <BigGameSheet key={sheetGame.id} game={sheetGame} onClose={() => onOpenSheet(null)} />
+            <BigGameSheet
+              key={sheetGame.id}
+              game={sheetGame}
+              plugins={props.figurePlugins}
+              onClose={() => onOpenSheet(null)}
+            />
           )}
           {isMenuOpen && (
             <BigMenu

@@ -1111,6 +1111,16 @@ export function SettingsModal({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
+                    <span>{t("big.compactLibrary")}</span>
+                    <input
+                      id="big-picture-compact-checkbox"
+                      type="checkbox"
+                      checked={bigPicture.compactLibrary}
+                      onChange={(e) => setBigPicture({ ...bigPicture, compactLibrary: e.target.checked })}
+                      className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
                     <span>{t("big.screensaver")}</span>
                     <select
                       id="big-picture-screensaver-select"

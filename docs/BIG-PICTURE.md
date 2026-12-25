@@ -1,7 +1,7 @@
 # Big Picture
 
-A full-screen view of Kanso for a controller and a TV: one game at a time fills the screen,
-the others wait in a row below. It wears the theme in use, whichever it is.
+A full-screen view of Kanso for a controller and a TV: one game at a time fills the screen, and
+one row of games is in sight below it. It wears the theme in use, whichever it is.
 
 ## Opening it
 
@@ -48,12 +48,25 @@ search.
 From anywhere in a long list, the button of the filters goes to them without moving the list.
 B, down, or the same button again go back to the game that was selected.
 
+On Home, down and up go from one row to the next and back; each row keeps the game that was
+selected in it. The line at the bottom says, on the left, which row comes next. Up from the
+first row goes to the pages and the search at the top.
+
 ## The pages
 
-- **Home**: the games played last, then the ones in *Up next*, then the favourites.
+- **Home**: a row at a time: the games played last, the ones in *Up next*, the favourites, the
+  most played. A row with nothing in it is not there, nor are the ones switched off for the
+  desktop's Home in *Settings*; in a small library, one more has the other games. *All games*, at
+  the end of each row, opens the Library.
 - **Library**: every game, with filters by collection, platform and genre, *Installed only* and
-  the order. A game's sheet has the launch profiles, the favourite, the status, the description
-  and the achievements.
+  the order. A filter shows its name until it is set, then what it is set to; in very large text,
+  its sign alone. *Menu → Big Picture settings → Compact Library*, also in *Settings → General*,
+  makes the covers smaller, with more of them in sight.
+- **A game's sheet**: play or install, the launch profiles, the favourite, the status, the
+  description and the genres, and one line of figures: play time, last session, achievements and,
+  from each plugin in use that has a short label for the covers, that label (how long the story
+  takes from *HowLongToBeat*, the share of good reviews on Steam from *Review scores*). The achievements
+  are below: down goes to them.
 - **Store**: the same discounts as the Store of the desktop view, one store per tab. The page of
   a deal opens in the browser, which a controller does not reach: it takes a mouse and a keyboard.
 

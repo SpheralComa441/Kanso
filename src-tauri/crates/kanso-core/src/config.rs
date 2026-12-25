@@ -102,11 +102,13 @@ pub struct BigPictureConfig {
     /// Minutes without a command before the screensaver starts; 0 for never, at most
     /// [`MAX_SCREENSAVER_MINUTES`].
     pub screensaver_minutes: u32,
+    /// Smaller covers in its Library, and more of them at once.
+    pub compact_library: bool,
 }
 
 impl Default for BigPictureConfig {
     fn default() -> Self {
-        Self { start_in: false, sounds: true, screensaver_minutes: 5 }
+        Self { start_in: false, sounds: true, screensaver_minutes: 5, compact_library: false }
     }
 }
 
@@ -1403,7 +1405,12 @@ mod tests {
             gamepad_navigation: false,
             expand_genres_on_click: false,
             compact_detail_windowed: false,
-            big_picture: BigPictureConfig { start_in: true, sounds: false, screensaver_minutes: 9_000 },
+            big_picture: BigPictureConfig {
+                start_in: true,
+                sounds: false,
+                screensaver_minutes: 9_000,
+                compact_library: true,
+            },
             ..AppConfig::default()
         };
 
@@ -1527,7 +1534,7 @@ mod tests {
         assert!(old.compact_detail_windowed, "windowed game sheet opens compact unless switched off");
         assert_eq!(
             old.big_picture,
-            BigPictureConfig { start_in: false, sounds: true, screensaver_minutes: 5 },
+            BigPictureConfig { start_in: false, sounds: true, screensaver_minutes: 5, compact_library: false },
             "Kanso opens on the desktop view until asked otherwise"
         );
         assert!(old.collections.is_empty());
@@ -1538,7 +1545,12 @@ mod tests {
         assert!(!saved.compact_detail_windowed);
         assert_eq!(
             saved.big_picture,
-            BigPictureConfig { start_in: true, sounds: false, screensaver_minutes: MAX_SCREENSAVER_MINUTES }
+            BigPictureConfig {
+                start_in: true,
+                sounds: false,
+                screensaver_minutes: MAX_SCREENSAVER_MINUTES,
+                compact_library: true
+            }
         );
         assert_eq!(saved.collections.len(), 1);
         assert_eq!(saved.collections[0].id, "gdr-backlog");

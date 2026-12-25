@@ -1,18 +1,21 @@
-import { useEffect, useState } from "react";
-import { CircleCheck, Download, Heart, Lock, Rocket, Trophy } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CircleCheck, CircleDashed, Download, Heart, Lock, Rocket, Trophy } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { getGameAchievements } from "../../lib/backend";
 import { GAME_STATUSES } from "../../lib/library";
 import { canInstall, platformLabel, sourceOf } from "../../lib/platforms";
-import type { Achievement, DetectedGame, GameStatus } from "../../types/game";
+import type { Achievement, DetectedGame, GameStatus, PluginInfo } from "../../types/game";
+import { usePluginPanels } from "../GameExtras";
 import { STATUS_LABEL_KEYS, StatusIcon } from "../StatusIcon";
-import { useBigPicture } from "./bigContext";
+import { roundPlaytime, useBigPicture } from "./bigContext";
 import { BigLayer, focusBig, LAYER, useBigCommands } from "./bigInput";
-import { BigFacts, BigFooter, BigHero, BigTitle, PlayButton } from "./BigParts";
+import { BigFacts, BigFooter, BigHero, BigNext, BigTitle, PlayButton } from "./BigParts";
 import { findSpatialNext } from "../../lib/spatialFocus";
 
 const NO_STATUS = "none";
 const STANDARD_LAUNCH = "";
+/** Genres and tags on the sheet: one line of them. */
+const NAMES_MOST = 6;
 /** Unlocked achievements shown before anyone asks for the whole list. */
 const ACHIEVEMENTS_FIRST = 6;
 
@@ -100,10 +103,67 @@ function Achievements({ game }: { game: DetectedGame }) {
   );
 }
 
+/** The figures of a game: Kanso's own, then the one each plugin has for it. */
+function Figures({ game, plugins }: { game: DetectedGame; plugins: PluginInfo[] }) {
+  const { t, duration, relativePast, number } = useI18n();
+  const panels = usePluginPanels(game, plugins);
+  const minutes = game.playtimeMinutes ?? 0;
+  const figures: { id: string; label: string; value: string }[] = [];
+  if (minutes > 0) figures.push({ id: "playtime", label: t("detail.playtime"), value: duration(roundPlaytime(minutes)) });
+  if (game.lastPlayedAt) {
+    figures.push({ id: "last", label: t("detail.lastPlayed"), value: relativePast(game.lastPlayedAt) });
+  }
+  if ((game.achievementsTotal ?? 0) > 0) {
+    figures.push({
+      id: "achievements",
+      label: t("achievements.title"),
+      value: `${number(game.achievementsUnlocked ?? 0)}/${number(game.achievementsTotal ?? 0)}`,
+    });
+  }
+  for (const { plugin, state } of panels) {
+    const badge = state.phase === "done" ? state.answer.data?.badge : null;
+    if (badge) figures.push({ id: `plugin:${plugin.id}`, label: badge.label ?? plugin.name, value: badge.text });
+  }
+  if (figures.length === 0) return null;
+  return (
+    <dl className="big-figures">
+      {figures.map(({ id, label, value }) => (
+        <div key={id}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** A button with a picture alone: its name comes up over it while it has the focus. */
+function IconButton({ label, pressed, onClick, children }: {
+  label: string;
+  pressed?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button" className="big-button big-icon" aria-label={label} aria-pressed={pressed} onClick={onClick}>
+      {children}
+      <span className="big-tip" aria-hidden="true">
+        {label}
+      </span>
+    </button>
+  );
+}
+
 /** Everything Big Picture tells about a game, and what can be done with it. */
-export function BigGameSheet({ game, onClose }: { game: DetectedGame; onClose: () => void }) {
+export function BigGameSheet({ game, plugins, onClose }: {
+  game: DetectedGame;
+  /** The plugins that have a figure for a game. */
+  plugins: PluginInfo[];
+  onClose: () => void;
+}) {
   const { t } = useI18n();
   const { install, toggleFavorite, setStatus, selectLaunchProfile, pick, still } = useBigPicture();
+  const stageRef = useRef<HTMLElement>(null);
   const client = platformLabel(sourceOf(game), t);
   const profiles = game.isInstalled ? (game.launchProfiles ?? []) : [];
   const profile = profiles.find((one) => one.id === game.activeLaunchProfile) ?? null;
@@ -123,7 +183,11 @@ export function BigGameSheet({ game, onClose }: { game: DetectedGame; onClose: (
     const behavior = still ? "instant" : "smooth";
     if (next) {
       focusBig(next);
-      if (next.closest(".big-actions")) scroller.scrollTo({ top: 0, behavior });
+      // Back at the buttons, the first screen is whole again: its end, where it is a tall one
+      if (next.closest(".big-actions")) {
+        const top = Math.max(0, (stageRef.current?.offsetHeight ?? 0) - scroller.clientHeight);
+        scroller.scrollTo({ top, behavior });
+      }
     } else {
       scroller.scrollBy({ top: (command.direction === "down" ? 0.4 : -0.4) * scroller.clientHeight, behavior });
     }
@@ -153,55 +217,66 @@ export function BigGameSheet({ game, onClose }: { game: DetectedGame; onClose: (
       onPick: (id) => selectLaunchProfile(game, id === STANDARD_LAUNCH ? null : id),
     });
 
+  const names = [...game.genres, ...game.tags.filter((tag) => !game.genres.includes(tag))].slice(0, NAMES_MOST);
+
   return (
     <BigLayer layer={LAYER.sheet} label={game.title} className="big-sheet">
       <div className="big-sheet-body scroll-area">
         <BigHero game={game} />
-        <header className="big-stage">
+        <header ref={stageRef} className="big-stage">
           <BigTitle game={game} />
-          <BigFacts game={game} />
-          <div className="big-actions">
-            {game.isInstalled ? (
-              <PlayButton game={game} first />
-            ) : (
-              canInstall(game) && (
-                <button type="button" className="big-button" data-primary="" data-big-first="" onClick={() => install(game)}>
-                  <Download aria-hidden="true" />
-                  <span>{t("common.install")}</span>
+          <BigFacts game={game} brief />
+          <div className="big-lead">
+            {game.shortDescription && <p className="big-about">{game.shortDescription}</p>}
+            {names.length > 0 && (
+              <p className="big-genres">
+                {names.map((name) => (
+                  <span key={name}>{name}</span>
+                ))}
+              </p>
+            )}
+          </div>
+          <div className="big-band">
+            <div className="big-actions">
+              {game.isInstalled ? (
+                <PlayButton game={game} first />
+              ) : (
+                canInstall(game) && (
+                  <button type="button" className="big-button" data-primary="" data-big-first="" onClick={() => install(game)}>
+                    <Download aria-hidden="true" />
+                    <span>{t("common.install")}</span>
+                  </button>
+                )
+              )}
+              {profiles.length > 0 && (
+                <button type="button" className="big-button" onClick={pickProfile}>
+                  <Rocket aria-hidden="true" />
+                  <span>{profile?.name ?? t("big.standardLaunch")}</span>
                 </button>
-              )
-            )}
-            <button type="button" className="big-button" aria-pressed={game.isFavorite} onClick={() => toggleFavorite(game)}>
-              <Heart aria-hidden="true" className={game.isFavorite ? "fill-current" : ""} />
-              <span>{t(game.isFavorite ? "detail.inFavorites" : "detail.favorite")}</span>
-            </button>
-            <button type="button" className="big-button" onClick={pickStatus}>
-              {game.status && <StatusIcon status={game.status} className="" />}
-              <span>{game.status ? t(STATUS_LABEL_KEYS[game.status]) : t("big.setStatus")}</span>
-            </button>
-            {profiles.length > 0 && (
-              <button type="button" className="big-button" onClick={pickProfile}>
-                <Rocket aria-hidden="true" />
-                <span>{profile?.name ?? t("big.standardLaunch")}</span>
-              </button>
-            )}
+              )}
+              <IconButton
+                label={t(game.isFavorite ? "detail.inFavorites" : "detail.favorite")}
+                pressed={game.isFavorite}
+                onClick={() => toggleFavorite(game)}
+              >
+                <Heart aria-hidden="true" className={game.isFavorite ? "fill-current" : ""} />
+              </IconButton>
+              <IconButton
+                label={game.status ? t(STATUS_LABEL_KEYS[game.status]) : t("big.setStatus")}
+                onClick={pickStatus}
+              >
+                {game.status ? <StatusIcon status={game.status} className="" /> : <CircleDashed aria-hidden="true" />}
+              </IconButton>
+            </div>
+            <Figures game={game} plugins={plugins} />
           </div>
           {!game.isInstalled && (
             <p className="big-note">
               {canInstall(game) ? t("detail.installVia", { client }) : t("detail.installManually", { client })}
             </p>
           )}
+          {(game.achievementsTotal ?? 0) > 0 && <BigNext label={t("achievements.title")} />}
         </header>
-        {(game.shortDescription || game.genres.length > 0) && (
-          <section className="big-section">
-            {game.shortDescription && <p className="big-about">{game.shortDescription}</p>}
-            <p className="big-genres">
-              {[...game.genres, ...game.tags.filter((tag) => !game.genres.includes(tag)).slice(0, 6)].map((name) => (
-                <span key={name}>{name}</span>
-              ))}
-            </p>
-          </section>
-        )}
         <Achievements game={game} />
       </div>
       <BigFooter

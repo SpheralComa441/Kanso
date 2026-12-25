@@ -397,6 +397,8 @@ export interface BigPictureConfig {
   sounds: boolean;
   /** Minutes without a command before the screensaver starts (up to 60); 0 for never. */
   screensaverMinutes: number;
+  /** Smaller covers in its Library, and more of them at once. */
+  compactLibrary: boolean;
 }
 
 /** What the menu of Big Picture can do with the PC: these three, and nothing else. */

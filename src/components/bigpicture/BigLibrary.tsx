@@ -88,7 +88,7 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
   }, [pool, view.platform, view.genre, view.sort, lang]);
 
   const ids = useMemo(() => shown.map((game) => game.id), [shown]);
-  const { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove } = useBigGrid({
+  const { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove, screenful } = useBigGrid({
     ids,
     selectedId: view.selectedId,
     onSelect: (selectedId) => onChange({ selectedId }),
@@ -105,7 +105,7 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
       goTo(
         view.sort === "title" && view.collection !== "recent"
           ? jumpByLetter(shown.map((game) => game.title), from, command.delta)
-          : Math.min(shown.length - 1, Math.max(0, from + command.delta * 14)),
+          : Math.min(shown.length - 1, Math.max(0, from + command.delta * screenful())),
         false
       );
       return true;
@@ -189,49 +189,60 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
       onPick: (id) => onChange({ sort: id as LibrarySort, selectedId: null }),
     });
 
+  // The heading says which games these are. A filter says what it is about until it is set, and
+  // then what to: a line full of "all of this" and "all of that" is long and tells nothing
   return (
-    <section className="big-library">
-      <div className="big-filters">
-        <BigFilter
-          icon={<Library aria-hidden="true" />}
-          label={t("big.collection")}
-          value={custom?.name ?? t(COLLECTION_KEYS[view.collection])}
-          isSet={custom !== null || view.collection !== "all"}
-          onClick={pickCollection}
-        />
-        <BigFilter
-          icon={<Layers aria-hidden="true" />}
-          label={t("big.platform")}
-          value={view.platform ? sourceGroupLabel(view.platform, t) : t("big.allPlatforms")}
-          isSet={view.platform !== null}
-          onClick={pickPlatform}
-        />
-        <BigFilter
-          icon={<Tags aria-hidden="true" />}
-          label={t("big.genre")}
-          value={genres.find((genre) => genre.key === view.genre)?.label ?? view.genre ?? t("big.allGenres")}
-          isSet={view.genre !== null}
-          onClick={pickGenre}
-        />
-        <button
-          type="button"
-          className="big-filter"
-          data-set={view.installedOnly ? "" : undefined}
-          aria-pressed={view.installedOnly}
-          disabled={!custom && view.collection === "notInstalled"}
-          onClick={() => onChange({ installedOnly: !view.installedOnly, selectedId: null })}
-        >
-          <HardDrive aria-hidden="true" />
-          <span>{t("big.installed")}</span>
-        </button>
-        <BigFilter
-          icon={<ArrowDownAZ aria-hidden="true" />}
-          label={t("sort.label")}
-          value={t(SORT_LABEL_KEYS[view.sort])}
-          isSet={false}
-          onClick={pickSort}
-        />
-        <p className="big-count">{plural("games", shown.length)}</p>
+    <section className="big-library" data-compact={config.bigPicture.compactLibrary ? "" : undefined}>
+      <div className="big-head">
+        <div className="big-head-name">
+          <h1>{custom?.name ?? t(COLLECTION_KEYS[view.collection])}</h1>
+          <p className="big-count">{plural("games", shown.length)}</p>
+        </div>
+        <div className="big-filters scroll-area">
+          <BigFilter
+            icon={<Library aria-hidden="true" />}
+            label={t("big.collection")}
+            value={custom?.name ?? t(COLLECTION_KEYS[view.collection])}
+            text={t("big.collection")}
+            isSet={custom !== null || view.collection !== "all"}
+            onClick={pickCollection}
+          />
+          <BigFilter
+            icon={<Layers aria-hidden="true" />}
+            label={t("big.platform")}
+            value={view.platform ? sourceGroupLabel(view.platform, t) : t("big.allPlatforms")}
+            text={view.platform ? undefined : t("big.platform")}
+            isSet={view.platform !== null}
+            onClick={pickPlatform}
+          />
+          <BigFilter
+            icon={<Tags aria-hidden="true" />}
+            label={t("big.genre")}
+            value={genres.find((genre) => genre.key === view.genre)?.label ?? view.genre ?? t("big.allGenres")}
+            text={view.genre ? undefined : t("big.genre")}
+            isSet={view.genre !== null}
+            onClick={pickGenre}
+          />
+          <button
+            type="button"
+            className="big-filter"
+            data-set={view.installedOnly ? "" : undefined}
+            aria-pressed={view.installedOnly}
+            disabled={!custom && view.collection === "notInstalled"}
+            onClick={() => onChange({ installedOnly: !view.installedOnly, selectedId: null })}
+          >
+            <HardDrive aria-hidden="true" />
+            <span>{t("big.installed")}</span>
+          </button>
+          <BigFilter
+            icon={<ArrowDownAZ aria-hidden="true" />}
+            label={t("sort.label")}
+            value={t(SORT_LABEL_KEYS[view.sort])}
+            text={view.sort === FIRST_LIBRARY_VIEW.sort ? t("sort.label") : undefined}
+            isSet={false}
+            onClick={pickSort}
+          />
+        </div>
       </div>
       <div className="big-scroll scroll-area">
         {shown.length === 0 && <p className="big-empty">{t("big.noneHere")}</p>}

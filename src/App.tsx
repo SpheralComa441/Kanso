@@ -1585,6 +1585,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     () => plugins.filter((plugin) => plugin.enabled && plugin.gameDetails),
     [plugins]
   );
+  const figurePlugins = useMemo(() => detailPlugins.filter((plugin) => plugin.badge), [detailPlugins]);
   // What the plugins add to Home: asked only while Home is the page on screen and its theme
   // has a place for them (once the installed themes are read: before that the theme on screen
   // may not be the user's), never at startup on another page
@@ -2056,6 +2057,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           onSetStatus={(game, status) => void handleSetStatus(game, status)}
           onSelectLaunchProfile={(game, profileId) => void handleSelectLaunchProfile(game, profileId)}
           onScan={() => void performScan(true)}
+          figurePlugins={figurePlugins}
           storeOffered={storeOffered}
           storeTheme={activeTheme.store}
           ownedSteamAppIds={ownedSteamAppIds}
