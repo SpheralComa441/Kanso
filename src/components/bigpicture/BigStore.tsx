@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDownWideNarrow, BadgePercent, ExternalLink, EyeOff, Heart, LoaderCircle, RotateCw, Tag, TriangleAlert, X } from "lucide-react";
+import { ArrowDownWideNarrow, BadgePercent, Heart, LoaderCircle, RotateCw, Tag, TriangleAlert, X } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { storeLabel } from "../../lib/deals";
-import { DEAL_SORTS, MAX_PRICES, MIN_DISCOUNTS, useDeals, useDealWords } from "../../lib/useDeals";
-import type { Deal, DealSort, DetectedGame, LikedDeal, StoreConfig, StoreTab, ThemeStore } from "../../types/game";
+import { DEAL_SORTS, MAX_PRICES, MIN_DISCOUNTS, useDeals } from "../../lib/useDeals";
+import type { DealSort, DetectedGame, StoreConfig, StoreTab, ThemeStore } from "../../types/game";
 import { useBigPicture } from "./bigContext";
+import { BigDeal, DealDiscount, DealEnding, DealPicture, DealPrice, itemOf, type StoreItem } from "./BigDeal";
 import { useBigGrid } from "./bigGrid";
-import { BigLayer, focusBig, LAYER, useBigCommands } from "./bigInput";
+import { focusBig, LAYER, useBigCommands } from "./bigInput";
 import { BigFilter, BigScroll } from "./BigParts";
 import { BigTyping } from "./BigSearch";
 
@@ -39,131 +40,8 @@ interface BigStoreProps {
   onError: (message: string) => void;
   /** Told whenever it changes: the page itself has no room for it. */
   onBar: (bar: StoreBar) => void;
-}
-
-/** A place of the grid: a deal, or one the user liked that the stores no longer list. */
-interface StoreItem {
-  id: string;
-  deal: Deal | null;
-  entry: Pick<LikedDeal, "store" | "title" | "url">;
-  /** Something to say about it that is not in the deal. */
-  note?: string;
-}
-
-const itemOf = (deal: Deal, note?: string): StoreItem => ({ id: deal.id, deal, entry: deal, note });
-
-function DealPicture({ item, children }: { item: StoreItem; children?: React.ReactNode }) {
-  const url = item.deal?.imageUrl ?? null;
-  const [failed, setFailed] = useState<string | null>(null);
-  return (
-    <span className="big-deal-art">
-      {url && failed !== url ? (
-        <img src={url} alt="" draggable={false} onError={() => setFailed(url)} />
-      ) : (
-        <span className="big-cover-blank">{item.entry.title}</span>
-      )}
-      {children}
-    </span>
-  );
-}
-
-function DealPrice({ deal }: { deal: Deal }) {
-  const { t, money } = useI18n();
-  if (deal.upcoming) {
-    return <span className="big-price">{deal.originalPrice !== null && money(deal.originalPrice, deal.currency)}</span>;
-  }
-  return (
-    <span className="big-price">
-      {deal.originalPrice !== null && deal.originalPrice > deal.finalPrice && (
-        <s>{money(deal.originalPrice, deal.currency)}</s>
-      )}
-      <strong>{deal.finalPrice === 0 ? t("deals.free") : money(deal.finalPrice, deal.currency)}</strong>
-    </span>
-  );
-}
-
-/** On the picture of a tile, which has no room for every date: only what cannot wait. */
-function DealEnding({ deal }: { deal: Deal }) {
-  const { endsSoon, timing } = useDealWords(deal);
-  return endsSoon || deal.upcoming ? timing && <span className="big-ending">{timing}</span> : null;
-}
-
-function DealDiscount({ deal }: { deal: Deal }) {
-  const { t } = useI18n();
-  if (deal.upcoming) return null;
-  return <span className="big-discount">{deal.finalPrice === 0 ? t("deals.free") : `-${deal.discountPercent}%`}</span>;
-}
-
-/** Who sells it and until when. */
-function DealWhere({ deal }: { deal: Deal }) {
-  const { store, endsSoon, timing } = useDealWords(deal);
-  return (
-    <>
-      {store}
-      {timing && <span data-soon={endsSoon ? "" : undefined}>{timing}</span>}
-    </>
-  );
-}
-
-/** A deal up close: what it is, what it costs, and the way to the store's page. */
-function BigDeal({ item, owned, liked, onOpen, onToggleLike, onHide, onClose }: {
-  item: StoreItem;
-  owned: boolean;
-  liked: boolean;
-  onOpen: () => void;
-  onToggleLike: () => void;
-  onHide: () => void;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const { deal, entry } = item;
-  useBigCommands(LAYER.sheet, (command) => {
-    if (command.type === "back") onClose();
-    else if (command.type === "details") onToggleLike();
-    else return false;
-    return true;
-  });
-  return (
-    <BigLayer layer={LAYER.sheet} label={entry.title} className="big-veil">
-      <div className="big-dialog big-deal-sheet">
-        <DealPicture item={item}>{deal && <DealDiscount deal={deal} />}</DealPicture>
-        <div className="big-deal-head">
-          <h2>{entry.title}</h2>
-          {deal && <DealPrice deal={deal} />}
-        </div>
-        <p className="big-deal-where">
-          {deal ? <DealWhere deal={deal} /> : storeLabel(entry.store, t)}
-          {item.note && <span>{item.note}</span>}
-          {owned && <span>{t("deals.owned")}</span>}
-        </p>
-        {deal && deal.genres.length > 0 && (
-          <div className="big-genres">
-            {deal.genres.slice(0, 5).map((genre) => (
-              <span key={genre}>{genre}</span>
-            ))}
-          </div>
-        )}
-        <p className="big-note">{t("big.browserNote")}</p>
-        <div className="big-actions">
-          <button type="button" className="big-button" data-primary="" data-big-first="" onClick={onOpen}>
-            <ExternalLink aria-hidden="true" />
-            <span>{t("big.openIn", { store: deal?.seller ?? storeLabel(entry.store, t) })}</span>
-          </button>
-          <button type="button" className="big-button" aria-pressed={liked} onClick={onToggleLike}>
-            <Heart aria-hidden="true" className={liked ? "fill-current" : ""} />
-            <span>{t("big.like")}</span>
-          </button>
-          {deal && (
-            <button type="button" className="big-button" onClick={onHide}>
-              <EyeOff aria-hidden="true" />
-              <span>{t("big.hide")}</span>
-            </button>
-          )}
-        </div>
-      </div>
-      <button type="button" tabIndex={-1} aria-hidden="true" className="big-veil-close" onClick={onClose} />
-    </BigLayer>
-  );
+  /** The tab to open on, if not the first. */
+  firstTab: StoreTab | null;
 }
 
 /**
@@ -171,11 +49,11 @@ function BigDeal({ item, owned, liked, onOpen, onToggleLike, onHide, onClose }: 
  * (both are lib/useDeals.ts), in a grid. A deal is bought in the browser, where the controller
  * does not reach: the sheet of a deal says so before opening it.
  */
-export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onError, onBar }: BigStoreProps) {
+export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onError, onBar, firstTab }: BigStoreProps) {
   const { t, number } = useI18n();
   const { config, pick, overlay } = useBigPicture();
   const store = config.store;
-  const deals = useDeals({ games, ownedSteamAppIds, store, onChangeStore, theme, onError });
+  const deals = useDeals({ games, ownedSteamAppIds, store, onChangeStore, theme, onError, firstTab });
   const { tabs, tab, listTab, ordered, picks, likedNow, likedIds, narrowed } = deals;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [opened, setOpened] = useState<StoreItem | null>(null);

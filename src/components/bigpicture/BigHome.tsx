@@ -1,10 +1,15 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { flushSync } from "react-dom";
-import { ChevronUp, LayoutGrid } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal, flushSync } from "react-dom";
+import { ChevronUp, Heart, LayoutGrid, Sparkles, Store } from "lucide-react";
 import { useI18n, type MessageKey } from "../../i18n";
+import { openStorePage } from "../../lib/backend";
 import { placeInRow, rowOfPlace, type HomePlace, type HomeRow, type HomeRowId } from "../../lib/bigPicture";
-import type { DetectedGame } from "../../types/game";
+import { withDealHidden, withLikeToggled } from "../../lib/deals";
+import { useDeals, type DealsOptions } from "../../lib/useDeals";
+import type { Deal, DetectedGame, StoreConfig } from "../../types/game";
+import type { PluginCommandEntry } from "../Header";
 import { useBigPicture } from "./bigContext";
+import { BigDeal, DealDiscount, DealFacts, DealPicture, itemOf } from "./BigDeal";
 import { focusBig, LAYER, useBigCommands } from "./bigInput";
 import { BigCover, BigFacts, BigHero, BigTitle } from "./BigParts";
 
@@ -14,10 +19,28 @@ export const ROW_LABELS: Record<HomeRowId, MessageKey> = {
   favorites: "collection.favorites",
   mostPlayed: "home.mostPlayed",
   library: "big.library",
+  deals: "big.dealsForYou",
 };
 
 /** How many games on each side of the selected one get their pictures ahead of time. */
 const ART_AHEAD = 4;
+
+/** What a row ends with, by id: the ways to other places, after its games or its deals. */
+export function waysOf(row: HomeRow, commands: readonly PluginCommandEntry[]): string[] {
+  return row.id === "deals" ? ["store"] : ["all", ...commands.map((one) => `${one.pluginId}:${one.commandId}`)];
+}
+
+/**
+ * Reads the first pages of the stores for the last row of Home. It draws nothing, and is there
+ * whatever the page: the row is found as it was left.
+ */
+export function BigHomeDeals({ onDeals, ...options }: Omit<DealsOptions, "firstPagesOnly" | "firstTab"> & {
+  onDeals: (deals: Deal[]) => void;
+}) {
+  const { picks } = useDeals({ ...options, firstPagesOnly: true });
+  useEffect(() => onDeals([...picks.alike, ...picks.different]), [picks, onDeals]);
+  return null;
+}
 
 interface BigHomeProps {
   rows: HomeRow[];
@@ -26,29 +49,98 @@ interface BigHomeProps {
   /** How many games there are in all, and the way to them. */
   total: number;
   onOpenLibrary: () => void;
+  /** What the plugins can be asked: "What should I play tonight?" */
+  commands: PluginCommandEntry[];
+  onCommand: (command: PluginCommandEntry) => void;
+  ownedSteamAppIds: ReadonlySet<string>;
+  onChangeStore: (next: StoreConfig) => void;
+  /** To the deals the Store has for the user. */
+  onOpenStore: () => void;
+  onError: (message: string) => void;
+}
+
+interface Tile {
+  id: string;
+  label: string;
+  content: ReactNode;
+  open: () => void;
+  game?: DetectedGame;
+  deal?: Deal;
 }
 
 /**
  * One game fills the screen; the others wait in a row at the bottom. The other rows are above
  * and below, one in sight at a time.
  */
-export function BigHome({ rows, place, onPlace, total, onOpenLibrary }: BigHomeProps) {
+export function BigHome(props: BigHomeProps) {
+  const { rows, place, onPlace, total, onOpenLibrary, commands, onCommand, ownedSteamAppIds, onChangeStore } = props;
   const { t, plural } = useI18n();
-  const { play, openSheet, wantArt } = useBigPicture();
+  const { config, play, openSheet, wantArt, overlay } = useBigPicture();
+  const [opened, setOpened] = useState<Deal | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const pressedSelected = useRef(false);
   const rowAt = rowOfPlace(rows, place);
   const row = rows[rowAt] as HomeRow | undefined;
-  const index = row ? placeInRow(row, place) : 0;
-  /** `null` on what closes the row, the way to all the games. */
-  const selected = row?.games[index] ?? null;
-  /** The game whose picture is behind: there, the last of the row. */
-  const behind: DetectedGame | null = selected ?? row?.games[row.games.length - 1] ?? null;
+  const placeIn = (one: HomeRow) => placeInRow(one, place, waysOf(one, commands));
+  const index = row ? placeIn(row) : 0;
+  const likedIds = useMemo(() => new Set(config.store.liked.map((one) => one.id)), [config.store.liked]);
+  const toggleLike = (deal: Deal) => onChangeStore(withLikeToggled(config.store, deal));
+
+  /** A tile that leads elsewhere. */
+  const way = (id: string, icon: ReactNode, label: string, open: () => void): Tile => ({
+    id,
+    label,
+    open,
+    content: (
+      <span className="big-cover big-all">
+        {icon}
+        <span>{label}</span>
+      </span>
+    ),
+  });
+  const tiles: Tile[] = !row
+    ? []
+    : row.id === "deals"
+      ? [
+          ...row.deals.map((deal) => ({
+            id: deal.id,
+            label: deal.title,
+            deal,
+            open: () => setOpened(deal),
+            content: (
+              <DealPicture item={itemOf(deal)}>
+                <DealDiscount deal={deal} />
+                {likedIds.has(deal.id) && (
+                  <span className="big-liked">
+                    <Heart role="img" aria-label={t("store.liked")} className="favorite-on-cover" />
+                  </span>
+                )}
+              </DealPicture>
+            ),
+          })),
+          way("store", <Store aria-hidden="true" />, t("big.openStore"), props.onOpenStore),
+        ]
+      : [
+          ...row.games.map((game) => ({
+            id: game.id,
+            label: game.title,
+            game,
+            open: () => play(game),
+            content: <BigCover game={game} />,
+          })),
+          way("all", <LayoutGrid aria-hidden="true" />, t("collection.all"), onOpenLibrary),
+          ...commands.map((command) =>
+            way(`${command.pluginId}:${command.commandId}`, <Sparkles aria-hidden="true" />, command.title, () => onCommand(command))
+          ),
+        ];
+  const selected = tiles[index] as Tile | undefined;
+  /** What is behind: where a tile leads elsewhere, the picture of the last thing in the row. */
+  const behind = selected?.game || selected?.deal ? selected : tiles.filter((tile) => tile.game ?? tile.deal).pop();
   const cardAt = (at: number) => trackRef.current?.children[at] as HTMLElement | undefined;
 
   const select = (at: number) => {
-    if (row) onPlace({ row: row.id, at: { ...place.at, [row.id]: { gameId: row.games[at]?.id ?? null, index: at } } });
+    if (row && tiles[at]) onPlace({ row: row.id, at: { ...place.at, [row.id]: { id: tiles[at].id, index: at } } });
   };
   /** Another row takes the place of this one, with the focus where it was in it. */
   const goToRow = (at: number) => {
@@ -56,13 +148,14 @@ export function BigHome({ rows, place, onPlace, total, onOpenLibrary }: BigHomeP
     if (!next) return;
     // Drawn at once: the focus never stays on nothing, and the step is heard
     flushSync(() => onPlace({ ...place, row: next.id }));
-    focusBig(cardAt(placeInRow(next, place)));
+    focusBig(cardAt(placeIn(next)));
   };
 
   useBigCommands(LAYER.page, (command) => {
     if (!row) return false;
     if (command.type === "details") {
-      if (selected) openSheet(selected);
+      if (selected?.game) openSheet(selected.game);
+      else if (selected?.deal) toggleLike(selected.deal);
       return true;
     }
     if (command.type !== "move") return false;
@@ -79,16 +172,23 @@ export function BigHome({ rows, place, onPlace, total, onOpenLibrary }: BigHomeP
     return true;
   });
 
+  // What had the focus left the row (a deal hidden, or one that ended): its place takes it
+  useEffect(() => {
+    if (document.activeElement === document.body && !document.querySelector("[role=dialog]")) focusBig(cardAt(index));
+  }, [row, index]);
+
   // The pictures of the neighbours, nearest first, then what waits in the rows above and below:
   // going along finds them ready
   useEffect(() => {
     if (!row) return;
     const near: (DetectedGame | undefined)[] = [];
     for (let step = 1; step <= ART_AHEAD; step += 1) near.push(row.games[index + step], row.games[index - step]);
-    for (const other of [rows[rowAt + 1], rows[rowAt - 1]]) if (other) near.push(other.games[placeInRow(other, place)]);
+    for (const other of [rows[rowAt + 1], rows[rowAt - 1]]) {
+      if (other) near.push(other.games[placeInRow(other, place, waysOf(other, commands))]);
+    }
     const timer = window.setTimeout(() => wantArt(near.flatMap((game) => game?.id ?? [])), 600);
     return () => window.clearTimeout(timer);
-  }, [rows, row, rowAt, index, place, wantArt]);
+  }, [rows, row, rowAt, index, place, commands, wantArt]);
 
   // The row slides so that the selected game is always whole, with one before it in sight
   useLayoutEffect(() => {
@@ -116,39 +216,36 @@ export function BigHome({ rows, place, onPlace, total, onOpenLibrary }: BigHomeP
     lastRowAt.current = rowAt;
   }
 
-  if (!row) {
+  if (!row || !selected) {
     return (
       <section className="big-home">
         <p className="big-empty">{t("big.empty")}</p>
       </section>
     );
   }
-  const card = (at: number) => ({
-    type: "button" as const,
-    className: "big-card",
-    "data-big-first": at === index ? "" : undefined,
-    "data-selected": at === index ? "" : undefined,
-    onFocus: () => {
-      if (at !== index) select(at);
-    },
-  });
+  const { game, deal } = selected;
   return (
     <section className="big-home">
-      <BigHero game={behind} />
-      <div className="big-stage" key={selected?.id ?? "all"}>
-        {selected ? (
+      <BigHero game={behind?.game ?? null} picture={behind?.deal?.imageUrl ?? null} />
+      <div className="big-stage" key={selected.id}>
+        {game ? (
           <>
-            <BigTitle game={selected} />
-            <BigFacts game={selected} />
+            <BigTitle game={game} />
+            <BigFacts game={game} />
+          </>
+        ) : deal ? (
+          <>
+            <h1 className="big-title">{deal.title}</h1>
+            <DealFacts deal={deal} owned={deal.steamAppid !== null && ownedSteamAppIds.has(deal.steamAppid)} />
           </>
         ) : (
           <>
-            <h1 className="big-title">{t("collection.all")}</h1>
-            <p className="big-facts">{plural("games", total)}</p>
+            <h1 className="big-title">{selected.label}</h1>
+            {selected.id === "all" && <p className="big-facts">{plural("games", total)}</p>}
           </>
         )}
       </div>
-      <div className="big-shelf" key={row.id} data-from={from.current}>
+      <div className="big-shelf" key={row.id} data-row={row.id} data-from={from.current}>
         <h2>
           {rowAt > 0 && (
             // For the mouse: the controller has its own way up
@@ -166,31 +263,52 @@ export function BigHome({ rows, place, onPlace, total, onOpenLibrary }: BigHomeP
         </h2>
         <div ref={rowRef} className="big-row">
           <div ref={trackRef} className="big-track">
-            {row.games.map((game, at) => (
+            {tiles.map((tile, at) => (
               <button
-                key={game.id}
-                {...card(at)}
-                aria-label={game.title}
+                key={tile.id}
+                type="button"
+                className="big-card"
+                data-big-first={at === index ? "" : undefined}
+                data-selected={at === index ? "" : undefined}
+                aria-label={tile.label}
+                onFocus={() => {
+                  if (at !== index) select(at);
+                }}
                 onMouseDown={() => {
                   pressedSelected.current = at === index;
                 }}
                 onClick={(event) => {
-                  // With the mouse the first click selects and the second one starts
-                  if (event.detail === 0 || pressedSelected.current) play(game);
+                  // With the mouse the first click on a game selects it and the second one starts it
+                  const isThing = tile.game !== undefined || tile.deal !== undefined;
+                  if (!isThing || event.detail === 0 || pressedSelected.current) tile.open();
                 }}
               >
-                <BigCover game={game} />
+                {tile.content}
               </button>
             ))}
-            <button {...card(row.games.length)} aria-label={t("collection.all")} onClick={onOpenLibrary}>
-              <span className="big-cover big-all">
-                <LayoutGrid aria-hidden="true" />
-                <span>{t("collection.all")}</span>
-              </span>
-            </button>
           </div>
         </div>
       </div>
+      {opened &&
+        overlay &&
+        createPortal(
+          <BigDeal
+            item={itemOf(opened)}
+            owned={opened.steamAppid !== null && ownedSteamAppIds.has(opened.steamAppid)}
+            liked={likedIds.has(opened.id)}
+            onOpen={() => {
+              setOpened(null);
+              openStorePage(opened.url).catch((err) => props.onError(typeof err === "string" ? err : t("deals.openError")));
+            }}
+            onToggleLike={() => toggleLike(opened)}
+            onHide={() => {
+              setOpened(null);
+              onChangeStore(withDealHidden(config.store, opened));
+            }}
+            onClose={() => setOpened(null)}
+          />,
+          overlay
+        )}
     </section>
   );
 }

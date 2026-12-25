@@ -1,9 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownToLine, FolderSync, LogOut, Monitor, Moon, Power, RotateCcw, Settings } from "lucide-react";
+import {
+  ArrowDownToLine,
+  ChartColumn,
+  FolderSync,
+  LogOut,
+  Monitor,
+  Moon,
+  Newspaper,
+  Power,
+  RotateCcw,
+  Settings,
+  Sparkles,
+} from "lucide-react";
 import { useI18n, type MessageKey } from "../../i18n";
 import { getPowerActions } from "../../lib/backend";
 import { SCREENSAVER_CHOICES } from "../../lib/bigPicture";
 import type { AppUpdateInfo, BigPictureConfig, DetectedGame, PowerAction } from "../../types/game";
+import type { PluginCommandEntry } from "../Header";
 import { useBigPicture } from "./bigContext";
 import { BigLayer, focusFirst, LAYER, useBigCommands } from "./bigInput";
 
@@ -11,6 +24,13 @@ const POWER: Record<PowerAction, { icon: typeof Power; label: MessageKey; ask: M
   sleep: { icon: Moon, label: "big.sleep", ask: "big.sleepAsk" },
   restart: { icon: RotateCcw, label: "big.restart", ask: "big.restartAsk" },
   shutDown: { icon: Power, label: "big.shutDown", ask: "big.shutDownAsk" },
+};
+
+/** The pages that are not among the names at the top until one is there. */
+export type MenuPage = "news" | "stats";
+const PAGES: Record<MenuPage, { icon: typeof Power; label: MessageKey }> = {
+  news: { icon: Newspaper, label: "sidebar.news" },
+  stats: { icon: ChartColumn, label: "sidebar.stats" },
 };
 
 /** The menu itself, and the two lists it leads to. */
@@ -22,6 +42,11 @@ interface BigMenuProps {
   isScanning: boolean;
   /** A game that is open now, if any: turning the PC off would close it. */
   openGame: DetectedGame | null;
+  /** What the plugins can be asked: "What should I play tonight?" */
+  commands: PluginCommandEntry[];
+  onCommand: (command: PluginCommandEntry) => void;
+  pages: readonly MenuPage[];
+  onPage: (page: MenuPage) => void;
   onScan: () => void;
   onOpenUpdate: () => void;
   onPower: (action: PowerAction) => void;
@@ -64,9 +89,9 @@ function Item({ icon, label, note, value, isOn, first, disabled, onClick }: {
   );
 }
 
-/** What is about Kanso and the PC, and not about a game: leaving, looking for games, the choices. */
+/** What to play and what to read, then what is about Kanso and the PC: leaving, looking for games, the choices. */
 export function BigMenu(props: BigMenuProps) {
-  const { update, isScanning, openGame, onScan, onOpenUpdate, onPower, onExit, onQuit, onChange, onClose } = props;
+  const { update, isScanning, openGame, commands, pages, onScan, onOpenUpdate, onPower, onExit, onQuit, onChange, onClose } = props;
   const { t } = useI18n();
   const { config, confirm, pick } = useBigPicture();
   const [list, setList] = useState<List>("menu");
@@ -165,10 +190,22 @@ export function BigMenu(props: BigMenuProps) {
           })}
         {list === "menu" && (
           <>
+            {commands.map((command) => (
+              <Item
+                key={`${command.pluginId}:${command.commandId}`}
+                icon={<Sparkles aria-hidden="true" />}
+                label={command.title}
+                onClick={() => props.onCommand(command)}
+              />
+            ))}
+            {pages.map((page) => {
+              const { icon: Icon, label } = PAGES[page];
+              return <Item key={page} icon={<Icon aria-hidden="true" />} label={t(label)} onClick={() => props.onPage(page)} />;
+            })}
+            {commands.length + pages.length > 0 && <hr />}
             <Item
               icon={<Monitor aria-hidden="true" />}
               label={t("big.exit")}
-              first={before.current === "menu"}
               onClick={onExit}
             />
             <Item

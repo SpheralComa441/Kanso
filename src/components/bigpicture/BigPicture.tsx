@@ -2,19 +2,23 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { LoaderCircle } from "lucide-react";
 import "./big-picture.css";
 import { useI18n, type MessageKey } from "../../i18n";
-import { runPowerAction } from "../../lib/backend";
+import { MAX_UP_NEXT, runPowerAction } from "../../lib/backend";
 import { FIRST_HOME_PLACE, homeGames, homeRows, placeInRow, rowOfPlace, type HomePlace } from "../../lib/bigPicture";
 import { BigSounds } from "../../lib/bigPictureSounds";
 import type {
   AppConfig,
   AppUpdateInfo,
   BigPictureConfig,
+  Deal,
   DetectedGame,
   GameStatus,
+  HomeConfig,
   PluginInfo,
   StoreConfig,
+  StoreTab,
   ThemeStore,
 } from "../../types/game";
+import type { PluginCommandEntry } from "../Header";
 import { KansoMark } from "../KansoMark";
 import {
   BigPictureContext,
@@ -24,22 +28,30 @@ import {
   type PickerSpec,
 } from "./bigContext";
 import { BigGameSheet } from "./BigGameSheet";
-import { BigHome, ROW_LABELS } from "./BigHome";
+import { BigHome, BigHomeDeals, ROW_LABELS, waysOf } from "./BigHome";
 import { BigInputProvider, focusFirst, LAYER } from "./bigInput";
 import { BigLibrary, FIRST_LIBRARY_VIEW, type BigLibraryView } from "./BigLibrary";
-import { BigMenu } from "./BigMenu";
+import { BigMenu, type MenuPage } from "./BigMenu";
+import { BigNews } from "./BigNews";
 import { BigConfirm, BigFooter, BigGlyph, BigPicker, BigStatus, type Hint } from "./BigParts";
+import { BigProposals } from "./BigProposals";
 import { BigScreensaver } from "./BigScreensaver";
 import { BigSearch } from "./BigSearch";
+import { BigStats } from "./BigStats";
 import { BigStore, CLOSED_STORE_BAR, type StoreBar } from "./BigStore";
 
-type Page = "home" | "library" | "store";
+type Page = "home" | "library" | "store" | MenuPage;
 
 const ALL_PAGES: readonly { id: Page; label: MessageKey }[] = [
   { id: "home", label: "big.home" },
   { id: "library", label: "big.library" },
   { id: "store", label: "sidebar.store" },
+  { id: "news", label: "sidebar.news" },
+  { id: "stats", label: "sidebar.stats" },
 ];
+/** The pages one goes to from the menu: their names are at the top only while one is there. */
+const MENU_PAGES: readonly Page[] = ["news", "stats"] satisfies MenuPage[];
+const isMenuPage = (page: Page): page is MenuPage => MENU_PAGES.includes(page);
 
 /** A game that has not opened in this long is no longer waited for. */
 const OPENING_MS = 25_000;
@@ -72,13 +84,18 @@ export interface BigPictureProps {
   onSetStatus: (game: DetectedGame, status: GameStatus | null) => void;
   onSelectLaunchProfile: (game: DetectedGame, profileId: string | null) => void;
   onScan: () => void;
-  /** The plugins in use that have a figure for a game: how long it takes, how it is rated. */
-  figurePlugins: PluginInfo[];
-  /** The Store has its page: neither the user nor the theme left it out. */
-  storeOffered: boolean;
+  /** The plugins in use that have something to say of a game: how long it takes, how it is rated. */
+  detailPlugins: PluginInfo[];
+  /** What the plugins in use can be asked: "What should I play tonight?" */
+  pluginCommands: PluginCommandEntry[];
+  /** Which pages there are, by the names of the desktop: neither the user nor the theme left them out. */
+  offeredPages: readonly string[];
+  /** Changes when the user's choice of news sources does. */
+  newsSourcesKey: string;
   storeTheme: ThemeStore;
   ownedSteamAppIds: ReadonlySet<string>;
   onChangeStore: (next: StoreConfig) => void;
+  onChangeHome: (next: HomeConfig) => void;
   onError: (message: string) => void;
   onChangeSettings: (next: BigPictureConfig) => void;
   onExit: () => void;
@@ -159,11 +176,18 @@ export default function BigPicture(props: BigPictureProps) {
   } = props;
   const { t } = useI18n();
   const [chosenPage, setPage] = useState<Page>("home");
-  const pages = ALL_PAGES.filter((one) => one.id !== "store" || props.storeOffered);
-  const page: Page = pages.some((one) => one.id === chosenPage) ? chosenPage : "home";
+  const isOffered = (one: Page) => one === "home" || one === "library" || props.offeredPages.includes(one);
+  const page: Page = isOffered(chosenPage) ? chosenPage : "home";
+  const pages = ALL_PAGES.filter((one) => isOffered(one.id) && (!isMenuPage(one.id) || one.id === page));
+  /** The page one was on before going to one of the menu. */
+  const cameFrom = useRef<Page>("home");
   const [homePlace, setHomePlace] = useState<HomePlace>(FIRST_HOME_PLACE);
   const [libraryView, setLibraryView] = useState<BigLibraryView>({ ...FIRST_LIBRARY_VIEW, installedOnly });
   const [storeBar, setStoreBar] = useState<StoreBar>(CLOSED_STORE_BAR);
+  /** The tab the Store opens on, when one goes there for something. */
+  const [storeTab, setStoreTab] = useState<StoreTab | null>(null);
+  const [newsChoice, setNewsChoice] = useState<string | null>(null);
+  const [proposing, setProposing] = useState<PluginCommandEntry | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [picker, setPicker] = useState<PickerSpec | null>(null);
@@ -185,7 +209,12 @@ export default function BigPicture(props: BigPictureProps) {
   }, []);
 
   const { upNext, hidden } = config.home;
-  const rows = useMemo(() => homeRows(visibleGames, upNext, hidden), [visibleGames, upNext, hidden]);
+  const [deals, setDeals] = useState<Deal[]>([]);
+  const hasDeals = isOffered("store") && !hidden.includes("recommendations");
+  const rows = useMemo(
+    () => homeRows(visibleGames, upNext, hidden, hasDeals ? deals : []),
+    [visibleGames, upNext, hidden, hasDeals, deals]
+  );
 
   // The focus is never nowhere: it goes to the page when it opens, and when its games arrive
   const hasGames = visibleGames.length > 0;
@@ -253,6 +282,27 @@ export default function BigPicture(props: BigPictureProps) {
   const beforeSearch = useRef<{ page: Page; view: BigLibraryView } | null>(null);
   const search = page === "store" ? storeBar.search : page === "library" ? libraryView.search : "";
 
+  /* --------------------------------------------------------------- up next */
+
+  const { onChangeHome, onError } = props;
+  const toggleUpNext = useCallback(
+    (game: DetectedGame) => {
+      // A game that left the library leaves the queue with it
+      const queue = config.home.upNext.flatMap((id) => allGames.find((one) => one.id === id) ?? []);
+      const save = (games: DetectedGame[]) => onChangeHome({ ...config.home, upNext: games.map((one) => one.id) });
+      if (queue.some((one) => one.id === game.id)) save(queue.filter((one) => one.id !== game.id));
+      else if (queue.length < MAX_UP_NEXT) save([...queue, game]);
+      else {
+        setPicker({
+          title: t("big.queueFull", { max: MAX_UP_NEXT }),
+          options: queue.map((one) => ({ id: one.id, label: one.title })),
+          onPick: (id) => save(queue.map((one) => (one.id === id ? game : one))),
+        });
+      }
+    },
+    [config.home, allGames, onChangeHome, t]
+  );
+
   /* --------------------------------------------------------------- commands */
 
   const value = useMemo<BigPictureValue>(
@@ -267,8 +317,19 @@ export default function BigPicture(props: BigPictureProps) {
       toggleFavorite: props.onToggleFavorite,
       setStatus: props.onSetStatus,
       selectLaunchProfile: props.onSelectLaunchProfile,
+      isUpNext: (game) => config.home.upNext.includes(game.id),
+      toggleUpNext,
       pick: setPicker,
       confirm: setAsking,
+      openInBrowser: ({ title, text, open, failure }) =>
+        setAsking({
+          title,
+          text,
+          note: t("big.browserNote"),
+          confirmLabel: t("big.toBrowser"),
+          isHarmless: true,
+          onConfirm: () => void open().catch((err) => onError(typeof err === "string" ? err : failure)),
+        }),
       still: motionOff || resting,
       overlay,
     }),
@@ -284,21 +345,26 @@ export default function BigPicture(props: BigPictureProps) {
       props.onToggleFavorite,
       props.onSetStatus,
       props.onSelectLaunchProfile,
+      toggleUpNext,
+      onError,
+      t,
       motionOff,
       resting,
       overlay,
     ]
   );
 
-  const showPage = (next: Page) => {
+  const showPage = (next: Page, tab: StoreTab | null = null) => {
     // Who goes elsewhere meanwhile, and then back, takes the search away and stays in the Library
     if (beforeSearch.current && next !== "library") beforeSearch.current.page = "library";
+    if (isMenuPage(next) && !isMenuPage(page)) cameFrom.current = page;
+    setStoreTab(tab);
     setPage(next);
   };
-  const goToPage = (next: Page) => {
+  const goToPage = (next: Page, tab: StoreTab | null = null) => {
     // The focus follows the page, also from the names at the top
     (document.activeElement as HTMLElement | null)?.blur();
-    showPage(next);
+    showPage(next, tab);
   };
   const leaveSearch = () => {
     const before = beforeSearch.current;
@@ -333,14 +399,21 @@ export default function BigPicture(props: BigPictureProps) {
   const rowAt = rowOfPlace(rows, homePlace);
   const row = rows[rowAt];
   const nextRow = page === "home" && !resting ? rows[rowAt + 1] : undefined;
-  const homeGame = row?.games[placeInRow(row, homePlace)];
+  const homeAt = row ? placeInRow(row, homePlace, waysOf(row, props.pluginCommands)) : 0;
+  const homeGame = row?.games[homeAt];
+  const homeDeal = row?.deals[homeAt];
   // What A does depends on what is selected: a game that is not on disk only has a sheet to open
   const homeHints: Hint[] = homeGame?.isInstalled
     ? [
         { name: "confirm", label: t("big.play") },
         { name: "details", label: t("big.details") },
       ]
-    : [{ name: "confirm", label: t(homeGame ? "big.details" : "big.hintSelect") }];
+    : homeDeal
+      ? [
+          { name: "confirm", label: t("big.details") },
+          { name: "details", label: t("big.like") },
+        ]
+      : [{ name: "confirm", label: t(homeGame ? "big.details" : "big.hintSelect") }];
   // They are out of sight: that they make the list shorter, or that a store is missing, is said here
   const storeFilters: Hint = {
     name: "filters",
@@ -368,6 +441,13 @@ export default function BigPicture(props: BigPictureProps) {
           { name: "jump", label: t("big.hintStore") },
           ...everywhere,
         ],
+    news: [
+      { name: "confirm", label: t("big.details") },
+      { name: "filters", label: newsChoice ?? t("news.topics") },
+      { name: "back", label: t("big.hintBack") },
+      ...everywhere,
+    ],
+    stats: [{ name: "back", label: t("big.hintBack") }, ...everywhere],
   };
 
   return (
@@ -380,7 +460,7 @@ export default function BigPicture(props: BigPictureProps) {
           else if (command.type === "search") setIsSearching(true);
           else if (command.type === "back" && page === "library" && search) leaveSearch();
           else if (command.type === "menu" || (command.type === "back" && page === "home")) setIsMenuOpen(true);
-          else if (command.type === "back") goToPage("home");
+          else if (command.type === "back") goToPage(isMenuPage(page) ? cameFrom.current : "home");
           else return false;
           return true;
         }}
@@ -396,6 +476,7 @@ export default function BigPicture(props: BigPictureProps) {
                     key={one.id}
                     type="button"
                     data-big-tab=""
+                    data-big-up={one.id === page ? "" : undefined}
                     aria-current={one.id === page ? "page" : undefined}
                     onClick={() => showPage(one.id)}
                   >
@@ -420,6 +501,12 @@ export default function BigPicture(props: BigPictureProps) {
                     setLibraryView((view) => ({ ...FIRST_LIBRARY_VIEW, sort: view.sort }));
                     goToPage("library");
                   }}
+                  commands={props.pluginCommands}
+                  onCommand={setProposing}
+                  ownedSteamAppIds={props.ownedSteamAppIds}
+                  onChangeStore={props.onChangeStore}
+                  onOpenStore={() => goToPage("store", "picks")}
+                  onError={props.onError}
                 />
               ) : page === "store" ? (
                 <BigStore
@@ -429,7 +516,12 @@ export default function BigPicture(props: BigPictureProps) {
                   onChangeStore={props.onChangeStore}
                   onError={props.onError}
                   onBar={setStoreBar}
+                  firstTab={storeTab}
                 />
+              ) : page === "news" ? (
+                <BigNews sourcesKey={props.newsSourcesKey} onChoice={setNewsChoice} onError={props.onError} />
+              ) : page === "stats" ? (
+                <BigStats games={allGames} onError={props.onError} />
               ) : (
                 <BigLibrary
                   games={games}
@@ -443,15 +535,30 @@ export default function BigPicture(props: BigPictureProps) {
             <BigFooter hints={hints[page]} next={nextRow && t(ROW_LABELS[nextRow.id])} />
           </div>
 
+          {hasDeals && (
+            <BigHomeDeals
+              games={visibleGames}
+              ownedSteamAppIds={props.ownedSteamAppIds}
+              store={config.store}
+              onChangeStore={props.onChangeStore}
+              theme={props.storeTheme}
+              onError={props.onError}
+              onDeals={setDeals}
+            />
+          )}
+
           <div ref={setOverlay} className="big-overlay" />
           {isSearching && !resting && (
             <BigSearch games={allGames} first={search} onSearch={searchLibrary} onClose={() => setIsSearching(false)} />
+          )}
+          {proposing && !resting && (
+            <BigProposals command={proposing} games={allGames} onClose={() => setProposing(null)} />
           )}
           {sheetGame && !resting && (
             <BigGameSheet
               key={sheetGame.id}
               game={sheetGame}
-              plugins={props.figurePlugins}
+              plugins={props.detailPlugins}
               onClose={() => onOpenSheet(null)}
             />
           )}
@@ -459,6 +566,16 @@ export default function BigPicture(props: BigPictureProps) {
             <BigMenu
               update={props.update}
               isScanning={isScanning}
+              commands={props.pluginCommands}
+              onCommand={(command) => {
+                setIsMenuOpen(false);
+                setProposing(command);
+              }}
+              pages={MENU_PAGES.filter(isMenuPage).filter((one) => isOffered(one) && one !== page)}
+              onPage={(next) => {
+                setIsMenuOpen(false);
+                goToPage(next);
+              }}
               onScan={() => {
                 setIsMenuOpen(false);
                 props.onScan();

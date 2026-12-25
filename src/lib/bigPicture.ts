@@ -4,7 +4,7 @@
  * keyboard. No React and no Tauri here: plain functions, tested on their own
  * (tests/web/bigPicture.test.ts).
  */
-import type { DetectedGame } from "../types/game";
+import type { Achievement, Deal, DetectedGame } from "../types/game";
 import type { Direction, PadButton, PadEvent } from "./gamepad";
 
 export type BigCommand =
@@ -89,12 +89,13 @@ export function commandKey(command: BigCommand): string {
 /* ------------------------------------------------------------------- home */
 
 /** The rows of Home, in the order they are in. */
-export type HomeRowId = "recent" | "upNext" | "favorites" | "mostPlayed" | "library";
+export type HomeRowId = "recent" | "upNext" | "favorites" | "mostPlayed" | "library" | "deals";
 
+/** A row has games or deals in it: one with nothing is not there. */
 export interface HomeRow {
   id: HomeRowId;
-  /** Never empty: a row with nothing in it is not there. */
   games: DetectedGame[];
+  deals: Deal[];
 }
 
 /** The rows that are also a part of the desktop's Home, by the name of that part. */
@@ -102,6 +103,7 @@ const DESKTOP_PARTS: Partial<Record<HomeRowId, string>> = {
   recent: "resume",
   upNext: "upNext",
   mostPlayed: "mostPlayed",
+  deals: "recommendations",
 };
 /** As many as one goes through without tiring; the Library has them all. */
 const ROW_MAX = 12;
@@ -111,20 +113,21 @@ const HOME_FILL = 12;
 /**
  * The rows of Home: the games played last that are still on disk, the ones the user lined up to
  * play next, the favourites, the ones played most; then, while these show few games, others that
- * are on disk. A game can be in more than one row. `games`: the ones not hidden. `hidden`: the
- * parts the user left out of Home.
+ * are on disk; last, the deals the stores have for the user. A game can be in more than one row.
+ * `games`: the ones not hidden. `hidden`: the parts the user left out of Home.
  */
 export function homeRows(
   games: readonly DetectedGame[],
   upNext: readonly string[],
-  hidden: readonly string[] = []
+  hidden: readonly string[] = [],
+  deals: readonly Deal[] = []
 ): HomeRow[] {
   const byLastPlayed = (a: DetectedGame, b: DetectedGame) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0);
   const byId = new Map(games.map((game) => [game.id, game]));
   const rows: HomeRow[] = [];
+  const isLeftOut = (id: HomeRowId) => hidden.includes(DESKTOP_PARTS[id] ?? "");
   const add = (id: HomeRowId, list: DetectedGame[]) => {
-    const part = DESKTOP_PARTS[id];
-    if (list.length > 0 && !(part && hidden.includes(part))) rows.push({ id, games: list.slice(0, ROW_MAX) });
+    if (list.length > 0 && !isLeftOut(id)) rows.push({ id, games: list.slice(0, ROW_MAX), deals: [] });
   };
   add("recent", games.filter((game) => game.isInstalled && game.lastPlayedAt !== null).sort(byLastPlayed));
   add("upNext", upNext.flatMap((id) => byId.get(id) ?? []));
@@ -144,6 +147,7 @@ export function homeRows(
     // Nothing on disk at all: what there is in the library is still worth showing
     add("library", (others.length > 0 || rows.length > 0 ? others : [...games]).slice(0, HOME_FILL - shown.size));
   }
+  if (deals.length > 0 && !isLeftOut("deals")) rows.push({ id: "deals", games: [], deals: deals.slice(0, ROW_MAX) });
   return rows;
 }
 
@@ -155,19 +159,22 @@ export function homeGames(rows: readonly HomeRow[]): DetectedGame[] {
 /** Where one is on Home, and where one was in each of its rows. */
 export interface HomePlace {
   row: HomeRowId | null;
-  /** `gameId` is `null` on what closes every row, the way to all the games. */
-  at: Partial<Record<HomeRowId, { gameId: string | null; index: number }>>;
+  /** What was selected, a game, a deal or one of the things that close the row, and its place. */
+  at: Partial<Record<HomeRowId, { id: string; index: number }>>;
 }
 
 export const FIRST_HOME_PLACE: HomePlace = { row: null, at: {} };
 
-/** The place in a row: the game that was selected wherever it is now, or what took its place. */
-export function placeInRow({ id, games }: HomeRow, place: HomePlace): number {
+/**
+ * The place in a row: what was selected wherever it is now, or what took its place. `closing`:
+ * what comes after the games of the row, by id.
+ */
+export function placeInRow({ id, games, deals }: HomeRow, place: HomePlace, closing: readonly string[]): number {
   const spot = place.at[id];
   if (!spot) return 0;
-  if (spot.gameId === null) return games.length;
-  const found = games.findIndex((game) => game.id === spot.gameId);
-  return found >= 0 ? found : Math.min(spot.index, games.length - 1);
+  const listed = [...games, ...deals].map((one) => one.id);
+  const found = [...listed, ...closing].indexOf(spot.id);
+  return found >= 0 ? found : Math.min(spot.index, listed.length - 1);
 }
 
 /** The row one is in; the first one when that row is gone. */
@@ -250,6 +257,26 @@ export function likeliestFirst<T extends { title: string }>(games: readonly T[],
     groups[title.startsWith(wanted) ? 0 : title.includes(wanted) ? 1 : 2].push(game);
   }
   return groups.flat();
+}
+
+/* ------------------------------------------------------------ achievements */
+
+/**
+ * The two achievements worth pointing out: the locked one that most players have, and among the
+ * unlocked ones the one that fewest have. Only those whose share is known count.
+ */
+export function achievementHighlights(items: readonly Achievement[]): {
+  easiest: Achievement | null;
+  rarest: Achievement | null;
+} {
+  const known = items.filter((one) => one.globalPercent !== null);
+  const share = (one: Achievement) => one.globalPercent ?? 0;
+  const first = (list: Achievement[], order: (a: Achievement, b: Achievement) => number) => list.sort(order)[0] ?? null;
+  return {
+    // As easy as another, the one that is further along
+    easiest: first(known.filter((one) => !one.unlocked), (a, b) => share(b) - share(a) || (b.progress ?? 0) - (a.progress ?? 0)),
+    rarest: first(known.filter((one) => one.unlocked), (a, b) => share(a) - share(b) || (b.unlockedAt ?? 0) - (a.unlockedAt ?? 0)),
+  };
 }
 
 /* --------------------------------------------------------------- keyboard */

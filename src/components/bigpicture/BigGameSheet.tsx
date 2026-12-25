@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleCheck, CircleDashed, Download, Heart, Lock, Rocket, Trophy } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { CircleCheck, CircleDashed, Download, Heart, ListCheck, ListPlus, Lock, Rocket, Trophy } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { getGameAchievements } from "../../lib/backend";
+import { achievementHighlights } from "../../lib/bigPicture";
 import { GAME_STATUSES } from "../../lib/library";
 import { canInstall, platformLabel, sourceOf } from "../../lib/platforms";
 import type { Achievement, DetectedGame, GameStatus, PluginInfo } from "../../types/game";
-import { usePluginPanels } from "../GameExtras";
+import { panelTitle, usePluginPanels, type PluginPanelData } from "../GameExtras";
 import { STATUS_LABEL_KEYS, StatusIcon } from "../StatusIcon";
 import { roundPlaytime, useBigPicture } from "./bigContext";
 import { BigLayer, focusBig, LAYER, useBigCommands } from "./bigInput";
+import { BigBlocks, BigPanel, haveButtons, sofaSections } from "./BigPanels";
 import { BigFacts, BigFooter, BigHero, BigNext, BigScroll, BigTitle, PlayButton } from "./BigParts";
 import { findSpatialNext } from "../../lib/spatialFocus";
 
@@ -19,30 +21,38 @@ const NAMES_MOST = 6;
 /** Unlocked achievements shown before anyone asks for the whole list. */
 const ACHIEVEMENTS_FIRST = 6;
 
-function AchievementRow({ achievement }: { achievement: Achievement }) {
+/** `highlight`: what is special about it, told over it; then its share says why. */
+function AchievementRow({ achievement, highlight }: { achievement: Achievement; highlight?: string }) {
   const { t, relativePast, number } = useI18n();
   const [iconFailed, setIconFailed] = useState(false);
+  const { unlocked, unlockedAt, globalPercent } = achievement;
   return (
     // Each row takes the focus: it is how the list is read with a controller
-    <li tabIndex={0} className="big-achievement" data-locked={achievement.unlocked ? undefined : ""}>
+    <li
+      tabIndex={0}
+      className="big-achievement"
+      data-locked={unlocked || highlight ? undefined : ""}
+      data-highlight={highlight ? "" : undefined}
+    >
       <span className="big-achievement-icon">
         {achievement.iconUrl && !iconFailed ? (
           <img src={achievement.iconUrl} alt="" loading="lazy" draggable={false} onError={() => setIconFailed(true)} />
-        ) : achievement.unlocked ? (
+        ) : unlocked ? (
           <CircleCheck aria-hidden="true" />
         ) : (
           <Lock aria-hidden="true" />
         )}
       </span>
       <span className="big-achievement-text">
+        {highlight && <em>{highlight}</em>}
         <strong>{achievement.name}</strong>
         {achievement.description && <span>{achievement.description}</span>}
       </span>
       <small>
-        {achievement.unlocked && achievement.unlockedAt
-          ? t("achievements.unlocked", { when: relativePast(achievement.unlockedAt) })
-          : achievement.globalPercent !== null
-            ? t("achievements.global", { percent: number(achievement.globalPercent, 1) })
+        {unlocked && unlockedAt && !highlight
+          ? t("achievements.unlocked", { when: relativePast(unlockedAt) })
+          : globalPercent !== null
+            ? t("achievements.global", { percent: number(globalPercent, 1) })
             : ""}
       </small>
     </li>
@@ -76,6 +86,7 @@ function Achievements({ game }: { game: DetectedGame }) {
     .sort((a, b) => (b.unlockedAt ?? 0) - (a.unlockedAt ?? 0))
     .slice(0, ACHIEVEMENTS_FIRST);
   const shown = showAll ? items : latest;
+  const { easiest, rarest } = achievementHighlights(items);
   return (
     <section className="big-section">
       <h2>
@@ -89,6 +100,12 @@ function Achievements({ game }: { game: DetectedGame }) {
       <div className="big-meter">
         <div style={{ width: `${(unlocked / total) * 100}%` }} />
       </div>
+      {(easiest || rarest) && (
+        <ul className="big-highlights">
+          {easiest && <AchievementRow achievement={easiest} highlight={t("big.easiest")} />}
+          {rarest && <AchievementRow achievement={rarest} highlight={t("big.rarest")} />}
+        </ul>
+      )}
       <ul className="big-achievements">
         {shown.map((one) => (
           <AchievementRow key={one.id} achievement={one} />
@@ -104,9 +121,8 @@ function Achievements({ game }: { game: DetectedGame }) {
 }
 
 /** The figures of a game: Kanso's own, then the one each plugin has for it. */
-function Figures({ game, plugins }: { game: DetectedGame; plugins: PluginInfo[] }) {
+function Figures({ game, panels }: { game: DetectedGame; panels: PluginPanelData[] }) {
   const { t, duration, relativePast, number } = useI18n();
-  const panels = usePluginPanels(game, plugins);
   const minutes = game.playtimeMinutes ?? 0;
   const figures: { id: string; label: string; value: string }[] = [];
   if (minutes > 0) figures.push({ id: "playtime", label: t("detail.playtime"), value: duration(roundPlaytime(minutes)) });
@@ -137,6 +153,50 @@ function Figures({ game, plugins }: { game: DetectedGame; plugins: PluginInfo[] 
   );
 }
 
+/** What the plugins say of the game beyond a figure, and which of them did not answer. */
+function PluginPanels({ panels }: { panels: PluginPanelData[] }) {
+  const { t, shortDate } = useI18n();
+  const silent: PluginPanelData[] = [];
+  const cards = panels.flatMap((panel) => {
+    if (panel.state.phase !== "done") return [];
+    const { answer } = panel.state;
+    const sections = sofaSections(answer.data?.sections ?? []);
+    if (sections.length === 0) {
+      if (answer.error && !answer.data) silent.push(panel);
+      return [];
+    }
+    const title = panelTitle(panel);
+    return (
+      <BigPanel
+        key={panel.plugin.id}
+        title={title}
+        note={answer.error ? t("plugins.stale", { date: shortDate(answer.fetchedAt) }) : undefined}
+        hasButtons={sections.some((section) => haveButtons(section.blocks))}
+      >
+        {sections.map((section, index) => (
+          <Fragment key={index}>
+            {section.title && section.title !== title && <h4>{section.title}</h4>}
+            <BigBlocks blocks={section.blocks} />
+          </Fragment>
+        ))}
+      </BigPanel>
+    );
+  });
+  return (
+    <>
+      {cards.length > 0 && <div className="big-section big-panels">{cards}</div>}
+      {silent.length > 0 && (
+        <div className="big-section big-silent">
+          <p className="big-note">{t("news.failedSources", { sources: silent.map(({ plugin }) => plugin.name).join(", ") })}</p>
+          <button type="button" className="big-button" onClick={() => silent.forEach((panel) => panel.refresh())}>
+            {t("plugins.retry")}
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** A button with a picture alone: its name comes up over it while it has the focus. */
 function IconButton({ label, pressed, onClick, children }: {
   label: string;
@@ -157,12 +217,13 @@ function IconButton({ label, pressed, onClick, children }: {
 /** Everything Big Picture tells about a game, and what can be done with it. */
 export function BigGameSheet({ game, plugins, onClose }: {
   game: DetectedGame;
-  /** The plugins that have a figure for a game. */
+  /** The plugins that have something to say of a game. */
   plugins: PluginInfo[];
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  const { install, toggleFavorite, setStatus, selectLaunchProfile, pick, still } = useBigPicture();
+  const { install, toggleFavorite, setStatus, selectLaunchProfile, isUpNext, toggleUpNext, pick, still } = useBigPicture();
+  const panels = usePluginPanels(game, plugins);
   const stageRef = useRef<HTMLElement>(null);
   const client = platformLabel(sourceOf(game), t);
   const profiles = game.isInstalled ? (game.launchProfiles ?? []) : [];
@@ -217,6 +278,9 @@ export function BigGameSheet({ game, plugins, onClose }: {
       onPick: (id) => selectLaunchProfile(game, id === STANDARD_LAUNCH ? null : id),
     });
 
+  /** What comes first under the first screen, if anything. */
+  const told = panels.find((panel) => panel.state.phase === "done" && sofaSections(panel.state.answer.data?.sections ?? []).length > 0);
+  const more = (game.achievementsTotal ?? 0) > 0 ? t("achievements.title") : told ? panelTitle(told) : null;
   const names = [...game.genres, ...game.tags.filter((tag) => !game.genres.includes(tag))].slice(0, NAMES_MOST);
 
   return (
@@ -267,17 +331,25 @@ export function BigGameSheet({ game, plugins, onClose }: {
               >
                 {game.status ? <StatusIcon status={game.status} className="" /> : <CircleDashed aria-hidden="true" />}
               </IconButton>
+              <IconButton
+                label={t(isUpNext(game) ? "big.inNext" : "big.addNext")}
+                pressed={isUpNext(game)}
+                onClick={() => toggleUpNext(game)}
+              >
+                {isUpNext(game) ? <ListCheck aria-hidden="true" /> : <ListPlus aria-hidden="true" />}
+              </IconButton>
             </div>
-            <Figures game={game} plugins={plugins} />
+            <Figures game={game} panels={panels} />
           </div>
           {!game.isInstalled && (
             <p className="big-note">
               {canInstall(game) ? t("detail.installVia", { client }) : t("detail.installManually", { client })}
             </p>
           )}
-          {(game.achievementsTotal ?? 0) > 0 && <BigNext label={t("achievements.title")} />}
+          {more && <BigNext label={more} />}
         </header>
         <Achievements game={game} />
+        <PluginPanels panels={panels} />
       </BigScroll>
       <BigFooter
         hints={[
