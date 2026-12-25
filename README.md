@@ -6,7 +6,8 @@
 
 <p align="center">
   A clean, light game launcher for Windows.<br>
-  Every store in one library, restyled by themes and extended by plugins, with no account of ours to create.
+  Every store in one library, on the desktop and on the TV, restyled by themes and extended by plugins,<br>
+  with no account of ours to create.
 </p>
 
 <p align="center">
@@ -36,6 +37,8 @@
 - **Yours to extend.** Plugins add sections to a game's sheet, labels to the covers, commands,
   parts of the Home page, and whole libraries of games from other services. They run in a
   sandbox, in a process of their own, and reach only the sites they declare.
+- **At home on a TV.** [Big Picture](#big-picture) fills the screen with one game at a time and
+  is used from the sofa, with a controller.
 - **Light.** A native window, a small installer, and a library of thousands of games that
   scrolls as easily as one of twenty.
 
@@ -45,6 +48,32 @@
 | ![Statistics: 365-day annual activity heatmap, streaks, year-over-year comparison, platform and genre filters, most played games and hours by platform](docs/screenshots/statistics.webp) | ![The same library under four of the built-in themes](docs/screenshots/themes.webp) |
 
 ![Switching between Home, Store, News, Statistics and Emulators from the top navigation bar, with hover tint, soft wave frame and fade transitions](docs/screenshots/navigation-demo.gif)
+
+## Big Picture
+
+![The Home of Big Picture: the selected game fills the screen with its wide picture and its logo, with Play and Details below and the games played last in a row](docs/screenshots/big-picture.webp)
+
+A full-screen view for a controller and a TV, in whichever theme is in use. Open it with `F11`,
+with the button in the top bar, by holding **☰** on the controller, or have Kanso start in it.
+
+- **The selected game fills the screen** with its wide picture and its logo. Its sheet has the
+  launch profiles, the favourite, the status, the description and the achievements.
+- **Everything is a button away**: the filters of the Library and of the Store from any point of
+  a long list, the next letter, the next store, a search with a keyboard on screen. The line at
+  the bottom shows the signs of the controller in hand: Xbox, PlayStation or Nintendo.
+- **It steps aside for the game**, comes back to the front when the game closes, and can put the
+  PC to sleep, restart it or shut it down. It has sounds and a screensaver, both can be turned off.
+
+| | |
+|---|---|
+| ![The Library in Big Picture under the Aurora theme: filters by collection, platform and genre above the covers, with the focus on a game](docs/screenshots/big-picture-library.webp) | ![The Store in Big Picture under the Kanso Viola theme: a tab for each store, and discounts with old price, new price and when they end](docs/screenshots/big-picture-store.webp) |
+| ![A game's sheet in Big Picture under the Kanso Menta theme, with Play, Favorite, Status, description, tags and achievements](docs/screenshots/big-picture-game.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the keyboard on screen and the games found](docs/screenshots/big-picture-search.webp) |
+
+Every command, how to start it with Windows and how it behaves beside Steam:
+[docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
+
+> **Coming with the next release.** Big Picture, the full lists of discounts in the Store and the
+> GG.deals plugin are in the source here, but not yet in the installer of version 0.5.1.
 
 ## Features
 
@@ -67,10 +96,8 @@
   (including individual launch profiles), add a local `.exe` game, switch Smart Collections, jump
   between pages, export the library, change themes or run plugin commands, or navigate spatially
   with a connected controller / gamepad.
-- **Big Picture**: a full-screen view for a controller and a TV, in the theme in use, with the
-  Home, the Library, the search and the Store. It opens with `F11`, comes back when a game
-  closes, and can put the PC to sleep or shut it down.
-  See [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
+- **[Big Picture](#big-picture)**: the Home, the Library, the search and the Store on a TV, with a
+  controller. See [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
 - **Portable local backup & automatic snapshots**: export and import settings, Smart
   Collections, curations, notes, play sessions and user themes in a single secret-free
   `.kanso-backup.json` file, and enable periodic background snapshot rotation (configurable
@@ -86,8 +113,10 @@
 - **Home**: what to pick up again, a queue of what to play next, your most played games,
   suggestions by genre and the best discounts, over a pixel-art background that follows the
   season, the holidays and, if you turn it on, the weather.
-- **Store**: current discounts and free games on Steam, Epic Games, GOG and other shops. Like
-  a deal to keep it aside, and be told when it is about to end.
+- **Store**: every current discount of Steam, Epic Games, GOG and the Microsoft Store, loaded as
+  you scroll, plus the free games and a choice of deals from other shops, with a search, filters
+  by discount and price, and picks close to what you play. Like a deal to keep it aside, and be
+  told when it is about to end.
 - **News** about PC games and hardware, from the sites' own public feeds.
 - **Emulators**: about twenty are recognised (RetroArch, Dolphin, PCSX2, DuckStation, RPCS3,
   PPSSPP and others), each with the games in the folders its own settings list. Kanso starts
@@ -132,13 +161,13 @@ in the app, in a dialog styled to match your active theme.
   For advanced arrangement — custom section ordering, icon packs, embedded fonts and full JSON
   control — write or import a `.kanso-theme.json` file: [docs/THEMES.md](docs/THEMES.md), with
   examples in [docs/themes/](docs/themes/).
-- **Plugins**: ten official ones ship with Kanso (how long a game takes, Steam reviews and
-  news, ProtonDB and Steam Deck compatibility, PCGamingWiki, Nexus Mods, price history, what
-  to play tonight, today's pick, the library of an itch.io account). Those that contact a site
+- **Plugins**: eleven official ones ship with Kanso (how long a game takes, Steam reviews and
+  news, ProtonDB and Steam Deck compatibility, PCGamingWiki, Nexus Mods, GG.deals prices, price
+  history, what to play tonight, today's pick, the library of an itch.io account). Those that contact a site
   other than Steam are off until you switch them on, and background batch filling can be toggled
   and throttled in *Settings → Plugins*. To write your own: [docs/PLUGINS.md](docs/PLUGINS.md).
 
-![The same Home page under eight themes: five built in and three imported from theme files, including bottom dock, underline and sidebar tab layouts](docs/screenshots/themes-demo.gif)
+![The same Home page under eight themes: five built in and three from theme files, with the page tabs at the top, at the bottom, on the left and in the side panel](docs/screenshots/themes-demo.gif)
 
 Themes and plugins talk to Kanso only through the formats described in those guides. They are
 your own work: publish them wherever you like, under the licence you choose.
@@ -168,8 +197,8 @@ The whole picture, and how to report a problem privately: [SECURITY.md](SECURITY
 
 ## Status
 
-Kanso is young and in active development (0.4.x); it has been built by very few people and
-tried on very few PCs. Over 350 automated tests cover the store parsers, the local SQLite
+Kanso is young and in active development (0.5.x); it has been built by very few people and
+tried on very few PCs. Over 500 automated tests cover the store parsers, the local SQLite
 library and portable JSON backups, Smart Collections, the in-app updater, the theme validator
 and every official plugin, while Windows installers are built and tested automatically on
 every release — yet much of what talks to a real store client or a live web service has still
