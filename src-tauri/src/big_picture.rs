@@ -5,8 +5,9 @@ use crate::{lock_db, show_main_window, AppState, SharedDb};
 use kanso_core::playtime::{path_key, FollowStep, GameFollower, ProcessLister, ProcessMatcher};
 use kanso_core::power::{self, PowerAction};
 use kanso_core::{now_timestamp_ms, T};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -29,6 +30,9 @@ pub(crate) struct BigPicture {
     launches: AtomicU64,
     /// Which of them was the last one seen open.
     opened: AtomicU64,
+    /// The emulators the games started from here run in: the id of the game, the path of the
+    /// executable.
+    emulators: Mutex<HashMap<String, String>>,
 }
 
 pub(crate) type SharedBigPicture = Arc<BigPicture>;
@@ -102,6 +106,15 @@ pub(crate) fn on_second_launch(app: &AppHandle, arguments: &[String]) {
     }
 }
 
+/// What acts on the PC and on the games is for Big Picture alone.
+pub(crate) fn only_in_big_picture(state: &AppState) -> Result<(), String> {
+    if state.big_picture.is_on() {
+        Ok(())
+    } else {
+        Err(T::OperationFailed.s().to_string())
+    }
+}
+
 /// Whether Kanso is in Big Picture: what the interface asks when it starts.
 #[tauri::command]
 pub(crate) fn is_big_picture(state: State<'_, AppState>) -> bool {
@@ -127,9 +140,7 @@ pub(crate) async fn run_power_action(
     state: State<'_, AppState>,
     action: PowerAction,
 ) -> Result<(), String> {
-    if !state.big_picture.is_on() {
-        return Err(T::OperationFailed.s().to_string());
-    }
+    only_in_big_picture(&state)?;
     tauri::async_runtime::spawn_blocking(move || {
         crate::playtime::flush_sessions(&app);
         // The button is let go first: a controller still pressed could wake the PC up again
@@ -142,12 +153,42 @@ pub(crate) async fn run_power_action(
     .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
 }
 
-/// What tells that the game started is open.
-enum Sign {
+/// What tells that a game is open.
+pub(crate) enum Sign {
     /// A process of the game, recognised as the play time tracker does.
     Game(ProcessMatcher),
     /// The emulator it runs in, by the path of its executable.
     Emulator(String),
+}
+
+impl Sign {
+    /// `None` when the game cannot be told apart from the others.
+    fn of(db: &SharedDb, game_id: &str, emulator: Option<String>) -> Option<Self> {
+        if let Some(executable) = emulator {
+            return Some(Self::Emulator(path_key(&executable)));
+        }
+        let matcher = ProcessMatcher::with_steam(&lock_db(db).load_games().unwrap_or_default());
+        matcher.knows(game_id).then_some(Self::Game(matcher))
+    }
+
+    /// The sign of a game that may be open now, wherever in Kanso it was started from.
+    pub(crate) fn of_open(state: &AppState, game_id: &str) -> Option<Self> {
+        let from_here = state.big_picture.emulators.lock().ok().and_then(|started| started.get(game_id).cloned());
+        let emulator = from_here.or_else(|| {
+            let sessions = state.emulated_sessions.lock().ok()?;
+            let (emulator, _) = sessions.iter().find(|(_, run)| run.game_id == game_id)?;
+            Some(emulator.clone())
+        });
+        Self::of(&state.db, game_id, emulator)
+    }
+
+    /// Whether a process with this executable belongs to the game.
+    pub(crate) fn is_in(&self, game_id: &str, executable: &str) -> bool {
+        match self {
+            Self::Game(matcher) => matcher.running_games([executable]).contains(game_id),
+            Self::Emulator(emulator) => path_key(executable) == *emulator,
+        }
+    }
 }
 
 /// Follows a game just started from Big Picture and brings Kanso back to the front when it
@@ -158,18 +199,14 @@ pub(crate) fn follow_game(app: &AppHandle, state: &AppState, game_id: &str, emul
     let db: SharedDb = Arc::clone(&state.db);
     let big_picture = Arc::clone(&state.big_picture);
     let game_id = game_id.to_string();
+    if let (Some(emulator), Ok(mut started)) = (&emulator, big_picture.emulators.lock()) {
+        started.insert(game_id.clone(), emulator.clone());
+    }
     let spawned = std::thread::Builder::new()
         .name("kanso-big-picture".to_string())
         .spawn(move || {
-            let sign = match emulator {
-                Some(executable) => Sign::Emulator(path_key(&executable)),
-                None => {
-                    let matcher = ProcessMatcher::with_steam(&lock_db(&db).load_games().unwrap_or_default());
-                    if !matcher.knows(&game_id) {
-                        return;
-                    }
-                    Sign::Game(matcher)
-                }
+            let Some(sign) = Sign::of(&db, &game_id, emulator) else {
+                return;
             };
             let launch = big_picture.launches.fetch_add(1, Ordering::AcqRel) + 1;
             let mut is_open = false;
@@ -180,11 +217,7 @@ pub(crate) fn follow_game(app: &AppHandle, state: &AppState, game_id: &str, emul
                 if big_picture.is_replaced(launch, is_open) {
                     return;
                 }
-                let executables = lister.executables();
-                let running = match &sign {
-                    Sign::Game(matcher) => matcher.running_games(executables).contains(&game_id),
-                    Sign::Emulator(emulator) => executables.iter().any(|executable| path_key(executable) == *emulator),
-                };
+                let running = lister.executables().iter().any(|executable| sign.is_in(&game_id, executable));
                 match follower.observe(now_timestamp_ms(), running) {
                     FollowStep::Opening | FollowStep::Playing => {}
                     FollowStep::Opened => {

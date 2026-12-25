@@ -1,13 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, ChevronDown, Copy, Play, Search, TriangleAlert } from "lucide-react";
-import { useI18n } from "../../i18n";
+import {
+  BatteryCharging,
+  BatteryFull,
+  BatteryLow,
+  BatteryMedium,
+  Check,
+  ChevronDown,
+  Copy,
+  EthernetPort,
+  Gamepad2,
+  Globe,
+  Play,
+  Search,
+  TriangleAlert,
+  Volume1,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+import { useI18n, type MessageKey } from "../../i18n";
 import type { BigCommand } from "../../lib/bigPicture";
 import { PAD_LABELS, type PadButton } from "../../lib/gamepad";
 import { useBrokenCovers } from "../../lib/useBrokenCovers";
-import type { DetectedGame } from "../../types/game";
+import type { DetectedGame, PcNetwork, PcVolume } from "../../types/game";
 import { Cover } from "../Cover";
 import { coverOf, useBigPicture, useFacts, type ConfirmSpec, type PickerSpec } from "./bigContext";
 import { BigLayer, LAYER, useBigCommands, useBigInput } from "./bigInput";
+import { usePcStatus } from "./pcStatus";
 
 /* ------------------------------------------------------------ backgrounds */
 
@@ -339,13 +359,28 @@ export function useClock(): string {
   return new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(now);
 }
 
+/** The loudspeaker, with fewer waves the lower the volume is. */
+export function VolumeIcon({ volume: { percent, muted } }: { volume: PcVolume }) {
+  const Icon = muted || percent === 0 ? VolumeX : percent < 50 ? Volume1 : Volume2;
+  return <Icon aria-hidden="true" />;
+}
+
+const NETWORKS: Record<PcNetwork, { icon: typeof Wifi; label: MessageKey }> = {
+  wired: { icon: EthernetPort, label: "big.wired" },
+  wireless: { icon: Wifi, label: "big.wireless" },
+  other: { icon: Globe, label: "big.connected" },
+  offline: { icon: WifiOff, label: "big.offline" },
+};
+
 /**
  * What stays at the top of every page: the search, with the words the page is searched for, the
- * battery where there is one, the time.
+ * volume, the network, the battery where there is one, the time. A sign each: what needs a word
+ * is only that there is no network, since the Store and the news stay empty for that.
  */
-export function BigStatus({ search }: { search: string }) {
+export function BigStatus({ search, onVolume }: { search: string; onVolume: () => void }) {
   const { t } = useI18n();
   const { perform } = useBigInput();
+  const { volume, network } = usePcStatus();
   const battery = useBattery();
   const clock = useClock();
   const Icon = battery?.charging
@@ -368,6 +403,17 @@ export function BigStatus({ search }: { search: string }) {
         <Search aria-hidden="true" />
         {search && <span>{search}</span>}
       </button>
+      {volume && (
+        <button
+          type="button"
+          aria-label={`${t("big.volume")}: ${volume.muted ? t("big.muted") : `${volume.percent}%`}`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onVolume}
+        >
+          <VolumeIcon volume={volume} />
+        </button>
+      )}
+      {network && <NetworkSign network={network} />}
       {battery && (
         <span>
           <Icon aria-hidden="true" />
@@ -376,6 +422,17 @@ export function BigStatus({ search }: { search: string }) {
       )}
       <time>{clock}</time>
     </div>
+  );
+}
+
+function NetworkSign({ network }: { network: PcNetwork }) {
+  const { t } = useI18n();
+  const { icon: Icon, label } = NETWORKS[network];
+  return (
+    <span className="big-network" data-offline={network === "offline" ? "" : undefined} title={t(label)}>
+      <Icon role="img" aria-label={t(label)} />
+      {network === "offline" && <span aria-hidden="true">{t(label)}</span>}
+    </span>
   );
 }
 
@@ -457,10 +514,11 @@ export function BigConfirm({ spec, onClose }: { spec: ConfirmSpec; onClose: () =
   );
 }
 
-/** The button that starts a game, or leads to installing it. */
+/** The button that starts a game, or leads to installing it; to the way back, when it is open. */
 export function PlayButton({ game, first }: { game: DetectedGame; first?: boolean }) {
   const { t } = useI18n();
-  const { play } = useBigPicture();
+  const { play, isRunning } = useBigPicture();
+  const isOpen = isRunning(game.id);
   return (
     <button
       type="button"
@@ -470,8 +528,8 @@ export function PlayButton({ game, first }: { game: DetectedGame; first?: boolea
       data-big-first={first ? "" : undefined}
       onClick={() => play(game)}
     >
-      <Play aria-hidden="true" className="fill-current" />
-      <span>{t("big.play")}</span>
+      {isOpen ? <Gamepad2 aria-hidden="true" /> : <Play aria-hidden="true" className="fill-current" />}
+      <span>{t(isOpen ? "big.nowPlaying" : "big.play")}</span>
     </button>
   );
 }

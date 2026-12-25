@@ -417,6 +417,13 @@ impl GameFollower {
     }
 }
 
+/// A process that is running: its number and the full path of its executable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningProcess {
+    pub pid: u32,
+    pub executable: String,
+}
+
 /// Lists the executables of the running processes. Kept alive between polls so that paths
 /// already resolved are not asked for again.
 pub struct ProcessLister {
@@ -439,6 +446,11 @@ impl ProcessLister {
     /// Full paths of the executables of every process that can be inspected; processes of
     /// other users or of the system that refuse are simply left out.
     pub fn executables(&mut self) -> Vec<String> {
+        self.processes().into_iter().map(|process| process.executable).collect()
+    }
+
+    /// The same processes, each with its number.
+    pub fn processes(&mut self) -> Vec<RunningProcess> {
         let Some(system) = self.system.as_mut() else {
             return Vec::new();
         };
@@ -450,9 +462,13 @@ impl ProcessLister {
         system
             .processes()
             .values()
-            .filter_map(|process| process.exe())
-            .map(|path| path.to_string_lossy().to_string())
-            .filter(|path| !path.is_empty())
+            .filter_map(|process| {
+                Some(RunningProcess {
+                    pid: process.pid().as_u32(),
+                    executable: process.exe()?.to_string_lossy().to_string(),
+                })
+            })
+            .filter(|process| !process.executable.is_empty())
             .collect()
     }
 }

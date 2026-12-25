@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import {
   ArrowDownToLine,
   ChartColumn,
   FolderSync,
+  Gamepad2,
   LogOut,
   Monitor,
   Moon,
@@ -14,11 +15,13 @@ import {
 } from "lucide-react";
 import { useI18n, type MessageKey } from "../../i18n";
 import { getPowerActions } from "../../lib/backend";
-import { SCREENSAVER_CHOICES } from "../../lib/bigPicture";
-import type { AppUpdateInfo, BigPictureConfig, DetectedGame, PowerAction } from "../../types/game";
+import { SCREENSAVER_CHOICES, stepVolume } from "../../lib/bigPicture";
+import type { AppUpdateInfo, BigPictureConfig, DetectedGame, PcVolume, PowerAction } from "../../types/game";
 import type { PluginCommandEntry } from "../Header";
+import { VolumeIcon } from "./BigParts";
 import { useBigPicture } from "./bigContext";
 import { BigLayer, focusFirst, LAYER, useBigCommands } from "./bigInput";
+import { usePcStatus } from "./pcStatus";
 
 const POWER: Record<PowerAction, { icon: typeof Power; label: MessageKey; ask: MessageKey }> = {
   sleep: { icon: Moon, label: "big.sleep", ask: "big.sleepAsk" },
@@ -38,10 +41,13 @@ type List = "menu" | "settings" | "power";
 const TITLES: Record<List, MessageKey> = { menu: "big.menu", settings: "big.settings", power: "big.power" };
 
 interface BigMenuProps {
+  /** It was opened to change the volume: that is where it starts. */
+  onVolume: boolean;
   update: AppUpdateInfo | null;
   isScanning: boolean;
   /** A game that is open now, if any: turning the PC off would close it. */
   openGame: DetectedGame | null;
+  onOpenGame: (game: DetectedGame) => void;
   /** What the plugins can be asked: "What should I play tonight?" */
   commands: PluginCommandEntry[];
   onCommand: (command: PluginCommandEntry) => void;
@@ -89,11 +95,63 @@ function Item({ icon, label, note, value, isOn, first, disabled, onClick }: {
   );
 }
 
-/** What to play and what to read, then what is about Kanso and the PC: leaving, looking for games, the choices. */
+/**
+ * How loud the PC is. Left and right change it, which the menu sees to; choosing it is silence, and
+ * back. With the mouse the line is dragged, as everywhere.
+ */
+function VolumeItem({ volume, onChange, first }: {
+  volume: PcVolume;
+  onChange: (volume: PcVolume) => void;
+  first: boolean;
+}) {
+  const { t } = useI18n();
+  const { percent, muted } = volume;
+  const said = muted ? t("big.muted") : `${percent}%`;
+  const drag = (event: PointerEvent<HTMLElement>) => {
+    const line = event.currentTarget.getBoundingClientRect();
+    const at = Math.round(((event.clientX - line.left) / line.width) * 100);
+    onChange({ percent: Math.min(100, Math.max(0, at)), muted: false });
+  };
+  return (
+    <button
+      type="button"
+      role="slider"
+      className="big-menu-item"
+      aria-label={t("big.volume")}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={percent}
+      aria-valuetext={said}
+      data-big-volume=""
+      data-big-first={first ? "" : undefined}
+      onClick={() => onChange({ percent, muted: !muted })}
+    >
+      <VolumeIcon volume={volume} />
+      <span>{t("big.volume")}</span>
+      <i
+        className="big-level"
+        data-muted={muted ? "" : undefined}
+        // Letting it go is not choosing it
+        onClick={(event) => event.stopPropagation()}
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag(event);
+        }}
+        onPointerMove={(event) => event.currentTarget.hasPointerCapture(event.pointerId) && drag(event)}
+      >
+        <i style={{ width: `${percent}%` }} />
+      </i>
+      <em>{said}</em>
+    </button>
+  );
+}
+
+/** The game that is open, what to play and what to read, then what is about Kanso and the PC: leaving, looking for games, the choices. */
 export function BigMenu(props: BigMenuProps) {
   const { update, isScanning, openGame, commands, pages, onScan, onOpenUpdate, onPower, onExit, onQuit, onChange, onClose } = props;
   const { t } = useI18n();
   const { config, confirm, pick } = useBigPicture();
+  const { volume, setVolume } = usePcStatus();
   const [list, setList] = useState<List>("menu");
   const [powerActions, setPowerActions] = useState<PowerAction[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
@@ -114,7 +172,10 @@ export function BigMenu(props: BigMenuProps) {
   useBigCommands(LAYER.dialog, (command) => {
     if (command.type === "back" && list !== "menu") setList("menu");
     else if (command.type === "back" || command.type === "menu") onClose();
-    else return command.type === "move" && (command.direction === "left" || command.direction === "right");
+    else if (command.type !== "move" || command.direction === "up" || command.direction === "down") return false;
+    else if (volume && document.activeElement?.closest("[data-big-volume]")) {
+      setVolume(stepVolume(volume, command.direction));
+    }
     return true;
   });
 
@@ -190,6 +251,14 @@ export function BigMenu(props: BigMenuProps) {
           })}
         {list === "menu" && (
           <>
+            {openGame && (
+              <Item
+                icon={<Gamepad2 aria-hidden="true" />}
+                label={t("big.nowPlaying")}
+                note={openGame.title}
+                onClick={() => props.onOpenGame(openGame)}
+              />
+            )}
             {commands.map((command) => (
               <Item
                 key={`${command.pluginId}:${command.commandId}`}
@@ -202,7 +271,8 @@ export function BigMenu(props: BigMenuProps) {
               const { icon: Icon, label } = PAGES[page];
               return <Item key={page} icon={<Icon aria-hidden="true" />} label={t(label)} onClick={() => props.onPage(page)} />;
             })}
-            {commands.length + pages.length > 0 && <hr />}
+            {(openGame !== null || commands.length + pages.length > 0) && <hr />}
+            {volume && <VolumeItem volume={volume} onChange={setVolume} first={props.onVolume && before.current === "menu"} />}
             <Item
               icon={<Monitor aria-hidden="true" />}
               label={t("big.exit")}

@@ -161,7 +161,7 @@
   display: inline-flex;
   padding: 0.35rem 0.7rem;
   border-radius: 999px;
-  color: var(--text-secondary);
+  color: color-mix(in srgb, var(--text-primary) 86%, transparent);
 }
 
 .big-status button:hover {
@@ -174,13 +174,6 @@
   gap: 0.6rem;
   min-width: 0;
   color: var(--text-primary);
-}
-
-/* In large text there is room for the words or for the time */
-@container (max-width: 44rem) {
-  .big-status button[data-set] ~ time {
-    display: none;
-  }
 }
 
 .big-top nav,
@@ -204,7 +197,63 @@
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  color: var(--text-secondary);
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--text-primary) 86%, transparent);
+}
+
+/* Signs side by side stand as far apart as those with a number after them */
+.big-status button + button {
+  margin-left: -1.4rem;
+}
+
+.big-status button + .big-network {
+  margin-left: -0.7rem;
+}
+
+.big-network[data-offline] {
+  color: var(--text-primary);
+}
+
+/*
+ * The larger the text, the less there is room for: first the word goes and the sign stays, then
+ * what the menu has too, and the time where something else has to be said.
+ */
+@container (max-width: 62rem) {
+  .big-network > span {
+    display: none;
+  }
+}
+
+@container (max-width: 46rem) {
+  .big-status button + button,
+  .big-network:not([data-offline]),
+  .big-status button[data-set] ~ time,
+  .big-network[data-offline] ~ time {
+    display: none;
+  }
+}
+
+@container (max-width: 40rem) {
+  .big-status {
+    gap: 0.6rem;
+    padding-right: 0.8rem;
+  }
+}
+
+@container (max-width: 36rem) {
+  .big-status {
+    padding-inline: 0.2rem 0.6rem;
+  }
+
+  .big-status button {
+    min-width: 2.4rem;
+    padding-inline: 0.4rem;
+  }
+
+  .big-status time,
+  .big-status button[data-set]:has(~ .big-network[data-offline]) span {
+    display: none;
+  }
 }
 
 .big-main {
@@ -1483,6 +1532,63 @@ div.big-empty {
   width: 27rem;
 }
 
+/* The game that is open: its picture, its name, and what can be done, low on the left */
+.big-now .big-stage {
+  min-height: 0;
+  justify-content: flex-end;
+  gap: min(1.5rem, 3vh);
+  padding: min(4rem, 9vh) var(--big-x) min(2.4rem, 5vh);
+}
+
+.big-now .big-hero {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* The words are all in one corner: that is darkened more, and most of the picture hardly at all */
+.big-now .big-hero::after {
+  background:
+    radial-gradient(
+      ellipse 74% 96% at 0 100%,
+      color-mix(in srgb, var(--bg-primary) 86%, transparent),
+      color-mix(in srgb, var(--bg-primary) 80%, transparent) 64%,
+      color-mix(in srgb, var(--bg-primary) 40%, transparent) 82%,
+      transparent
+    ),
+    linear-gradient(to top, color-mix(in srgb, var(--bg-primary) 62%, transparent), transparent 34%);
+}
+
+.big-now-label,
+.big-now-note {
+  text-shadow: 0 0 0.5rem color-mix(in srgb, var(--bg-primary) 70%, transparent);
+}
+
+.big-now-label {
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.big-now-note {
+  /* Where the picture is darkened for the words */
+  max-width: min(34rem, 42vw);
+  color: var(--text-primary);
+}
+
+.big-now-note:empty {
+  display: none;
+}
+
+.big-now-note svg {
+  margin-right: 0.6rem;
+  vertical-align: -0.2em;
+  animation: big-turn 1s linear infinite;
+}
+
+.big-now .big-button[aria-disabled="true"] {
+  color: var(--text-muted);
+}
+
 .big-lead {
   display: flex;
   flex-direction: column;
@@ -2264,6 +2370,42 @@ div.big-empty {
 .big-menu-item small {
   font-size: 0.9rem;
   color: var(--text-muted);
+}
+
+/* As wide with "5%" as with "100%": the line does not move under the thumb */
+.big-level + em {
+  min-width: 3.4rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-level {
+  position: relative;
+  flex: 0 1 9rem;
+  min-width: 3rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--border-strong);
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* What the mouse can take hold of is taller than what is seen */
+.big-level::before {
+  content: "";
+  position: absolute;
+  inset: -0.8rem 0;
+}
+
+.big-level > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-color);
+}
+
+.big-level[data-muted] > i {
+  background: var(--text-faint);
 }
 
 .big-switch {

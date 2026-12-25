@@ -404,6 +404,21 @@ export interface BigPictureConfig {
 /** What the menu of Big Picture can do with the PC: these three, and nothing else. */
 export type PowerAction = "sleep" | "restart" | "shutDown";
 
+/** The volume of the PC, from 0 to 100. */
+export interface PcVolume {
+  percent: number;
+  muted: boolean;
+}
+
+/** How the PC is connected; `offline` also on a network that does not reach the internet. */
+export type PcNetwork = "wired" | "wireless" | "other" | "offline";
+
+/** What the bar at the top of Big Picture shows. `null`: it cannot be told. */
+export interface PcStatus {
+  volume: PcVolume | null;
+  network: PcNetwork | null;
+}
+
 export interface AppConfig {
   steamgriddbApiKey: string;
   customFolders: string[];

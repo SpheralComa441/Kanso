@@ -61,8 +61,10 @@ anche avviarsi direttamente così.
 - **Tutto è a portata di tasto**: i filtri della Libreria e dello Store da qualunque punto di una
   lista lunga, la lettera dopo, lo store dopo, una ricerca con la tastiera sullo schermo. La riga
   in basso mostra i simboli del controller che hai in mano: Xbox, PlayStation o Nintendo.
-- **Si fa da parte per il gioco**, torna davanti quando si chiude, e può sospendere, riavviare o
-  spegnere il PC. Ha suoni e salvaschermo, che si possono spegnere.
+- **Si fa da parte per il gioco** e torna davanti quando si chiude. Se ci vai prima, ti chiede:
+  torni al gioco o lo chiudi?
+- **Il PC, dal divano**: volume, rete, batteria, sospensione, riavvio e spegnimento. Ha suoni e
+  salvaschermo, che si possono spegnere.
 
 | | |
 |---|---|

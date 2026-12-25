@@ -445,6 +445,13 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   const [isBig, setIsBig] = useState<boolean | null>(null);
   /** The game started from Big Picture that is open now. */
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const playingRef = useRef(playingId);
+  playingRef.current = playingId;
+  /** The list of what is running is some seconds behind: a game known to have closed leaves it at once. */
+  const onGameClosed = useCallback((gameId: string) => {
+    setPlayingId((now) => (now === gameId ? null : now));
+    setRunningIds((prev) => (prev.has(gameId) ? new Set([...prev].filter((id) => id !== gameId)) : prev));
+  }, []);
   const editingThemeOrSettings = useRef(false);
   editingThemeOrSettings.current =
     isSettingsOpen ||
@@ -1803,7 +1810,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     isBigPicture()
       .catch(() => false)
       .then((on) => !gone && setIsBig(on));
-    watchBigPicture({ onOpen: () => void askedForBigPictureRef.current(), onPlaying: setPlayingId })
+    watchBigPicture({
+      onOpen: () => void askedForBigPictureRef.current(),
+      onPlaying: (gameId) => {
+        const before = playingRef.current;
+        if (gameId === null && before !== null) onGameClosed(before);
+        else setPlayingId(gameId);
+      },
+    })
       .then((stopWatching) => {
         if (gone) stopWatching();
         else stop = stopWatching;
@@ -2068,6 +2082,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           onChangeStore={changeStore}
           onChangeHome={changeHome}
           onError={setStatusMessage}
+          onGameClosed={onGameClosed}
           onChangeSettings={(next) => commitInlineConfig({ bigPicture: next })}
           onExit={() => void closeBigPicture()}
           // Closing the window is how Kanso quits
