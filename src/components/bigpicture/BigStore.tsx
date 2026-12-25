@@ -8,7 +8,7 @@ import type { Deal, DealSort, DetectedGame, LikedDeal, StoreConfig, StoreTab, Th
 import { useBigPicture } from "./bigContext";
 import { useBigGrid } from "./bigGrid";
 import { BigLayer, focusBig, LAYER, useBigCommands } from "./bigInput";
-import { BigFilter } from "./BigParts";
+import { BigFilter, BigScroll } from "./BigParts";
 import { BigTyping } from "./BigSearch";
 
 const MAX_RESULTS = 40;
@@ -363,7 +363,7 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
           )}
         </div>
       )}
-      <div className="big-scroll scroll-area">
+      <BigScroll className="big-scroll">
         {items.length === 0 && (
           <p className="big-empty">
             {isWaiting && <LoaderCircle aria-hidden="true" className="big-spinner" />}
@@ -419,7 +419,7 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
             {deals.capped && <p>{t("store.refine")}</p>}
           </div>
         )}
-      </div>
+      </BigScroll>
 
       {overlay &&
         createPortal(

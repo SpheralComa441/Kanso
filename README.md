@@ -67,7 +67,7 @@ with the button in the top bar, by holding **☰** on the controller, or have Ka
 
 | | |
 |---|---|
-| ![The Library in Big Picture under the Aurora theme: six covers in a line under the name of the collection, with the filters beside it and the focus on a game](docs/screenshots/big-picture-library.webp) | ![The Store in Big Picture under the Kanso Viola theme: a tab for each store, and discounts with old price, new price and when they end](docs/screenshots/big-picture-store.webp) |
+| ![The Library in Big Picture under the Aurora theme: six covers in a line, over the whole screen and behind the see-through bars with the pages, the filters and the buttons, and the focus on a game](docs/screenshots/big-picture-library.webp) | ![The Store in Big Picture under the Kanso Viola theme: a tab for each store, and discounts with old price, new price and when they end](docs/screenshots/big-picture-store.webp) |
 | ![A game's sheet in Big Picture under the Kanso Menta theme, with the description and the genres, Play, and one line with play time, last session, achievements, time to beat and Steam reviews](docs/screenshots/big-picture-game.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the keyboard on screen and the games found](docs/screenshots/big-picture-search.webp) |
 
 Every command, how to start it with Windows and how it behaves beside Steam:

@@ -3,6 +3,7 @@ import { stepInGrid, type BigCommand } from "../../lib/bigPicture";
 import { useWindowedItems } from "../../lib/useWindowedItems";
 import { useBigPicture } from "./bigContext";
 import { focusBig } from "./bigInput";
+import { clearOf } from "./BigParts";
 
 interface BigGridOptions {
   /** What the grid lists, in order. */
@@ -73,7 +74,7 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
   };
   useLayoutEffect(focusWanted);
 
-  /** Scrolls to the row of an item, in the middle of the page. */
+  /** Scrolls to the row of an item, in the middle of what is free on the page. */
   const show = (index: number, smooth: boolean) => {
     const grid = containerRef.current;
     const scroller = grid?.closest<HTMLElement>(".scroll-area");
@@ -81,7 +82,9 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     if (!grid || !scroller || !cell) return;
     const pitch = pitchOf(grid, cell);
     const gridTop = grid.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    const top = gridTop + Math.floor(index / columnsOf(grid)) * pitch - (scroller.clientHeight - pitch) / 2;
+    const { over, under } = clearOf(scroller);
+    const free = scroller.clientHeight - over - under;
+    const top = gridTop + Math.floor(index / columnsOf(grid)) * pitch - over - (free - pitch) / 2;
     scroller.scrollTo({ top, behavior: smooth && !still ? "smooth" : "instant" });
   };
   const goTo = (index: number, smooth: boolean) => {
@@ -121,7 +124,8 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     const scroller = grid?.closest<HTMLElement>(".scroll-area");
     const cell = grid?.firstElementChild;
     if (!grid || !scroller || !cell) return 1;
-    return columnsOf(grid) * Math.max(1, Math.floor(scroller.clientHeight / pitchOf(grid, cell)));
+    const { over, under } = clearOf(scroller);
+    return columnsOf(grid) * Math.max(1, Math.floor((scroller.clientHeight - over - under) / pitchOf(grid, cell)));
   };
 
   const move = (command: BigCommand) => {
