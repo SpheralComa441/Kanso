@@ -30,6 +30,8 @@
 - **Da estendere.** I plugin aggiungono sezioni alla scheda di un gioco, etichette alle
   copertine, comandi, parti della Home e intere librerie di giochi di altri servizi. Girano
   in una sandbox, in un processo proprio, e raggiungono solo i siti che dichiarano.
+- **A suo agio sulla TV.** La [Big Picture](#big-picture) riempie lo schermo con un gioco alla
+  volta e si usa dal divano, con il controller.
 - **Leggero.** Una finestra nativa, un installer piccolo, e una libreria di migliaia di giochi
   che scorre come una di venti.
 
@@ -41,6 +43,34 @@
 ![Passaggio tra Home, Store, News, Statistiche ed Emulatori dalla barra di navigazione in alto, con tinta al passaggio del mouse, riquadro ad onda soft e transizioni fade](docs/screenshots/navigation-demo.gif)
 
 Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e russo.
+
+## Big Picture
+
+![La Home della Big Picture: il gioco scelto riempie lo schermo con la sua immagine larga e il suo logo, sotto ci sono Gioca e Dettagli e una fila con gli ultimi giochi avviati](docs/screenshots/big-picture.webp)
+
+Una vista a schermo intero per controller e TV, nel tema in uso, qualunque sia. Si apre con
+`F11`, con il pulsante nella barra in alto o tenendo premuto **☰** sul controller, e Kanso può
+anche avviarsi direttamente così.
+
+- **Il gioco scelto riempie lo schermo** con la sua immagine larga e il suo logo. La sua scheda
+  ha i profili di avvio, il preferito, lo stato, la descrizione e gli obiettivi.
+- **Tutto è a portata di tasto**: i filtri della Libreria e dello Store da qualunque punto di una
+  lista lunga, la lettera dopo, lo store dopo, una ricerca con la tastiera sullo schermo. La riga
+  in basso mostra i simboli del controller che hai in mano: Xbox, PlayStation o Nintendo.
+- **Si fa da parte per il gioco**, torna davanti quando si chiude, e può sospendere, riavviare o
+  spegnere il PC. Ha suoni e salvaschermo, che si possono spegnere.
+
+| | |
+|---|---|
+| ![La Libreria in Big Picture con il tema Aurora: filtri per collezione, piattaforma e genere sopra le copertine, con un gioco selezionato](docs/screenshots/big-picture-library.webp) | ![Lo Store in Big Picture con il tema Kanso Viola: una scheda per ogni store e gli sconti con prezzo vecchio, prezzo nuovo e scadenza](docs/screenshots/big-picture-store.webp) |
+| ![La scheda di un gioco in Big Picture con il tema Kanso Menta, con Gioca, preferito, stato, descrizione, tag e obiettivi](docs/screenshots/big-picture-game.webp) | ![La ricerca in Big Picture con il tema Kanso Ambra, con la tastiera sullo schermo e i giochi trovati](docs/screenshots/big-picture-search.webp) |
+
+Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
+[docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
+
+> **In arrivo con la prossima release.** La Big Picture, gli elenchi completi degli sconti nello
+> Store e il plugin GG.deals sono già nel codice qui, ma non ancora nell'installer della
+> versione 0.5.1.
 
 ## Funzioni
 
@@ -63,9 +93,8 @@ Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e rus
   giochi o profili di avvio, aggiungere un gioco locale (`.exe`), aprire collezioni, cambiare
   pagina o tema ed eseguire azioni rapide e comandi dei plugin, oppure muoviti nello spazio con
   un controller / gamepad collegato.
-- **Big Picture**: una vista a schermo intero per controller e TV, nel tema in uso, con Home,
-  Libreria, ricerca e Store. Si apre con `F11`, torna davanti quando un gioco si chiude e può
-  sospendere o spegnere il PC. Vedi [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
+- **[Big Picture](#big-picture)**: Home, Libreria, ricerca e Store sulla TV, con il controller.
+  Vedi [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
 - **Backup locale portabile**: esporta e importa impostazioni, collezioni, preferiti, stati,
   appunti, sessioni di gioco e temi utente in un singolo file `.kanso-backup.json` privo di
   chiavi segrete, con supporto agli snapshot automatici in background.
@@ -81,8 +110,10 @@ Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e rus
 - **Home**: i giochi da riprendere, una coda dei prossimi, i più giocati, suggerimenti per
   genere e le offerte migliori, su uno sfondo in pixel art che segue la stagione, le festività
   e, se lo accendi, il meteo.
-- **Store**: sconti e giochi gratis del momento su Steam, Epic Games, GOG e altri negozi. Un
-  «mi piace» tiene da parte un'offerta e ti avvisa quando sta per finire.
+- **Store**: tutti gli sconti del momento di Steam, Epic Games, GOG e Microsoft Store, caricati
+  mentre scorri, più i giochi gratis e una scelta di offerte di altri negozi, con una ricerca,
+  filtri per sconto e prezzo e proposte vicine a quello che giochi. Un «mi piace» tiene da parte
+  un'offerta e ti avvisa quando sta per finire.
 - **News** su giochi per PC e hardware, dai feed pubblici dei siti.
 - **Emulatori**: ne riconosce una ventina (RetroArch, Dolphin, PCSX2, DuckStation, RPCS3,
   PPSSPP e altri), ciascuno con i giochi delle cartelle elencate nelle sue impostazioni. Kanso
@@ -129,14 +160,14 @@ tema attivo.
   `.json`. Per l'organizzazione avanzata — ordine delle sezioni, icone, font incorporati e pieno
   controllo tramite file — si scrive o si importa un file `.kanso-theme.json`:
   [docs/THEMES.md](docs/THEMES.md), con esempi in [docs/themes/](docs/themes/).
-- **Plugin**: dieci ufficiali sono inclusi (quanto dura un gioco, recensioni e notizie di
-  Steam, PCGamingWiki, compatibilità ProtonDB e Steam Deck, Nexus Mods, storico dei prezzi,
-  cosa giocare stasera, il gioco di oggi, la libreria di un account itch.io), eseguibili anche
+- **Plugin**: undici ufficiali sono inclusi (quanto dura un gioco, recensioni e notizie di
+  Steam, PCGamingWiki, compatibilità ProtonDB e Steam Deck, Nexus Mods, prezzi di GG.deals,
+  storico dei prezzi, cosa giocare stasera, il gioco di oggi, la libreria di un account itch.io), eseguibili anche
   in blocco tramite una coda in background configurabile. Quelli che contattano un sito diverso
   da Steam sono spenti finché non li accendi. Per scriverne uno:
   [docs/PLUGINS.md](docs/PLUGINS.md).
 
-![La stessa Home con otto temi: cinque inclusi e tre importati da file di tema, inclusi barra in basso, stile underline e schede nel pannello laterale](docs/screenshots/themes-demo.gif)
+![La stessa Home con otto temi: cinque inclusi e tre da file di tema, con le schede delle pagine in alto, in basso, a sinistra e nel pannello laterale](docs/screenshots/themes-demo.gif)
 
 Temi e plugin parlano con Kanso solo attraverso i formati descritti in quelle guide. Sono
 lavoro tuo: pubblicali dove vuoi, con la licenza che scegli.
@@ -167,8 +198,8 @@ Il quadro completo, e come segnalare un problema in privato: [SECURITY.md](SECUR
 
 ## Stato
 
-Kanso è giovane ed è in sviluppo attivo (0.4.x); è stato costruito da pochissime persone e
-provato su pochissimi PC. Oltre 350 test automatici coprono i lettori degli store, il database
+Kanso è giovane ed è in sviluppo attivo (0.5.x); è stato costruito da pochissime persone e
+provato su pochissimi PC. Oltre 500 test automatici coprono i lettori degli store, il database
 SQLite locale e i backup portabili in JSON, le collezioni dinamiche, l'updater in-app, il
 validatore dei temi e ogni plugin ufficiale, e gli installer Windows vengono compilati e
 testati automaticamente ad ogni release — ma molto di ciò che parla con un vero client o con
