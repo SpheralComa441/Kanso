@@ -64,7 +64,7 @@ anche avviarsi direttamente così.
 | | |
 |---|---|
 | ![La Libreria in Big Picture con il tema Aurora: sei copertine per riga, a tutto schermo e dietro le barre trasparenti con le pagine, il numero di giochi, i filtri e i tasti, e un gioco selezionato](docs/screenshots/big-picture-library.webp) | ![Lo Store in Big Picture con il tema Kanso Viola: gli sconti con prezzo vecchio, prezzo nuovo e scadenza, a tutto schermo, e un'offerta selezionata](docs/screenshots/big-picture-store.webp) |
-| ![La scheda di un gioco in Big Picture con il tema Kanso Menta, con la descrizione e i generi, Gioca, e una riga con tempo di gioco, ultima sessione, obiettivi, durata della storia e gradimento su Steam](docs/screenshots/big-picture-game.webp) | ![La ricerca in Big Picture con il tema Kanso Ambra, con la tastiera sullo schermo e i giochi trovati](docs/screenshots/big-picture-search.webp) |
+| ![La scheda di un gioco in Big Picture con il tema Kanso Menta, con la descrizione e i generi, Gioca, e una riga con tempo di gioco, ultima sessione, obiettivi, durata della storia e gradimento su Steam](docs/screenshots/big-picture-game.webp) | ![La ricerca in Big Picture con il tema Kanso Ambra, con le parole scritte finora, quanti giochi le hanno e la tastiera sullo schermo](docs/screenshots/big-picture-search.webp) |
 
 Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).

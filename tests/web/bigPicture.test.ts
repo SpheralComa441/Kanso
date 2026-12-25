@@ -12,6 +12,7 @@ import {
   jumpByLetter,
   KEYBOARD_ROWS,
   letterOf,
+  likeliestFirst,
   placeInRow,
   rowOfPlace,
   SCREENSAVER_CHOICES,
@@ -214,5 +215,27 @@ describe("screensaver and sounds", () => {
     }
     // Repeated by a held direction: done before the next step
     assert.ok(SOUND_NOTES.move[0].lasts <= 0.06);
+  });
+});
+
+describe("what a search found", () => {
+  const titles = (query: string, list: string[]) => likeliestFirst(list.map((id) => game(id)), query).map((one) => one.title);
+
+  it("puts the titles that begin with the words first, then those that have them, then the rest", () => {
+    assert.deepEqual(titles("ark", ["Batman: Arkham City", "Dark Souls", "Ark", "Hades", "Arkanoid"]), [
+      "Ark",
+      "Arkanoid",
+      "Batman: Arkham City",
+      "Dark Souls",
+      "Hades",
+    ]);
+  });
+
+  it("keeps the order of the list in each group, whatever the case and the spaces around", () => {
+    assert.deepEqual(titles("  HA ", ["Hades II", "Shadow", "Hades"]), ["Hades II", "Hades", "Shadow"]);
+  });
+
+  it("changes nothing with no words", () => {
+    assert.deepEqual(titles(" ", ["B", "A"]), ["B", "A"]);
   });
 });

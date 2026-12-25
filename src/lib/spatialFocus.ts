@@ -68,9 +68,11 @@ export function focusableIn(scope: ParentNode): HTMLElement[] {
 export function findSpatialNext(
   scope: ParentNode,
   current: HTMLElement | null,
-  direction: Direction
+  direction: Direction,
+  /** Which of the controls in `scope` count; without it, all of them. */
+  counts: (control: HTMLElement) => boolean = () => true
 ): HTMLElement | null {
-  const candidates = focusableIn(scope);
+  const candidates = focusableIn(scope).filter(counts);
   if (candidates.length === 0) return null;
   if (!current || !candidates.includes(current)) return candidates[0];
   const others = candidates.filter((el) => el !== current);

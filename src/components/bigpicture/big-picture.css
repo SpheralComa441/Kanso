@@ -147,6 +147,7 @@
   display: flex;
   align-items: center;
   gap: 1.1rem;
+  min-width: 0;
   margin-left: auto;
   padding: 0.35rem 1.2rem 0.35rem 0.5rem;
   border-radius: 999px;
@@ -166,7 +167,39 @@
   color: var(--text-primary);
 }
 
-.big-status span {
+/* The words the page is searched for */
+.big-status button[data-set] {
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+/* In large text there is room for the words or for the time */
+@container (max-width: 44rem) {
+  .big-status button[data-set] ~ time {
+    display: none;
+  }
+}
+
+.big-top nav,
+.big-status svg,
+.big-status time {
+  flex: none;
+}
+
+.big-status button span {
+  display: block;
+  max-width: min(16rem, 22vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  /* The bar is as tall with them as without: the page below does not move */
+  margin: -0.3rem 0;
+}
+
+.big-status > span {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -720,6 +753,14 @@
   color: var(--text-muted);
 }
 
+/* With something to do about it */
+div.big-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.4rem;
+}
+
 /* ----------------------------------------------------------------- store */
 
 .big-store {
@@ -798,13 +839,6 @@
 /* A store that did not answer */
 .big-failed {
   color: #f59e0b;
-}
-
-.big-store .big-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1.4rem;
 }
 
 /* In large text it would take a line of its own, and the tab says how many they are */
@@ -942,17 +976,6 @@
 .big-price s {
   font-size: 0.82em;
   color: var(--text-muted);
-}
-
-.big-result .big-price {
-  margin-left: auto;
-}
-
-.big-result .big-deal-art {
-  flex: none;
-  width: 7rem;
-  border-radius: var(--radius-chip);
-  box-shadow: none;
 }
 
 .big-deal-art .big-cover-blank {
@@ -1097,6 +1120,15 @@
   background: var(--app-background);
   background-color: var(--bg-primary);
   animation: big-fade-in var(--motion-base) ease-out both;
+}
+
+/* The covers of the page that will show the results are still there, behind; its words are not */
+.big-search {
+  background: color-mix(in srgb, var(--bg-primary) 93%, transparent);
+}
+
+.big:has(.big-search) :is(.big-top, .big-head, .big-title, .big-facts, .big-shelf h2, .big-page > .big-footer) {
+  opacity: 0;
 }
 
 .big-sheet-body {
@@ -1357,23 +1389,30 @@
 .big-search-body {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 3rem;
-  padding: 1rem var(--big-x) 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: min(2rem, 4vh);
+  width: min(50rem, 100% - 2 * var(--big-x));
+  margin: 0 auto;
 }
 
+/* The words being typed: large and on one line, with nothing round them but the line */
 .big-query {
   display: flex;
   align-items: center;
-  gap: 0.8rem;
-  min-height: 3.6rem;
-  margin-bottom: 1.4rem;
-  padding: 0.6rem 1.2rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-panel);
-  background: var(--bg-surface);
-  font-size: 1.5rem;
+  gap: 1.1rem;
+  min-height: min(4.4rem, 10vh);
+  padding: 0 0.4rem;
+  border-bottom: 0.12rem solid var(--border-strong, var(--border-subtle));
+  font-size: min(2.1rem, 5.4vh);
+}
+
+.big-query svg {
+  flex: none;
+  width: 0.9em !important;
+  height: 0.9em !important;
+  color: var(--text-muted);
 }
 
 .big-query span {
@@ -1396,18 +1435,25 @@
 }
 
 .big-query [data-empty] {
-  font-size: 1.15rem;
-  color: var(--text-faint);
+  font-size: 0.72em;
+  color: var(--text-muted);
+}
+
+.big-query small {
+  flex: none;
+  margin-left: auto;
+  font-size: min(1.15rem, 3vh);
+  color: var(--text-secondary);
 }
 
 .big-keyboard {
   display: grid;
-  gap: 0.55rem;
+  gap: min(0.7rem, 1.3vh);
 }
 
 .big-keyboard > div {
   display: flex;
-  gap: 0.55rem;
+  gap: min(0.7rem, 1.3vh);
 }
 
 .big-keyboard button {
@@ -1415,75 +1461,29 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 0.7rem;
   min-width: 0;
-  height: 3.3rem;
+  height: min(3.6rem, 8.4vh);
   border-radius: var(--radius-control);
   background: var(--bg-elevated);
-  font-size: 1.3rem;
+  font-size: min(1.4rem, 3.6vh);
 }
 
 .big-keyboard button[data-wide] {
   flex: 4;
 }
 
+.big-keyboard button[data-search] {
+  flex: 3;
+  background: var(--accent-color);
+  color: var(--accent-contrast);
+  font-size: min(1.2rem, 3.2vh);
+  font-weight: 600;
+}
+
 .big-keyboard button:active {
   background: var(--accent-color);
   color: var(--accent-contrast);
-}
-
-.big-results {
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  padding: 0.4rem;
-  scrollbar-width: none;
-}
-
-.big-results::-webkit-scrollbar {
-  display: none;
-}
-
-.big-result {
-  display: flex;
-  align-items: center;
-  gap: 1.1rem;
-  flex: none;
-  padding: 0.55rem 0.8rem;
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
-  text-align: left;
-}
-
-.big-result .big-cover {
-  flex: none;
-  width: 3.1rem;
-  border-radius: var(--radius-chip);
-  box-shadow: none;
-}
-
-.big-result .big-cover-blank {
-  padding: 0.2rem;
-  font-size: 0.5rem;
-}
-
-.big-result > span:last-child {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.big-result strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 1.12rem;
-}
-
-.big-result small {
-  color: var(--text-muted);
-  font-size: 0.92rem;
 }
 
 /* --------------------------------------------------------------- dialogs */
