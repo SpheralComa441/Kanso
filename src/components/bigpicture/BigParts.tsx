@@ -24,10 +24,10 @@ interface HeroPicture {
 
 /**
  * The wide picture of a game, faded into the theme's background. Without one its cover fills
- * the place, blurred. There are never more than two in the page: the one leaving and the one
+ * the place, blurred, and so does `picture` where there is no game. There are never more than two in the page: the one leaving and the one
  * arriving, which is shown once it is ready to be drawn.
  */
-export function BigHero({ game }: { game: DetectedGame | null }) {
+export function BigHero({ game, picture = null }: { game: DetectedGame | null; picture?: string | null }) {
   const { artOf, wantArt, still } = useBigPicture();
   const { usableCover, markBroken } = useBrokenCovers();
   const [pictures, setPictures] = useState<HeroPicture[]>([]);
@@ -35,7 +35,7 @@ export function BigHero({ game }: { game: DetectedGame | null }) {
   const gameId = game?.id ?? null;
   const art = gameId ? artOf(gameId) : null;
   const hero = usableCover(art?.hero ?? null);
-  const cover = game ? usableCover(coverOf(game)) : null;
+  const cover = usableCover(game ? coverOf(game) : picture);
   const url = hero ?? cover;
   const isCover = hero === null;
 
@@ -421,7 +421,7 @@ export function BigPicker({ spec, onClose }: { spec: PickerSpec; onClose: () => 
   );
 }
 
-/** Asks before doing something that cannot be taken back: saying no is the first choice. */
+/** Asks before doing something. Where it cannot be taken back, saying no is the first choice. */
 export function BigConfirm({ spec, onClose }: { spec: ConfirmSpec; onClose: () => void }) {
   const { t } = useI18n();
   useBigCommands(LAYER.confirm, (command) => {
@@ -434,13 +434,16 @@ export function BigConfirm({ spec, onClose }: { spec: ConfirmSpec; onClose: () =
       <div className="big-dialog" data-confirm="">
         <h2>{spec.title}</h2>
         {spec.text && <p>{spec.text}</p>}
-        <div className="big-actions">
-          <button type="button" className="big-button" data-big-first="" onClick={onClose}>
+        {spec.note && <p className="big-note">{spec.note}</p>}
+        <div className="big-actions" data-yes-first={spec.isHarmless ? "" : undefined}>
+          <button type="button" className="big-button" data-big-first={spec.isHarmless ? undefined : ""} onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button
             type="button"
             className="big-button"
+            data-primary={spec.isHarmless ? "" : undefined}
+            data-big-first={spec.isHarmless ? "" : undefined}
             onClick={() => {
               onClose();
               spec.onConfirm();

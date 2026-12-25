@@ -1386,6 +1386,9 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     });
   };
 
+  // Changes with what the News page reads: the language's own sources, or the ones the user chose
+  const newsSourcesKey = `${lang}|${config.newsSources === null ? "default" : config.newsSources.join(",")}|${config.newsFeeds.map((feed) => `${feed.url} ${feed.topic} ${feed.name}`).join(",")}`;
+
   // The way from Home to the Store is there only while the Store has its page
   const storeOffered = navPages.includes("store");
   /** One Store view or another: the page, or what the Home page shows of it. */
@@ -1585,7 +1588,6 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     () => plugins.filter((plugin) => plugin.enabled && plugin.gameDetails),
     [plugins]
   );
-  const figurePlugins = useMemo(() => detailPlugins.filter((plugin) => plugin.badge), [detailPlugins]);
   // What the plugins add to Home: asked only while Home is the page on screen and its theme
   // has a place for them (once the installed themes are read: before that the theme on screen
   // may not be the user's), never at startup on another page
@@ -2057,11 +2059,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           onSetStatus={(game, status) => void handleSetStatus(game, status)}
           onSelectLaunchProfile={(game, profileId) => void handleSelectLaunchProfile(game, profileId)}
           onScan={() => void performScan(true)}
-          figurePlugins={figurePlugins}
-          storeOffered={storeOffered}
+          detailPlugins={detailPlugins}
+          pluginCommands={pluginCommands}
+          offeredPages={navPages}
+          newsSourcesKey={newsSourcesKey}
           storeTheme={activeTheme.store}
           ownedSteamAppIds={ownedSteamAppIds}
           onChangeStore={changeStore}
+          onChangeHome={changeHome}
           onError={setStatusMessage}
           onChangeSettings={(next) => commitInlineConfig({ bigPicture: next })}
           onExit={() => void closeBigPicture()}
@@ -2195,7 +2200,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             // Not before the settings are in: the sources to ask are theirs to say
             settingsLoaded && <NewsView
               theme={activeTheme.news}
-              sourcesKey={`${lang}|${config.newsSources === null ? "default" : config.newsSources.join(",")}|${config.newsFeeds.map((feed) => `${feed.url} ${feed.topic} ${feed.name}`).join(",")}`}
+              sourcesKey={newsSourcesKey}
               onOpenSettings={() => openSettings("news")}
               onError={setStatusMessage}
             />

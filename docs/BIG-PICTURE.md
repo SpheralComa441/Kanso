@@ -34,10 +34,10 @@ the size and place it had.
 | A | Enter, Space | Choose, play |
 | B | Esc | Back |
 | X | F, `Ctrl+K` | Search |
-| Y | I | On Home, details of a game; in the Library, the filters; in the Store, *Like* |
-| ⧉ (View) | R | In the Library, the filters; in the Store, the tabs of the stores and the filters |
+| Y | I | On Home, details of a game; in the Library, the filters; on a deal, *Like* |
+| ⧉ (View) | R | In the Library, the filters; in the Store, the tabs of the stores and the filters; in News, topics and sites |
 | LB, RB | Q, E | Page before, page after |
-| LT, RT | Page Up, Page Down | In the Library, another letter; in the Store, another store |
+| LT, RT | Page Up, Page Down | In the Library, another letter; in the Store, another store; in News, a screenful |
 | ☰ | M | Menu |
 
 The buttons are named here as on an Xbox controller. The line at the bottom of the screen shows
@@ -60,18 +60,22 @@ first row goes to the pages and the search at the top.
 ## The pages
 
 - **Home**: a row at a time: the games played last, the ones in *Up next*, the favourites, the
-  most played. A row with nothing in it is not there, nor are the ones switched off for the
-  desktop's Home in *Settings*; in a small library, one more has the other games. *All games*, at
-  the end of each row, opens the Library.
+  most played and, last, the deals for you: the ones the Store picks by the games you play. A row
+  with nothing in it is not there, nor are the ones switched off for the desktop's Home in
+  *Settings* (the deals go with *For you*); in a small library, one more has the other
+  games. *All games*, at the end of each row of games, opens the Library; after it are the
+  commands of the plugins in use, such as *What should I play tonight?*.
 - **Library**: every game, how many they are, and filters by collection, platform and genre,
   *Installed only* and the order. A filter shows its name until it is set, then what it is set to;
   in very large text, its sign alone. *Menu → Big Picture settings → Compact Library*, also in *Settings → General*,
   makes the covers smaller, with more of them in sight.
-- **A game's sheet**: play or install, the launch profiles, the favourite, the status, the
-  description and the genres, and one line of figures: play time, last session, achievements and,
+- **A game's sheet**: play or install, the launch profiles, the favourite, the status, *Up next*
+  (when its five places are taken, Kanso asks which game gives up its own), the description and
+  the genres, and one line of figures: play time, last session, achievements and,
   from each plugin in use that has a short label for the covers, that label (how long the story
-  takes from *HowLongToBeat*, the share of good reviews on Steam from *Review scores*). The achievements
-  are below: down goes to them.
+  takes from *HowLongToBeat*, the share of good reviews on Steam from *Review scores*). Below, down
+  goes to the achievements, with the easiest one left and the rarest you have where the store says
+  how many players have each (Steam does), and to the panels of the plugins in use.
 - **Store**: the same discounts as the Store of the desktop view. ⧉ (View), or R, opens the tabs
   of the stores and, under them, the filters: lowest discount, highest price and order; up and
   down go from one line to the other. LT and RT change store also while they are closed, and the
@@ -79,13 +83,24 @@ first row goes to the pages and the search at the top.
   and a warning sign when a store did not answer: *Retry* is beside the filters. The page of a
   deal opens in the browser, which a controller does not reach: it takes a mouse and a keyboard.
 
+- **News** and **Statistics** are in the menu: B, or another page, leaves them, and B goes back to
+  the page you came from. News has the articles of the sites left on in the desktop's News page:
+  A shows what one is about, and from there it opens in the browser. Statistics has the figures of
+  the library, the hours of the last twelve weeks, a week at a time, the games played most and the
+  hours by genre and by platform.
+
+*What should I play tonight?*, and any other command of a plugin, is at the top of the menu too.
+Its cards lie face down: A turns one, and pressed again plays the game (or opens its sheet, if it is
+not installed); Y turns them all, and on a card already turned opens the sheet; X asks for other
+cards; B closes.
+
 In the Library and in the Store the covers take the whole height of the screen: they go on, dimmed,
 behind the bar at the top, the filters of the Library and the line at the bottom. What is selected stops between
 them, where nothing covers it. *High contrast*, in *Settings*, makes what is behind the words
 almost solid.
 
-News, Statistics, Emulators, the panels of the plugins, editing a game and the other settings
-are in the desktop view.
+Emulators, the links of the plugins, the News sites, editing a game and the other settings are in
+the desktop view.
 
 ## While a game is open
 

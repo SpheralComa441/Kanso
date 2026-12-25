@@ -17,7 +17,7 @@ import { findSpatialNext, focusableIn, focusedElement, isVisible } from "../../l
  * What lies over what in Big Picture: a command goes to the highest layer there is, and to
  * that one alone.
  */
-export const LAYER = { page: 0, search: 1, sheet: 2, dialog: 3, confirm: 4, screensaver: 5 } as const;
+export const LAYER = { page: 0, search: 1, proposals: 1, sheet: 2, dialog: 3, confirm: 4, screensaver: 5 } as const;
 export type Layer = (typeof LAYER)[keyof typeof LAYER];
 
 /** `true` when the command was dealt with; otherwise moving and confirming act on the focus. */

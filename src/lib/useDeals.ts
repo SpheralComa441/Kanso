@@ -32,7 +32,7 @@ import {
   type StorePages,
   type TabCount,
 } from "./dealPages";
-import { ENDING_SOON_MS, storeLabel } from "./deals";
+import { ENDING_SOON_MS, storeLabel, withDealHidden, withLikeToggled } from "./deals";
 import { storePicks } from "./storePicks";
 
 /** The orders offered: Steam and GOG are asked for the ones they can do, the page sorts the rest. */
@@ -97,6 +97,8 @@ export interface DealsOptions {
   onError: (message: string) => void;
   /** Only the stores' first pages, as they list them: what the Home page shows of the Store. */
   firstPagesOnly?: boolean;
+  /** The tab to open on, while it is offered, in place of the first one. */
+  firstTab?: StoreTab | null;
 }
 
 /**
@@ -112,13 +114,14 @@ export function useDeals({
   theme,
   onError,
   firstPagesOnly = false,
+  firstTab = null,
 }: DealsOptions) {
   const { t, lang, number } = useI18n();
   const country = detectCountry(lang);
   const [pages, setPages] = useState<Partial<Record<DealStore, StorePages>>>({});
   // The tab the user picked; until then, and whenever it is no longer offered, the first one.
   // The pick is forgotten when the Liked tab a theme leaves out goes away with its last deal
-  const [pickedTab, setPickedTab] = useState<StoreTab | null>(null);
+  const [pickedTab, setPickedTab] = useState<StoreTab | null>(firstTab);
   const [sort, setSort] = useState<DealSort>("featured");
   /** What is in the search box; `searched`, what the stores were asked, a moment after typing stops. */
   const [typed, setTyped] = useState("");
@@ -336,21 +339,9 @@ export function useDeals({
       onError(typeof err === "string" ? err : t("deals.openError"));
     }
   };
-  const toggleLike = (deal: Deal) =>
-    onChangeStore({
-      ...store,
-      liked: likedIds.has(deal.id)
-        ? store.liked.filter((entry) => entry.id !== deal.id)
-        : [...store.liked, { id: deal.id, store: deal.store, title: deal.title, url: deal.url, endsAt: deal.endsAt }],
-    });
+  const toggleLike = (deal: Deal) => onChangeStore(withLikeToggled(store, deal));
   const forgetLiked = (id: string) => onChangeStore({ ...store, liked: store.liked.filter((liked) => liked.id !== id) });
-  const hideDeal = (deal: Deal) =>
-    onChangeStore({
-      ...store,
-      hiddenDeals: [...store.hiddenDeals.filter((id) => id !== deal.id), deal.id],
-      // A deal the user no longer wants to see is not one they like
-      liked: store.liked.filter((entry) => entry.id !== deal.id),
-    });
+  const hideDeal = (deal: Deal) => onChangeStore(withDealHidden(store, deal));
 
   const statusOf = (name: DealStore) => pages[name]?.status;
   const isLoading = shownStores.some((name) => statusOf(name) === "loading");

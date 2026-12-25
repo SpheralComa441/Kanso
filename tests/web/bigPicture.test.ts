@@ -2,6 +2,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
+  achievementHighlights,
   clockPlace,
   commandKey,
   commandOfKey,
@@ -21,7 +22,7 @@ import {
   type KeyPress,
 } from "../../src/lib/bigPicture.ts";
 import { SOUND_NOTES } from "../../src/lib/bigPictureSounds.ts";
-import type { DetectedGame } from "../../src/types/game.ts";
+import type { Achievement, Deal, DetectedGame } from "../../src/types/game.ts";
 
 function key(code: string, name = code, more: Partial<KeyPress> = {}): KeyPress {
   return { key: name, code, ctrlKey: false, metaKey: false, altKey: false, repeat: false, ...more };
@@ -122,13 +123,16 @@ describe("the rows of Home", () => {
   });
 
   it("finds the place in each row again, also when its game moved or left", () => {
-    const row = { id: "recent" as const, games: ["a", "b", "c"].map((id) => game(id)) };
-    const at = (gameId: string | null, index: number): HomePlace => ({ row: "recent", at: { recent: { gameId, index } } });
-    assert.equal(placeInRow(row, FIRST_HOME_PLACE), 0);
-    assert.equal(placeInRow(row, at("c", 0)), 2);
-    assert.equal(placeInRow(row, at("gone", 1)), 1);
-    assert.equal(placeInRow(row, at("gone", 7)), 2);
-    assert.equal(placeInRow(row, at(null, 9)), 3);
+    const row = { id: "recent" as const, games: ["a", "b", "c"].map((id) => game(id)), deals: [] };
+    const at = (id: string, index: number): HomePlace => ({ row: "recent", at: { recent: { id, index } } });
+    const closing = ["all", "cards"];
+    assert.equal(placeInRow(row, FIRST_HOME_PLACE, closing), 0);
+    assert.equal(placeInRow(row, at("c", 0), closing), 2);
+    assert.equal(placeInRow(row, at("gone", 1), closing), 1);
+    // The last game, and not what comes after the games
+    assert.equal(placeInRow(row, at("gone", 7), closing), 2);
+    assert.equal(placeInRow(row, at("all", 9), closing), 3);
+    assert.equal(placeInRow(row, at("cards", 0), closing), 4);
     const rows = [row, { ...row, id: "favorites" as const }];
     assert.equal(rowOfPlace(rows, { row: "favorites", at: {} }), 1);
     assert.equal(rowOfPlace(rows, { row: "upNext", at: {} }), 0);
@@ -237,5 +241,55 @@ describe("what a search found", () => {
 
   it("changes nothing with no words", () => {
     assert.deepEqual(titles(" ", ["B", "A"]), ["B", "A"]);
+  });
+});
+
+describe("the achievements worth pointing out", () => {
+  const achievement = (id: string, more: Partial<Achievement>): Achievement => ({
+    id,
+    name: id,
+    description: null,
+    iconUrl: null,
+    unlocked: false,
+    unlockedAt: null,
+    globalPercent: null,
+    progress: null,
+    ...more,
+  });
+
+  it("are the locked one most players have and the unlocked one fewest have", () => {
+    const { easiest, rarest } = achievementHighlights([
+      achievement("common", { unlocked: true, globalPercent: 90 }),
+      achievement("rare", { unlocked: true, globalPercent: 1.4 }),
+      achievement("hard", { globalPercent: 0.3 }),
+      achievement("near", { globalPercent: 41, progress: 0.8 }),
+      achievement("far", { globalPercent: 41 }),
+    ]);
+    assert.equal(easiest?.id, "near");
+    assert.equal(rarest?.id, "rare");
+  });
+
+  it("are not guessed where the share of the players is not known", () => {
+    assert.deepEqual(achievementHighlights([achievement("a", {}), achievement("b", { unlocked: true })]), {
+      easiest: null,
+      rarest: null,
+    });
+    assert.deepEqual(achievementHighlights([]), { easiest: null, rarest: null });
+  });
+});
+
+describe("the deals on Home", () => {
+  const deals = Array.from({ length: 20 }, (_, i) => ({ id: `steam:${i}`, title: `Deal ${i}` }) as Deal);
+
+  it("are the last row, no longer than the others", () => {
+    const rows = homeRows([game("a", { lastPlayedAt: 1 })], [], [], deals);
+    assert.deepEqual(rows.map((row) => row.id), ["recent", "deals"]);
+    assert.equal(rows[1].deals.length, 12);
+    assert.equal(rows[1].games.length, 0);
+    assert.deepEqual(homeGames(rows).map((one) => one.id), ["a"]);
+  });
+
+  it("are left out with the part of the desktop's Home that has them", () => {
+    assert.deepEqual(homeRows([game("a", { lastPlayedAt: 1 })], [], ["recommendations"], deals).map((row) => row.id), ["recent"]);
   });
 });

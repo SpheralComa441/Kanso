@@ -22,8 +22,21 @@ export interface PickerSpec {
 export interface ConfirmSpec {
   title: string;
   text?: string;
+  /** A second paragraph, smaller. */
+  note?: string;
   confirmLabel: string;
+  /** Nothing is lost by saying yes: it is the first choice, and not the second. */
+  isHarmless?: boolean;
   onConfirm: () => void;
+}
+
+/** A page that can only be read in the browser. */
+export interface BrowserSpec {
+  title: string;
+  text?: string;
+  open: () => Promise<void>;
+  /** What to say when it does not open. */
+  failure: string;
 }
 
 /** What every part of Big Picture can read and do. */
@@ -41,8 +54,13 @@ export interface BigPictureValue {
   toggleFavorite: (game: DetectedGame) => void;
   setStatus: (game: DetectedGame, status: GameStatus | null) => void;
   selectLaunchProfile: (game: DetectedGame, profileId: string | null) => void;
+  /** The games lined up to play next, and the way in and out of there. */
+  isUpNext: (game: DetectedGame) => boolean;
+  toggleUpNext: (game: DetectedGame) => void;
   pick: (spec: PickerSpec) => void;
   confirm: (spec: ConfirmSpec) => void;
+  /** Opens a page in the browser, after saying that the controller does not reach there. */
+  openInBrowser: (spec: BrowserSpec) => void;
   /** Nothing moves: the user asked for it, or a game is in front. */
   still: boolean;
   /** Where a page draws what goes over everything (`null` for the instant before it is there). */
