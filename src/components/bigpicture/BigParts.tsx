@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, ChevronDown, Copy, Play, Search } from "lucide-react";
+import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, ChevronDown, Copy, Play, Search, TriangleAlert } from "lucide-react";
 import { useI18n } from "../../i18n";
 import type { BigCommand } from "../../lib/bigPicture";
 import { PAD_LABELS, type PadButton } from "../../lib/gamepad";
@@ -218,6 +218,8 @@ export interface Hint {
   label: string;
   /** Other keys of the keyboard than the usual ones; empty when the keyboard has none. */
   keys?: string;
+  /** There is something to see to there. */
+  isWarning?: boolean;
 }
 
 /** The sign of a button on the controller in use, or the key that does the same. */
@@ -274,6 +276,7 @@ export function BigFooter({ hints, next }: { hints: readonly Hint[]; next?: stri
             >
               <BigGlyph name={hint.name} keys={hint.keys} />
               <span>{hint.label}</span>
+              {hint.isWarning && <TriangleAlert aria-hidden="true" className="big-failed" />}
             </button>
           ))}
       </div>

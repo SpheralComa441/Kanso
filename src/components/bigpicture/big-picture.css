@@ -80,6 +80,7 @@
  */
 .big-top,
 .big-head,
+.big-store-bar,
 .big-tabs,
 .big-filters,
 .big-clear,
@@ -88,7 +89,6 @@
 }
 
 .big-top > *,
-.big-head-name,
 .big-head .big-filters,
 .big-tabs > *,
 .big-filters > *,
@@ -508,26 +508,6 @@
   padding: min(2.2rem, 4.4vh) var(--big-x) 0.4rem;
 }
 
-.big-head-name {
-  display: flex;
-  align-items: baseline;
-  gap: 1rem;
-  min-width: 0;
-  margin: -0.25rem 0 -0.25rem -1rem;
-  padding: 0.25rem 1rem;
-  border-radius: 999px;
-  background: var(--big-glass);
-}
-
-.big-head h1 {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: min(1.8rem, 5vh);
-  line-height: 1.2;
-}
-
 /* Always on one line: what is under them is what one is here for */
 .big-head .big-filters {
   flex: none;
@@ -636,8 +616,8 @@
    */
   --dim: linear-gradient(
     to bottom,
-    rgb(0 0 0 / var(--big-behind)) calc(var(--over) - 1.6rem),
-    #000 calc(var(--over) + 1.2rem),
+    rgb(0 0 0 / var(--big-behind)) calc(var(--over) + var(--big-more, 0rem) - 1.6rem),
+    #000 calc(var(--over) + var(--big-more, 0rem) + 1.2rem),
     #000 calc(100% - var(--under) - 1.2rem),
     rgb(0 0 0 / var(--big-behind)) calc(100% - var(--under) + 0.8rem)
   );
@@ -650,17 +630,18 @@
   display: none;
 }
 
-.big-head .big-count {
-  margin-left: 0;
-  color: var(--text-secondary);
-}
-
+.big-head .big-count,
 .big-store .big-count {
   margin: -0.35rem -0.9rem -0.35rem auto;
   padding: 0.35rem 0.9rem;
   border-radius: 999px;
   background: var(--big-glass);
   color: var(--text-secondary);
+}
+
+.big-head .big-count {
+  margin: -0.35rem 0 -0.35rem -0.9rem;
+  font-size: 1.15rem;
 }
 
 .big-grid {
@@ -748,9 +729,18 @@
   flex-direction: column;
 }
 
-.big-tabs {
-  position: relative;
+/*
+ * The stores and the filters, when they are asked for: under the pages at the top, over a list
+ * that stays where it is. Closed, everything is as it was
+ */
+.big-store-bar {
+  position: absolute;
   z-index: 1;
+  inset-inline: 0;
+  animation: big-rise var(--motion-fast) var(--motion-ease) both;
+}
+
+.big-tabs {
   display: flex;
   flex: none;
   gap: 0.45rem;
@@ -794,6 +784,27 @@
 
 .big-store .big-filters {
   padding-top: 0.6rem;
+}
+
+/* How much further down the deals are dimmed, about as much as the bar takes */
+.big-store[data-bar="stores"] {
+  --big-more: 4rem;
+}
+
+.big-store[data-bar="filters"] {
+  --big-more: 7.4rem;
+}
+
+/* A store that did not answer */
+.big-failed {
+  color: #f59e0b;
+}
+
+.big-store .big-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.4rem;
 }
 
 /* In large text it would take a line of its own, and the tab says how many they are */

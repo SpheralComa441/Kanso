@@ -189,15 +189,16 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
       onPick: (id) => onChange({ sort: id as LibrarySort, selectedId: null }),
     });
 
-  // The heading says which games these are. A filter says what it is about until it is set, and
-  // then what to: a line full of "all of this" and "all of that" is long and tells nothing
+  // No heading: which games these are is said by the filters. One says what it is about until it
+  // is set, and then what to: a line of "all of this" and "all of that" is long and tells nothing
   return (
-    <section className="big-library" data-compact={config.bigPicture.compactLibrary ? "" : undefined}>
+    <section
+      className="big-library"
+      aria-label={custom?.name ?? t(COLLECTION_KEYS[view.collection])}
+      data-compact={config.bigPicture.compactLibrary ? "" : undefined}
+    >
       <div className="big-head">
-        <div className="big-head-name">
-          <h1>{custom?.name ?? t(COLLECTION_KEYS[view.collection])}</h1>
-          <p className="big-count">{plural("games", shown.length)}</p>
-        </div>
+        <p className="big-count">{plural("games", shown.length)}</p>
         <div className="big-filters scroll-area">
           <BigFilter
             icon={<Library aria-hidden="true" />}

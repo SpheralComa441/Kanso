@@ -13,8 +13,9 @@ interface BigGridOptions {
   /** Which list this is: when it changes the selected item is brought into view again. */
   listKey: string;
   /**
-   * The row of controls over the grid: going down from it leads to the selected item, going up
-   * from the grid to its control marked with `data-big-up`, or to the first.
+   * The row of controls over the grid, which may not always be there: going down from it leads to
+   * the selected item, going up from the grid to its control marked with `data-big-up`, or to the
+   * first.
    */
   above: string;
   /** What is under the last row, if anything. */
@@ -42,9 +43,10 @@ interface BigGrid {
   screenful: () => number;
 }
 
-/** How far apart two rows are. */
+/** How far apart two rows are. The cell that has the focus is drawn larger: its own height counts. */
 const pitchOf = (grid: HTMLElement, cell: Element) =>
-  cell.getBoundingClientRect().height + (parseFloat(getComputedStyle(grid).rowGap) || 0);
+  (parseFloat(getComputedStyle(cell).height) || cell.getBoundingClientRect().height) +
+  (parseFloat(getComputedStyle(grid).rowGap) || 0);
 
 const columnsOf = (grid: HTMLElement) => getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length;
 
