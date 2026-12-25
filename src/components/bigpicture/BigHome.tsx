@@ -1,15 +1,18 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { Info } from "lucide-react";
+import { flushSync } from "react-dom";
+import { ChevronUp, LayoutGrid } from "lucide-react";
 import { useI18n, type MessageKey } from "../../i18n";
-import type { HomeEntry, HomeGroup } from "../../lib/bigPicture";
+import { placeInRow, rowOfPlace, type HomePlace, type HomeRow, type HomeRowId } from "../../lib/bigPicture";
+import type { DetectedGame } from "../../types/game";
 import { useBigPicture } from "./bigContext";
 import { focusBig, LAYER, useBigCommands } from "./bigInput";
-import { BigCover, BigFacts, BigHero, BigTitle, PlayButton } from "./BigParts";
+import { BigCover, BigFacts, BigHero, BigTitle } from "./BigParts";
 
-const GROUP_LABELS: Record<HomeGroup, MessageKey> = {
+export const ROW_LABELS: Record<HomeRowId, MessageKey> = {
   recent: "collection.recent",
   upNext: "home.upNext",
   favorites: "collection.favorites",
+  mostPlayed: "home.mostPlayed",
   library: "big.library",
 };
 
@@ -17,124 +20,177 @@ const GROUP_LABELS: Record<HomeGroup, MessageKey> = {
 const ART_AHEAD = 4;
 
 interface BigHomeProps {
-  entries: HomeEntry[];
-  selectedId: string | null;
-  onSelect: (gameId: string) => void;
+  rows: HomeRow[];
+  place: HomePlace;
+  onPlace: (place: HomePlace) => void;
+  /** How many games there are in all, and the way to them. */
+  total: number;
+  onOpenLibrary: () => void;
 }
 
-/** One game fills the screen; the others wait in a row at the bottom. */
-export function BigHome({ entries, selectedId, onSelect }: BigHomeProps) {
-  const { t } = useI18n();
+/**
+ * One game fills the screen; the others wait in a row at the bottom. The other rows are above
+ * and below, one in sight at a time.
+ */
+export function BigHome({ rows, place, onPlace, total, onOpenLibrary }: BigHomeProps) {
+  const { t, plural } = useI18n();
   const { play, openSheet, wantArt } = useBigPicture();
   const rowRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const pressedSelected = useRef(false);
-  const index = Math.max(
-    0,
-    entries.findIndex((entry) => entry.game.id === selectedId)
-  );
-  const selected = entries[index] ?? null;
+  const rowAt = rowOfPlace(rows, place);
+  const row = rows[rowAt] as HomeRow | undefined;
+  const index = row ? placeInRow(row, place) : 0;
+  /** `null` on what closes the row, the way to all the games. */
+  const selected = row?.games[index] ?? null;
+  /** The game whose picture is behind: there, the last of the row. */
+  const behind: DetectedGame | null = selected ?? row?.games[row.games.length - 1] ?? null;
   const cardAt = (at: number) => trackRef.current?.children[at] as HTMLElement | undefined;
 
+  const select = (at: number) => {
+    if (row) onPlace({ row: row.id, at: { ...place.at, [row.id]: { gameId: row.games[at]?.id ?? null, index: at } } });
+  };
+  /** Another row takes the place of this one, with the focus where it was in it. */
+  const goToRow = (at: number) => {
+    const next = rows[at] as HomeRow | undefined;
+    if (!next) return;
+    // Drawn at once: the focus never stays on nothing, and the step is heard
+    flushSync(() => onPlace({ ...place, row: next.id }));
+    focusBig(cardAt(placeInRow(next, place)));
+  };
+
   useBigCommands(LAYER.page, (command) => {
-    if (!selected) return false;
+    if (!row) return false;
     if (command.type === "details") {
-      openSheet(selected.game);
+      if (selected) openSheet(selected);
       return true;
     }
     if (command.type !== "move") return false;
-    const active = document.activeElement;
     const { direction } = command;
-    if (trackRef.current?.contains(active)) {
-      if (direction === "left") return focusBig(cardAt(index - 1)) || true;
-      if (direction === "right") return focusBig(cardAt(index + 1)) || true;
-      if (direction === "up") return focusBig(document.querySelector<HTMLElement>("[data-big-play]"));
-      return true;
+    if (!trackRef.current?.contains(document.activeElement)) {
+      // From the top of the page, down leads back to the selected game and not to the nearest
+      return direction === "down" && focusBig(cardAt(index));
     }
-    // From the buttons, down leads back to the selected game and not to the nearest cover
-    return direction === "down" && active?.closest(".big-actions") ? focusBig(cardAt(index)) : false;
+    if (direction === "left") focusBig(cardAt(index - 1));
+    else if (direction === "right") focusBig(cardAt(index + 1));
+    else if (direction === "down") goToRow(rowAt + 1);
+    else if (rowAt > 0) goToRow(rowAt - 1);
+    else focusBig(document.querySelector<HTMLElement>("[data-big-tab][aria-current]"));
+    return true;
   });
 
-  // The pictures of the neighbours, nearest first: going along the row finds them ready
+  // The pictures of the neighbours, nearest first, then what waits in the rows above and below:
+  // going along finds them ready
   useEffect(() => {
-    const near: string[] = [];
-    for (let step = 1; step <= ART_AHEAD; step += 1) {
-      for (const at of [index + step, index - step]) if (entries[at]) near.push(entries[at].game.id);
-    }
-    const timer = window.setTimeout(() => wantArt(near), 600);
+    if (!row) return;
+    const near: (DetectedGame | undefined)[] = [];
+    for (let step = 1; step <= ART_AHEAD; step += 1) near.push(row.games[index + step], row.games[index - step]);
+    for (const other of [rows[rowAt + 1], rows[rowAt - 1]]) if (other) near.push(other.games[placeInRow(other, place)]);
+    const timer = window.setTimeout(() => wantArt(near.flatMap((game) => game?.id ?? [])), 600);
     return () => window.clearTimeout(timer);
-  }, [entries, index, wantArt]);
+  }, [rows, row, rowAt, index, place, wantArt]);
 
   // The row slides so that the selected game is always whole, with one before it in sight
   useLayoutEffect(() => {
-    const row = rowRef.current;
+    const box = rowRef.current;
     const track = trackRef.current;
-    if (!row || !track) return;
-    const place = () => {
+    if (!box || !track) return;
+    const slide = () => {
       const card = track.children[index] as HTMLElement | undefined;
       const before = (track.children[index - 1] as HTMLElement | undefined) ?? card;
-      const most = Math.max(0, track.scrollWidth - row.clientWidth);
+      const most = Math.max(0, track.scrollWidth - box.clientWidth);
       track.style.transform = `translateX(${-Math.min(most, before?.offsetLeft ?? 0)}px)`;
     };
-    place();
-    const observer = new ResizeObserver(place);
-    observer.observe(row);
+    slide();
+    const observer = new ResizeObserver(slide);
+    observer.observe(box);
     observer.observe(track);
     return () => observer.disconnect();
-  }, [index, entries]);
+  }, [index, row]);
 
+  // Where the row on screen comes from: under the one before, or over it
+  const lastRowAt = useRef(rowAt);
+  const from = useRef<"below" | "above" | undefined>(undefined);
+  if (lastRowAt.current !== rowAt) {
+    from.current = rowAt > lastRowAt.current ? "below" : "above";
+    lastRowAt.current = rowAt;
+  }
+
+  if (!row) {
+    return (
+      <section className="big-home">
+        <p className="big-empty">{t("big.empty")}</p>
+      </section>
+    );
+  }
+  const card = (at: number) => ({
+    type: "button" as const,
+    className: "big-card",
+    "data-big-first": at === index ? "" : undefined,
+    "data-selected": at === index ? "" : undefined,
+    onFocus: () => {
+      if (at !== index) select(at);
+    },
+  });
   return (
     <section className="big-home">
-      <BigHero game={selected?.game ?? null} />
-      {selected ? (
-        <>
-          <div className="big-stage" key={selected.game.id}>
-            <BigTitle game={selected.game} />
-            <BigFacts game={selected.game} />
-            <div className="big-actions">
-              {selected.game.isInstalled && <PlayButton game={selected.game} />}
+      <BigHero game={behind} />
+      <div className="big-stage" key={selected?.id ?? "all"}>
+        {selected ? (
+          <>
+            <BigTitle game={selected} />
+            <BigFacts game={selected} />
+          </>
+        ) : (
+          <>
+            <h1 className="big-title">{t("collection.all")}</h1>
+            <p className="big-facts">{plural("games", total)}</p>
+          </>
+        )}
+      </div>
+      <div className="big-shelf" key={row.id} data-from={from.current}>
+        <h2>
+          {rowAt > 0 && (
+            // For the mouse: the controller has its own way up
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={t(ROW_LABELS[rows[rowAt - 1].id])}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => goToRow(rowAt - 1)}
+            >
+              <ChevronUp aria-hidden="true" />
+            </button>
+          )}
+          {t(ROW_LABELS[row.id])}
+        </h2>
+        <div ref={rowRef} className="big-row">
+          <div ref={trackRef} className="big-track">
+            {row.games.map((game, at) => (
               <button
-                type="button"
-                className="big-button"
-                data-big-play={selected.game.isInstalled ? undefined : ""}
-                onClick={() => openSheet(selected.game)}
+                key={game.id}
+                {...card(at)}
+                aria-label={game.title}
+                onMouseDown={() => {
+                  pressedSelected.current = at === index;
+                }}
+                onClick={(event) => {
+                  // With the mouse the first click selects and the second one starts
+                  if (event.detail === 0 || pressedSelected.current) play(game);
+                }}
               >
-                <Info aria-hidden="true" />
-                <span>{t("big.details")}</span>
+                <BigCover game={game} />
               </button>
-            </div>
+            ))}
+            <button {...card(row.games.length)} aria-label={t("collection.all")} onClick={onOpenLibrary}>
+              <span className="big-cover big-all">
+                <LayoutGrid aria-hidden="true" />
+                <span>{t("collection.all")}</span>
+              </span>
+            </button>
           </div>
-          <div className="big-shelf">
-            <h2>{t(GROUP_LABELS[selected.group])}</h2>
-            <div ref={rowRef} className="big-row">
-              <div ref={trackRef} className="big-track">
-                {entries.map(({ game }, at) => (
-                  <button
-                    key={game.id}
-                    type="button"
-                    className="big-card"
-                    data-big-first={at === index ? "" : undefined}
-                    data-selected={at === index ? "" : undefined}
-                    aria-label={game.title}
-                    onFocus={() => onSelect(game.id)}
-                    onMouseDown={() => {
-                      pressedSelected.current = at === index;
-                    }}
-                    onClick={(event) => {
-                      // With the mouse the first click selects and the second one starts
-                      if (event.detail === 0 || pressedSelected.current) play(game);
-                    }}
-                  >
-                    <BigCover game={game} />
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </>
-      ) : (
-        <p className="big-empty">{t("big.empty")}</p>
-      )}
+        </div>
+      </div>
     </section>
   );
 }

@@ -37,7 +37,13 @@ interface BigGrid {
   move: (command: BigCommand) => boolean;
   /** From the grid to the controls over it, leaving the list where it is, and back. */
   toggleAbove: () => void;
+  /** How many items the rows that are whole on the page hold. */
+  screenful: () => number;
 }
+
+/** How far apart two rows are. */
+const pitchOf = (grid: HTMLElement, cell: Element) =>
+  cell.getBoundingClientRect().height + (parseFloat(getComputedStyle(grid).rowGap) || 0);
 
 const columnsOf = (grid: HTMLElement) => getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length;
 
@@ -73,7 +79,7 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     const scroller = grid?.closest<HTMLElement>(".scroll-area");
     const cell = grid?.firstElementChild;
     if (!grid || !scroller || !cell) return;
-    const pitch = cell.getBoundingClientRect().height + (parseFloat(getComputedStyle(grid).rowGap) || 0);
+    const pitch = pitchOf(grid, cell);
     const gridTop = grid.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     const top = gridTop + Math.floor(index / columnsOf(grid)) * pitch - (scroller.clientHeight - pitch) / 2;
     scroller.scrollTo({ top, behavior: smooth && !still ? "smooth" : "instant" });
@@ -108,6 +114,14 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
   };
   const toggleAbove = () => {
     if (!backToGrid()) focusAbove();
+  };
+
+  const screenful = () => {
+    const grid = containerRef.current;
+    const scroller = grid?.closest<HTMLElement>(".scroll-area");
+    const cell = grid?.firstElementChild;
+    if (!grid || !scroller || !cell) return 1;
+    return columnsOf(grid) * Math.max(1, Math.floor(scroller.clientHeight / pitchOf(grid, cell)));
   };
 
   const move = (command: BigCommand) => {
@@ -147,5 +161,5 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids, listKey]);
 
-  return { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove };
+  return { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove, screenful };
 }

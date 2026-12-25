@@ -6,12 +6,17 @@ import {
   commandKey,
   commandOfKey,
   commandOfPad,
-  homeEntries,
+  FIRST_HOME_PLACE,
+  homeGames,
+  homeRows,
   jumpByLetter,
   KEYBOARD_ROWS,
   letterOf,
+  placeInRow,
+  rowOfPlace,
   SCREENSAVER_CHOICES,
   stepInGrid,
+  type HomePlace,
   type KeyPress,
 } from "../../src/lib/bigPicture.ts";
 import { SOUND_NOTES } from "../../src/lib/bigPictureSounds.ts";
@@ -22,7 +27,7 @@ function key(code: string, name = code, more: Partial<KeyPress> = {}): KeyPress 
 }
 
 function game(id: string, more: Partial<DetectedGame> = {}): DetectedGame {
-  return { id, title: id, isInstalled: true, isFavorite: false, lastPlayedAt: null, ...more } as DetectedGame;
+  return { id, title: id, isInstalled: true, isFavorite: false, lastPlayedAt: null, playtimeMinutes: null, ...more } as DetectedGame;
 }
 
 describe("commands", () => {
@@ -72,34 +77,61 @@ describe("commands", () => {
   });
 });
 
-describe("the row of Home", () => {
-  it("lists the last played, then the queue, then the favourites, each game once", () => {
-    const games = [
-      game("old", { lastPlayedAt: 1 }),
-      game("new", { lastPlayedAt: 9, isFavorite: true }),
-      game("gone", { lastPlayedAt: 20, isInstalled: false }),
-      game("queued"),
-      game("loved", { isFavorite: true }),
-      game("other"),
-    ];
+describe("the rows of Home", () => {
+  const listed = (rows: ReturnType<typeof homeRows>) => rows.map((row) => [row.id, row.games.map((one) => one.id)]);
+  const games = [
+    game("old", { lastPlayedAt: 1, playtimeMinutes: 900 }),
+    game("new", { lastPlayedAt: 9, playtimeMinutes: 30, isFavorite: true }),
+    game("gone", { lastPlayedAt: 20, playtimeMinutes: 60, isInstalled: false }),
+    game("queued"),
+    game("loved", { isFavorite: true }),
+    game("other"),
+  ];
+
+  it("lists each game in every row it belongs to, and the others last", () => {
+    assert.deepEqual(listed(homeRows(games, ["queued", "new", "missing"])), [
+      ["recent", ["new", "old"]],
+      ["upNext", ["queued", "new"]],
+      ["favorites", ["new", "loved"]],
+      ["mostPlayed", ["old", "gone", "new"]],
+      ["library", ["other"]],
+    ]);
+  });
+
+  it("leaves out what the user left out of Home, and never says it twice", () => {
+    const rows = homeRows(games, ["queued"], ["resume", "upNext", "mostPlayed", "plugin:daily-pick"]);
+    assert.deepEqual(listed(rows), [
+      ["favorites", ["new", "loved"]],
+      ["library", ["old", "queued", "other"]],
+    ]);
     assert.deepEqual(
-      homeEntries(games, ["queued", "new", "missing"]).map((entry) => [entry.game.id, entry.group]),
-      [
-        ["new", "recent"],
-        ["old", "recent"],
-        ["queued", "upNext"],
-        ["loved", "favorites"],
-        ["other", "library"],
-      ]
+      homeGames(homeRows(games, ["queued", "new"])).map((one) => one.id),
+      ["new", "old", "queued", "loved", "gone", "other"]
     );
   });
 
   it("is not empty when nothing is on disk, and stays short when a lot is", () => {
-    assert.deepEqual(homeEntries([game("a", { isInstalled: false })], []).map((e) => e.group), ["library"]);
-    assert.deepEqual(homeEntries([], []), []);
+    assert.deepEqual(listed(homeRows([game("a", { isInstalled: false })], [])), [["library", ["a"]]]);
+    assert.deepEqual(homeRows([], ["a"]), []);
     const many = Array.from({ length: 300 }, (_, i) => game(`g${i}`, { lastPlayedAt: i + 1 }));
-    assert.equal(homeEntries(many, []).filter((e) => e.group === "recent").length, 10);
-    assert.equal(homeEntries(many, []).length, 12);
+    const [recent, ...more] = homeRows(many, []);
+    assert.equal(recent.games.length, 12);
+    assert.equal(recent.games[0].id, "g299");
+    assert.equal(more.length, 0);
+  });
+
+  it("finds the place in each row again, also when its game moved or left", () => {
+    const row = { id: "recent" as const, games: ["a", "b", "c"].map((id) => game(id)) };
+    const at = (gameId: string | null, index: number): HomePlace => ({ row: "recent", at: { recent: { gameId, index } } });
+    assert.equal(placeInRow(row, FIRST_HOME_PLACE), 0);
+    assert.equal(placeInRow(row, at("c", 0)), 2);
+    assert.equal(placeInRow(row, at("gone", 1)), 1);
+    assert.equal(placeInRow(row, at("gone", 7)), 2);
+    assert.equal(placeInRow(row, at(null, 9)), 3);
+    const rows = [row, { ...row, id: "favorites" as const }];
+    assert.equal(rowOfPlace(rows, { row: "favorites", at: {} }), 1);
+    assert.equal(rowOfPlace(rows, { row: "upNext", at: {} }), 0);
+    assert.equal(rowOfPlace(rows, FIRST_HOME_PLACE), 0);
   });
 });
 

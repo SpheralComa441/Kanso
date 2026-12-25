@@ -405,7 +405,12 @@ export function withExportDefaults(raw: unknown): ExportDefaultsConfig {
   };
 }
 
-export const DEFAULT_BIG_PICTURE: BigPictureConfig = { startIn: false, sounds: true, screensaverMinutes: 5 };
+export const DEFAULT_BIG_PICTURE: BigPictureConfig = {
+  startIn: false,
+  sounds: true,
+  screensaverMinutes: 5,
+  compactLibrary: false,
+};
 
 function withBigPicture(raw: unknown): BigPictureConfig {
   const cfg = (raw && typeof raw === "object" ? raw : {}) as Partial<BigPictureConfig>;
@@ -413,6 +418,7 @@ function withBigPicture(raw: unknown): BigPictureConfig {
     startIn: cfg.startIn === true,
     sounds: cfg.sounds !== false,
     screensaverMinutes: clampInt(cfg.screensaverMinutes, 0, 60, DEFAULT_BIG_PICTURE.screensaverMinutes),
+    compactLibrary: cfg.compactLibrary === true,
   };
 }
 

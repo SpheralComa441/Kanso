@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, Copy, Play } from "lucide-react";
+import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, ChevronDown, Copy, Play, Search } from "lucide-react";
 import { useI18n } from "../../i18n";
 import type { BigCommand } from "../../lib/bigPicture";
 import { PAD_LABELS, type PadButton } from "../../lib/gamepad";
@@ -106,14 +106,15 @@ export function BigTitle({ game }: { game: DetectedGame }) {
   );
 }
 
-export function BigFacts({ game }: { game: DetectedGame }) {
+/** `brief`: only what the game is and how it stands, where its figures are told elsewhere. */
+export function BigFacts({ game, brief }: { game: DetectedGame; brief?: boolean }) {
   const { t } = useI18n();
   const { isRunning } = useBigPicture();
   const factsOf = useFacts();
   return (
     <p className="big-facts">
       {isRunning(game.id) && <span className="big-chip">{t("detail.running")}</span>}
-      {factsOf(game).map((fact) => (
+      {factsOf(game, brief).map((fact) => (
         <span key={fact}>{fact}</span>
       ))}
     </p>
@@ -136,17 +137,19 @@ export function BigCover({ game }: { game: DetectedGame }) {
 }
 
 /** A choice over a list: what it is about, for who cannot see it, and what is chosen. */
-export function BigFilter({ icon, label, value, isSet, onClick }: {
+export function BigFilter({ icon, label, value, text, isSet, onClick }: {
   icon: ReactNode;
   label: string;
   value: string;
+  /** What is written on it, when it is not `value`. */
+  text?: string;
   isSet: boolean;
   onClick: () => void;
 }) {
   return (
     <button type="button" className="big-filter" data-set={isSet ? "" : undefined} aria-label={`${label}: ${value}`} onClick={onClick}>
       {icon}
-      <span>{value}</span>
+      <span>{text ?? value}</span>
     </button>
   );
 }
@@ -191,11 +194,29 @@ export function BigGlyph({ name, keys }: { name: HintName; keys?: string }) {
   );
 }
 
-/** What the buttons do here. Each can be clicked too. */
-export function BigFooter({ hints }: { hints: readonly Hint[] }) {
+/** What is further down, out of sight: the name of it, which can be clicked. */
+export function BigNext({ label }: { label: string }) {
+  const { perform } = useBigInput();
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      className="big-next"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => perform({ type: "move", direction: "down", repeat: false })}
+    >
+      <ChevronDown aria-hidden="true" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+/** What the buttons do here, each of which can be clicked too, and what is further down. */
+export function BigFooter({ hints, next }: { hints: readonly Hint[]; next?: string }) {
   const { device, perform } = useBigInput();
   return (
     <footer className="big-footer">
+      {next && <BigNext label={next} />}
       {hints
         .filter((hint) => device !== "keyboard" || hint.keys !== "")
         .map((hint) => (
@@ -270,7 +291,10 @@ export function useClock(): string {
   return new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(now);
 }
 
+/** What stays at the top of every page: the search, the battery where there is one, the time. */
 export function BigStatus() {
+  const { t } = useI18n();
+  const { perform } = useBigInput();
   const battery = useBattery();
   const clock = useClock();
   const Icon = battery?.charging
@@ -282,6 +306,15 @@ export function BigStatus() {
         : BatteryLow;
   return (
     <div className="big-status">
+      <button
+        type="button"
+        aria-label={t("common.search")}
+        // With the mouse the focus stays on what was selected
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => perform({ type: "search" })}
+      >
+        <Search aria-hidden="true" />
+      </button>
       {battery && (
         <span>
           <Icon aria-hidden="true" />

@@ -1137,6 +1137,8 @@ export const it = {
   "big.gameOpenUnsaved": "{title} è ancora aperto: quello che non hai salvato potrebbe andare perso.",
   "big.powerError": "Il PC non ha accettato il comando.",
   "big.sounds": "Suoni di navigazione",
+  "big.compactLibrary": "Libreria compatta",
+  "big.compactLibraryNote": "Più copertine insieme, e più piccole.",
   "big.screensaver": "Salvaschermo",
   "big.screensaverNote": "Le immagini dei giochi recenti e l'ora, quando nessuno tocca nulla.",
   "big.screensaverNever": "Mai",

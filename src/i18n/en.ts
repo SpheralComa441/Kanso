@@ -1127,6 +1127,8 @@ export const en: Dictionary = {
   "big.gameOpenUnsaved": "{title} is still open: anything you have not saved may be lost.",
   "big.powerError": "The PC did not accept the command.",
   "big.sounds": "Navigation sounds",
+  "big.compactLibrary": "Compact Library",
+  "big.compactLibraryNote": "More covers at once, and smaller.",
   "big.screensaver": "Screensaver",
   "big.screensaverNote": "Pictures of recent games and the time, while nobody touches anything.",
   "big.screensaverNever": "Never",
