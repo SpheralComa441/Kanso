@@ -31,7 +31,7 @@ import { BigMenu } from "./BigMenu";
 import { BigConfirm, BigFooter, BigGlyph, BigPicker, BigStatus, type Hint } from "./BigParts";
 import { BigScreensaver } from "./BigScreensaver";
 import { BigSearch } from "./BigSearch";
-import { BigStore } from "./BigStore";
+import { BigStore, CLOSED_STORE_BAR, type StoreBar } from "./BigStore";
 
 type Page = "home" | "library" | "store";
 
@@ -163,6 +163,7 @@ export default function BigPicture(props: BigPictureProps) {
   const page: Page = pages.some((one) => one.id === chosenPage) ? chosenPage : "home";
   const [homePlace, setHomePlace] = useState<HomePlace>(FIRST_HOME_PLACE);
   const [libraryView, setLibraryView] = useState<BigLibraryView>({ ...FIRST_LIBRARY_VIEW, installedOnly });
+  const [storeBar, setStoreBar] = useState<StoreBar>(CLOSED_STORE_BAR);
   const [isSearching, setIsSearching] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [picker, setPicker] = useState<PickerSpec | null>(null);
@@ -308,6 +309,12 @@ export default function BigPicture(props: BigPictureProps) {
         { name: "details", label: t("big.details") },
       ]
     : [{ name: "confirm", label: t(homeGame ? "big.details" : "big.hintSelect") }];
+  // They are out of sight: that they make the list shorter, or that a store is missing, is said here
+  const storeFilters: Hint = {
+    name: "filters",
+    label: storeBar.inUse > 0 ? `${t("big.filters")} (${storeBar.inUse})` : t("big.filters"),
+    isWarning: storeBar.hasFailed,
+  };
   const hints: Record<Page, Hint[]> = {
     home: [...homeHints, ...everywhere],
     library: [
@@ -316,13 +323,19 @@ export default function BigPicture(props: BigPictureProps) {
       { name: "jump", label: t("big.hintJump") },
       ...everywhere,
     ],
-    store: [
-      { name: "confirm", label: t("big.details") },
-      { name: "details", label: t("big.like") },
-      { name: "filters", label: t("big.filters") },
-      { name: "jump", label: t("big.hintStore") },
-      ...everywhere,
-    ],
+    store: storeBar.isOpen
+      ? [
+          { name: "confirm", label: t("big.hintSelect") },
+          { name: "back", label: t("big.hintBack") },
+          { name: "jump", label: t("big.hintStore") },
+        ]
+      : [
+          { name: "confirm", label: t("big.details") },
+          { name: "details", label: t("big.like") },
+          storeFilters,
+          { name: "jump", label: t("big.hintStore") },
+          ...everywhere,
+        ],
   };
 
   return (
@@ -381,6 +394,7 @@ export default function BigPicture(props: BigPictureProps) {
                   theme={props.storeTheme}
                   onChangeStore={props.onChangeStore}
                   onError={props.onError}
+                  onBar={setStoreBar}
                 />
               ) : (
                 <BigLibrary

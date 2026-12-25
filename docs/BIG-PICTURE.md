@@ -35,7 +35,7 @@ the size and place it had.
 | B | Esc | Back |
 | X | F, `Ctrl+K` | Search |
 | Y | I | On Home, details of a game; in the Library, the filters; in the Store, *Like* |
-| ⧉ (View) | R | In the Library and in the Store, the filters |
+| ⧉ (View) | R | In the Library, the filters; in the Store, the tabs of the stores and the filters |
 | LB, RB | Q, E | Page before, page after |
 | LT, RT | Page Up, Page Down | In the Library, another letter; in the Store, another store |
 | ☰ | M | Menu |
@@ -46,7 +46,8 @@ the keyboard. The mouse works too. While searching, the letters typed on a keybo
 search.
 
 From anywhere in a long list, the button of the filters goes to them without moving the list.
-B, down, or the same button again go back to the game that was selected.
+B, down, or the same button again go back to the game that was selected. In the Store they are
+there only meanwhile: the button makes them appear, and going back takes them away.
 
 On Home, down and up go from one row to the next and back; each row keeps the game that was
 selected in it. The line at the bottom says, on the left, which row comes next. Up from the
@@ -58,20 +59,25 @@ first row goes to the pages and the search at the top.
   most played. A row with nothing in it is not there, nor are the ones switched off for the
   desktop's Home in *Settings*; in a small library, one more has the other games. *All games*, at
   the end of each row, opens the Library.
-- **Library**: every game, with filters by collection, platform and genre, *Installed only* and
-  the order. A filter shows its name until it is set, then what it is set to; in very large text,
-  its sign alone. *Menu → Big Picture settings → Compact Library*, also in *Settings → General*,
+- **Library**: every game, how many they are, and filters by collection, platform and genre,
+  *Installed only* and the order. A filter shows its name until it is set, then what it is set to;
+  in very large text, its sign alone. *Menu → Big Picture settings → Compact Library*, also in *Settings → General*,
   makes the covers smaller, with more of them in sight.
 - **A game's sheet**: play or install, the launch profiles, the favourite, the status, the
   description and the genres, and one line of figures: play time, last session, achievements and,
   from each plugin in use that has a short label for the covers, that label (how long the story
   takes from *HowLongToBeat*, the share of good reviews on Steam from *Review scores*). The achievements
   are below: down goes to them.
-- **Store**: the same discounts as the Store of the desktop view, one store per tab. The page of
-  a deal opens in the browser, which a controller does not reach: it takes a mouse and a keyboard.
+- **Store**: the same discounts as the Store of the desktop view. ⧉ (View), or R, opens the tabs
+  of the stores and, under them, the filters: lowest discount, highest price and order; up and
+  down go from one line to the other. LT and RT change store also while they are closed, and the
+  tabs show for two seconds. *Filters*, in the line at the bottom, has a number when some are set
+  (a search counts as one) and a warning sign when a store did not answer: *Retry* is beside the
+  filters. The page of a deal opens in the browser, which a controller does not reach: it takes a
+  mouse and a keyboard.
 
 In the Library and in the Store the covers take the whole height of the screen: they go on, dimmed,
-behind the bar at the top, the filters and the line at the bottom. What is selected stops between
+behind the bar at the top, the filters of the Library and the line at the bottom. What is selected stops between
 them, where nothing covers it. *High contrast*, in *Settings*, makes what is behind the words
 almost solid.
 
