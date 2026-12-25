@@ -68,10 +68,6 @@ anche avviarsi direttamente così.
 Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
 
-> **In arrivo con la prossima release.** La Big Picture, gli elenchi completi degli sconti nello
-> Store e il plugin GG.deals sono già nel codice qui, ma non ancora nell'installer della
-> versione 0.5.1.
-
 ## Funzioni
 
 - **Navigazione**: barra superiore per **Home**, **Store**, **News**, **Statistiche** ed
@@ -198,7 +194,7 @@ Il quadro completo, e come segnalare un problema in privato: [SECURITY.md](SECUR
 
 ## Stato
 
-Kanso è giovane ed è in sviluppo attivo (0.5.x); è stato costruito da pochissime persone e
+Kanso è giovane ed è in sviluppo attivo (0.6.x); è stato costruito da pochissime persone e
 provato su pochissimi PC. Oltre 500 test automatici coprono i lettori degli store, il database
 SQLite locale e i backup portabili in JSON, le collezioni dinamiche, l'updater in-app, il
 validatore dei temi e ogni plugin ufficiale, e gli installer Windows vengono compilati e

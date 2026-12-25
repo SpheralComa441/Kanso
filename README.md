@@ -72,9 +72,6 @@ with the button in the top bar, by holding **☰** on the controller, or have Ka
 Every command, how to start it with Windows and how it behaves beside Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
 
-> **Coming with the next release.** Big Picture, the full lists of discounts in the Store and the
-> GG.deals plugin are in the source here, but not yet in the installer of version 0.5.1.
-
 ## Features
 
 - **Navigation**: a clean top bar for **Home**, **Store**, **News**, **Statistics** and
@@ -197,7 +194,7 @@ The whole picture, and how to report a problem privately: [SECURITY.md](SECURITY
 
 ## Status
 
-Kanso is young and in active development (0.5.x); it has been built by very few people and
+Kanso is young and in active development (0.6.x); it has been built by very few people and
 tried on very few PCs. Over 500 automated tests cover the store parsers, the local SQLite
 library and portable JSON backups, Smart Collections, the in-app updater, the theme validator
 and every official plugin, while Windows installers are built and tested automatically on
