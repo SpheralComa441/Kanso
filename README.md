@@ -51,13 +51,14 @@
 
 ## Big Picture
 
-![The Home of Big Picture: the selected game fills the screen with its wide picture and its logo, with Play and Details below and the games played last in a row](docs/screenshots/big-picture.webp)
+![The Home of Big Picture: the selected game fills the screen with its wide picture and its logo, with its hours and achievements below and the games played last in a row at the bottom](docs/screenshots/big-picture.webp)
 
 A full-screen view for a controller and a TV, in whichever theme is in use. Open it with `F11`,
 with the button in the top bar, by holding **☰** on the controller, or have Kanso start in it.
 
-- **The selected game fills the screen** with its wide picture and its logo. Its sheet has the
-  launch profiles, the favourite, the status, the description and the achievements.
+- **The selected game fills the screen** with its wide picture and its logo, and one row of games
+  is in sight at a time: played last, up next, favourites, most played. A game's sheet has the
+  launch profiles, the favourite, the status, the description, its figures and the achievements.
 - **Everything is a button away**: the filters of the Library and of the Store from any point of
   a long list, the next letter, the next store, a search with a keyboard on screen. The line at
   the bottom shows the signs of the controller in hand: Xbox, PlayStation or Nintendo.
@@ -66,8 +67,8 @@ with the button in the top bar, by holding **☰** on the controller, or have Ka
 
 | | |
 |---|---|
-| ![The Library in Big Picture under the Aurora theme: filters by collection, platform and genre above the covers, with the focus on a game](docs/screenshots/big-picture-library.webp) | ![The Store in Big Picture under the Kanso Viola theme: a tab for each store, and discounts with old price, new price and when they end](docs/screenshots/big-picture-store.webp) |
-| ![A game's sheet in Big Picture under the Kanso Menta theme, with Play, Favorite, Status, description, tags and achievements](docs/screenshots/big-picture-game.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the keyboard on screen and the games found](docs/screenshots/big-picture-search.webp) |
+| ![The Library in Big Picture under the Aurora theme: six covers in a line under the name of the collection, with the filters beside it and the focus on a game](docs/screenshots/big-picture-library.webp) | ![The Store in Big Picture under the Kanso Viola theme: a tab for each store, and discounts with old price, new price and when they end](docs/screenshots/big-picture-store.webp) |
+| ![A game's sheet in Big Picture under the Kanso Menta theme, with the description and the genres, Play, and one line with play time, last session, achievements, time to beat and Steam reviews](docs/screenshots/big-picture-game.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the keyboard on screen and the games found](docs/screenshots/big-picture-search.webp) |
 
 Every command, how to start it with Windows and how it behaves beside Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
