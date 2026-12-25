@@ -42,8 +42,12 @@ the size and place it had.
 
 The buttons are named here as on an Xbox controller. The line at the bottom of the screen shows
 the signs of the controller last used (Xbox, PlayStation or Nintendo), or the keys when it was
-the keyboard. The mouse works too. While searching, the letters typed on a keyboard go to the
-search.
+the keyboard. The mouse works too.
+
+X, or F, opens the search: type on the keyboard on screen (Y is the space, X deletes) or on a real
+one. ☰, Enter or the *Search* key show what is found in the page itself: from Home and the Library
+in the Library, whatever its filters were, from the Store in the Store. The words are at the top,
+beside the clock. X again changes them; B takes them away and goes back to where you were.
 
 From anywhere in a long list, the button of the filters goes to them without moving the list.
 B, down, or the same button again go back to the game that was selected. In the Store they are
@@ -72,9 +76,8 @@ first row goes to the pages and the search at the top.
   of the stores and, under them, the filters: lowest discount, highest price and order; up and
   down go from one line to the other. LT and RT change store also while they are closed, and the
   tabs show for two seconds. *Filters*, in the line at the bottom, has a number when some are set
-  (a search counts as one) and a warning sign when a store did not answer: *Retry* is beside the
-  filters. The page of a deal opens in the browser, which a controller does not reach: it takes a
-  mouse and a keyboard.
+  and a warning sign when a store did not answer: *Retry* is beside the filters. The page of a
+  deal opens in the browser, which a controller does not reach: it takes a mouse and a keyboard.
 
 In the Library and in the Store the covers take the whole height of the screen: they go on, dimmed,
 behind the bar at the top, the filters of the Library and the line at the bottom. What is selected stops between

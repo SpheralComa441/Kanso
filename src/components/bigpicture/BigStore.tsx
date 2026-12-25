@@ -11,19 +11,20 @@ import { BigLayer, focusBig, LAYER, useBigCommands } from "./bigInput";
 import { BigFilter, BigScroll } from "./BigParts";
 import { BigTyping } from "./BigSearch";
 
-const MAX_RESULTS = 40;
 const ANY = "";
 
 /** What the line at the bottom says of the bar with the stores and the filters. */
 export interface StoreBar {
   isOpen: boolean;
-  /** How many filters leave something out, the search included. */
+  /** The words searched for, or none. */
+  search: string;
+  /** How many filters leave something out. */
   inUse: number;
   /** A store did not answer: the bar has the way to ask it again. */
   hasFailed: boolean;
 }
 
-export const CLOSED_STORE_BAR: StoreBar = { isOpen: false, inUse: 0, hasFailed: false };
+export const CLOSED_STORE_BAR: StoreBar = { isOpen: false, search: "", inUse: 0, hasFailed: false };
 
 /** How long the stores stay in sight after going from one to another with the bar closed. */
 const PEEK_MS = 2000;
@@ -223,7 +224,19 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
     }
     // Only when the list becomes another one: not at every step in it
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids, tab, isWaiting, isSearching]);
+  }, [ids, tab, isWaiting]);
+  /**
+   * A search was just made: the stores answer one after the other, and until the last one, or
+   * until somebody moves, the first of what is found so far is selected.
+   */
+  const settling = useRef<"no" | "asked" | "answering">("no");
+  useEffect(() => {
+    if (settling.current === "no" || document.querySelector("[role=dialog]")) return;
+    if (ids.length > 0) goTo(0, false);
+    if (isWaiting) settling.current = "answering";
+    else if (settling.current === "answering") settling.current = "no";
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ids, isWaiting, deals.searched]);
 
   /* The stores and the filters are there only while they are in use: the page is for the deals */
   const [isOpen, setIsOpen] = useState(false);
@@ -265,12 +278,12 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
     const timer = window.setTimeout(() => setIsPeeking(false), PEEK_MS);
     return () => window.clearTimeout(timer);
   }, [isPeeking, tab]);
-  const inUse = [deals.searched.trim() !== "", deals.minDiscount !== null, deals.maxPrice !== null].filter(Boolean).length;
+  const inUse = [deals.minDiscount !== null, deals.maxPrice !== null].filter(Boolean).length;
   const hasFailed = deals.failedStores.length > 0;
   useLayoutEffect(() => {
     // Neither the search nor the filters touch the suggestions and the liked ones
-    onBar({ isOpen, inUse: listTab ? inUse : 0, hasFailed });
-  }, [onBar, isOpen, listTab, inUse, hasFailed]);
+    onBar({ isOpen, search: listTab ? deals.searched : "", inUse: listTab ? inUse : 0, hasFailed });
+  }, [onBar, isOpen, listTab, deals.searched, inUse, hasFailed]);
 
   const showTab = (name: StoreTab) => {
     setSelectedId(null);
@@ -289,17 +302,43 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
     }
     showTab(next);
   };
+  /** The tab and the deal one was on before searching. */
+  const beforeSearch = useRef<{ tab: StoreTab | null; selectedId: string | null } | null>(null);
+  const leaveSearch = () => {
+    const before = beforeSearch.current;
+    beforeSearch.current = null;
+    (document.activeElement as HTMLElement | null)?.blur();
+    waiting.current = true;
+    settling.current = "no";
+    deals.searchFor("");
+    if (before?.tab) deals.setTab(before.tab);
+    setSelectedId(before?.selectedId ?? null);
+  };
+  const search = (query: string) => {
+    setIsSearching(false);
+    if (query === deals.searched) return;
+    if (!query) {
+      leaveSearch();
+      return;
+    }
+    beforeSearch.current ??= { tab, selectedId: ids[selectedAt] ?? null };
+    // The liked ones and the suggestions are not searched: the lists of the stores are
+    if (searchTab) deals.setTab(searchTab);
+    setSelectedId(null);
+    settling.current = "asked";
+    waiting.current = true;
+    deals.searchFor(query);
+  };
   const like = (item: StoreItem) => (item.deal ? deals.toggleLike(item.deal) : deals.forgetLiked(item.id));
 
   useBigCommands(LAYER.page, (command) => {
     waiting.current = false;
+    settling.current = "no";
     if (command.type === "jump") {
       turnTab(command.delta);
       return true;
     }
     if (command.type === "search" && canSearch) {
-      // The liked ones and the suggestions are not searched: the lists of the stores are
-      if (searchTab) showTab(searchTab);
       setIsSearching(true);
       return true;
     }
@@ -322,6 +361,10 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
         closeBar(isDown);
         return true;
       }
+    }
+    if (command.type === "back" && listTab && deals.searched) {
+      leaveSearch();
+      return true;
     }
     // From the pages at the top to the deal that was selected, not to the one below them
     if (isDown && at?.closest(".big-top") && ids.length > 0) {
@@ -357,8 +400,12 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
           : tab === "picks"
             ? t("store.picksEmpty")
             : t(deals.tabFailed || deals.offline ? "deals.offline" : narrowed ? "store.noMatches" : "deals.empty");
-  // What is typed is asked a moment later: until then what was found before stays
-  const results = deals.typed.trim() && deals.searched.trim() ? ordered.slice(0, MAX_RESULTS) : [];
+  /** What can be done where there is nothing. */
+  const whenEmpty = deals.tabFailed || deals.offline
+    ? { label: "store.retry" as const, act: deals.retryFailed }
+    : listTab && deals.searched
+      ? { label: "common.search" as const, act: () => setIsSearching(true) }
+      : { label: listTab ? ("big.filters" as const) : ("big.hintStore" as const), act: openBar };
 
   return (
     <section className="big-store" data-bar={isOpen && listTab ? "filters" : isOpen || isPeeking ? "stores" : undefined}>
@@ -394,7 +441,7 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
                   data-set=""
                   data-clear=""
                   aria-label={`${t("store.clearSearch")}: ${deals.searched}`}
-                  onClick={deals.clearSearch}
+                  onClick={leaveSearch}
                 >
                   <X aria-hidden="true" />
                   <span>{deals.searched}</span>
@@ -463,9 +510,9 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
                 type="button"
                 className="big-button"
                 data-big-first=""
-                onClick={deals.tabFailed || deals.offline ? deals.retryFailed : openBar}
+                onClick={whenEmpty.act}
               >
-                {t(deals.tabFailed || deals.offline ? "store.retry" : listTab ? "big.filters" : "big.hintStore")}
+                {t(whenEmpty.label)}
               </button>
             )}
           </div>
@@ -528,34 +575,10 @@ export function BigStore({ games, ownedSteamAppIds, theme, onChangeStore, onErro
               <BigTyping
                 label={t("store.search")}
                 hint={t("store.search")}
-                query={deals.typed}
-                onChange={deals.setTyped}
-                onClose={() => {
-                  // Leaving means it: what was typed last is not waited for
-                  deals.searchNow();
-                  // What the search was opened from may not be in what it found
-                  waiting.current = true;
-                  setIsSearching(false);
-                }}
-              >
-                {deals.typed.trim() !== "" && results.length === 0 && (
-                  <p className="big-empty">
-                    {deals.tabLoading || deals.typed !== deals.searched ? t("deals.loading") : emptyText}
-                  </p>
-                )}
-                {results.map((deal) => (
-                  <button key={deal.id} type="button" className="big-result" onClick={() => setOpened(itemOf(deal))}>
-                    <DealPicture item={itemOf(deal)} />
-                    <span>
-                      <strong>{deal.title}</strong>
-                      <small className="big-deal-where">
-                        <DealWhere deal={deal} />
-                      </small>
-                    </span>
-                    <DealPrice deal={deal} />
-                  </button>
-                ))}
-              </BigTyping>
+                first={listTab ? deals.searched : ""}
+                onSearch={search}
+                onClose={() => setIsSearching(false)}
+              />
             )}
             {opened && (
               <BigDeal

@@ -236,6 +236,22 @@ export function stepInGrid(index: number, count: number, columns: number, direct
   }
 }
 
+/**
+ * What a search found, by how likely it is what one was after: the titles that begin with the
+ * words, those that have them further on, then the games found by genre, tag or notes. In each
+ * group the order stays the one of the list.
+ */
+export function likeliestFirst<T extends { title: string }>(games: readonly T[], query: string): T[] {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) return [...games];
+  const groups: [T[], T[], T[]] = [[], [], []];
+  for (const game of games) {
+    const title = game.title.toLowerCase();
+    groups[title.startsWith(wanted) ? 0 : title.includes(wanted) ? 1 : 2].push(game);
+  }
+  return groups.flat();
+}
+
 /* --------------------------------------------------------------- keyboard */
 
 export type KeyboardLayout = "latin" | "cyrillic";

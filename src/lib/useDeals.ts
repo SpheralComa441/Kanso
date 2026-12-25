@@ -385,6 +385,26 @@ export function useDeals({
       return `${amount} ${currency}`;
     }
   };
+  /** The lists as they were read before a search: without it they are found again, as long as they were. */
+  const beforeSearch = useRef<typeof pages>({});
+  const searchFor = (text: string) => {
+    if (text.trim() !== "") {
+      if (searched.trim() === "") beforeSearch.current = pages;
+    } else if (searched.trim() !== "") {
+      const unsearched: DealQuery = { text: "", sort: querySort, maxPrice: queryPrice };
+      const kept = shownStores.flatMap((name) => {
+        const known = beforeSearch.current[name];
+        if (!known || known.page === 0 || known.key !== pagesKey(lang, name, unsearched)) return [];
+        // What was being read for it then is no longer waited for
+        tickets.current.set(name, (tickets.current.get(name) ?? 0) + 1);
+        return [[name, { ...known, status: known.status === "loading" ? "idle" : known.status }] as const];
+      });
+      beforeSearch.current = {};
+      if (kept.length > 0) setPages((current) => ({ ...current, ...Object.fromEntries(kept) }));
+    }
+    setTyped(text);
+    setSearched(text);
+  };
   const clearSearch = () => {
     setTyped("");
     setSearched("");
@@ -424,6 +444,8 @@ export function useDeals({
     /** What the stores were asked for. */
     searched,
     searchNow: () => setSearched(typed),
+    /** Asks for these words at once; with none, goes back to the lists as they were. */
+    searchFor,
     clearSearch,
     sort,
     setSort,

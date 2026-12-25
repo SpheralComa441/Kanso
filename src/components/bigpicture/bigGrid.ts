@@ -64,6 +64,8 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
   useEffect(() => {
     lastAt.current = selectedAt;
   });
+  /** The item whose row could not be scrolled to yet. */
+  const unshown = useRef<number | null>(null);
   /** The item to give the focus to as soon as it is drawn. */
   const wanted = useRef<number | null>(null);
 
@@ -74,21 +76,33 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     wanted.current = null;
     cell.focus({ preventScroll: true });
   };
-  useLayoutEffect(focusWanted);
-
   /** Scrolls to the row of an item, in the middle of what is free on the page. */
   const show = (index: number, smooth: boolean) => {
     const grid = containerRef.current;
     const scroller = grid?.closest<HTMLElement>(".scroll-area");
     const cell = grid?.firstElementChild;
-    if (!grid || !scroller || !cell) return;
+    if (!grid || !scroller) return;
+    if (!cell) {
+      // Nothing is drawn yet of a list that was empty until now
+      unshown.current = ids.length > 0 ? index : null;
+      return;
+    }
     const pitch = pitchOf(grid, cell);
     const gridTop = grid.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     const { over, under } = clearOf(scroller);
     const free = scroller.clientHeight - over - under;
-    const top = gridTop + Math.floor(index / columnsOf(grid)) * pitch - over - (free - pitch) / 2;
+    const columns = columnsOf(grid);
+    const top = gridTop + Math.floor(index / columns) * pitch - over - (free - pitch) / 2;
     scroller.scrollTo({ top, behavior: smooth && !still ? "smooth" : "instant" });
+    // A list just grown is as tall as all its rows only once they are measured, and until then
+    // it does not scroll that far
+    const gap = parseFloat(getComputedStyle(grid).rowGap) || 0;
+    unshown.current = grid.offsetHeight + 1 < Math.ceil(ids.length / columns) * pitch - gap ? index : null;
   };
+  useLayoutEffect(() => {
+    if (unshown.current !== null) show(unshown.current, false);
+    focusWanted();
+  });
   const goTo = (index: number, smooth: boolean) => {
     if (ids[index] === undefined) return;
     wanted.current = index;

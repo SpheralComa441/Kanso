@@ -1,7 +1,7 @@
-import { useMemo } from "react";
-import { ArrowDownAZ, HardDrive, Layers, Library, Tags } from "lucide-react";
+import { useEffect, useMemo, useRef } from "react";
+import { ArrowDownAZ, HardDrive, Layers, Library, Search, Tags } from "lucide-react";
 import { useI18n } from "../../i18n";
-import { jumpByLetter } from "../../lib/bigPicture";
+import { jumpByLetter, likeliestFirst } from "../../lib/bigPicture";
 import {
   applyLibraryFilters,
   COLLECTION_KEYS,
@@ -18,7 +18,7 @@ import { offeredPlatforms, sourceGroupLabel, sourceOf } from "../../lib/platform
 import type { CustomCollection, DetectedGame, GameSource, LibrarySort } from "../../types/game";
 import { useBigPicture } from "./bigContext";
 import { useBigGrid } from "./bigGrid";
-import { LAYER, useBigCommands } from "./bigInput";
+import { LAYER, useBigCommands, useBigInput } from "./bigInput";
 import { BigCover, BigFilter, BigScroll } from "./BigParts";
 
 /** Hidden games stay out of here: what is hidden is hidden from who is on the sofa too. */
@@ -35,6 +35,8 @@ export interface BigLibraryView {
   genre: string | null;
   installedOnly: boolean;
   sort: LibrarySort;
+  /** The words searched for, or none. */
+  search: string;
   selectedId: string | null;
 }
 
@@ -45,6 +47,7 @@ export const FIRST_LIBRARY_VIEW: BigLibraryView = {
   genre: null,
   installedOnly: false,
   sort: "title",
+  search: "",
   selectedId: null,
 };
 
@@ -60,23 +63,24 @@ interface BigLibraryProps {
 export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: BigLibraryProps) {
   const { t, lang, plural } = useI18n();
   const { config, openSheet, pick } = useBigPicture();
+  const { perform } = useBigInput();
   const custom = config.collections.find((one) => one.id === view.customId) ?? null;
 
   // What the platforms and the genres are counted on: the collection alone
   const pool = useMemo(() => {
     if (custom) {
-      return evaluateSmartCollection(games, emulatedGames, allGames, custom, view.installedOnly, view.sort, "", lang);
+      return evaluateSmartCollection(games, emulatedGames, allGames, custom, view.installedOnly, view.sort, view.search, lang);
     }
     return applyLibraryFilters(
       allGames,
       { ...EMPTY_FILTERS, collection: view.collection },
-      "",
+      view.search,
       view.installedOnly,
       view.sort,
       lang
     );
-  }, [custom, games, emulatedGames, allGames, view.collection, view.installedOnly, view.sort, lang]);
-  const shown = useMemo(() => {
+  }, [custom, games, emulatedGames, allGames, view.collection, view.installedOnly, view.sort, view.search, lang]);
+  const filtered = useMemo(() => {
     if (!view.platform && !view.genre) return pool;
     // The rest is decided already; hidden games are here only if the user's collection wants them
     const filters = { ...EMPTY_FILTERS, platform: view.platform, genre: view.genre };
@@ -87,14 +91,31 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
       : [...visible, ...applyLibraryFilters(hidden, { ...filters, collection: "hidden" }, "", false, view.sort, lang)];
   }, [pool, view.platform, view.genre, view.sort, lang]);
 
+  // What was searched for comes first, unless another order was chosen
+  const byLikelihood = view.search !== "" && view.sort === FIRST_LIBRARY_VIEW.sort;
+  const shown = useMemo(
+    () => (byLikelihood ? likeliestFirst(filtered, view.search) : filtered),
+    [byLikelihood, filtered, view.search]
+  );
+
   const ids = useMemo(() => shown.map((game) => game.id), [shown]);
   const { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove, screenful } = useBigGrid({
     ids,
     selectedId: view.selectedId,
     onSelect: (selectedId) => onChange({ selectedId }),
-    listKey: `${view.collection}|${view.customId}|${view.platform}|${view.genre}|${view.installedOnly}|${view.sort}`,
+    listKey: `${view.collection}|${view.customId}|${view.platform}|${view.genre}|${view.installedOnly}|${view.sort}|${view.search}`,
     above: ".big-filters",
   });
+  // With other words, or with none again, the focus goes to the first of what is found, or to
+  // the game that was selected before
+  const searched = useRef("");
+  useEffect(() => {
+    if (searched.current === view.search) return;
+    searched.current = view.search;
+    if (ids.length > 0) goTo(selectedAt, false);
+    // Only when the search becomes another one
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.search]);
 
   useBigCommands(LAYER.page, (command) => {
     const at = focusedAt();
@@ -103,7 +124,7 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
       const from = at ?? selectedAt;
       // Only a list in order of title has letters to jump to; the others go by a screenful
       goTo(
-        view.sort === "title" && view.collection !== "recent"
+        view.sort === "title" && view.collection !== "recent" && !byLikelihood
           ? jumpByLetter(shown.map((game) => game.title), from, command.delta)
           : Math.min(shown.length - 1, Math.max(0, from + command.delta * screenful())),
         false
@@ -246,7 +267,17 @@ export function BigLibrary({ games, emulatedGames, allGames, view, onChange }: B
         </div>
       </div>
       <BigScroll className="big-scroll">
-        {shown.length === 0 && <p className="big-empty">{t("big.noneHere")}</p>}
+        {shown.length === 0 && (
+          <div className="big-empty">
+            <p>{view.search ? t("big.noResults", { query: view.search }) : t("big.noneHere")}</p>
+            {view.search && (
+              <button type="button" className="big-button" data-big-first="" onClick={() => perform({ type: "search" })}>
+                <Search aria-hidden="true" />
+                <span>{t("common.search")}</span>
+              </button>
+            )}
+          </div>
+        )}
         <div ref={containerRef} className="big-grid" style={style}>
           {shown.slice(start, end).map((game, offset) => {
             const index = start + offset;

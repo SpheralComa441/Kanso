@@ -339,8 +339,11 @@ export function useClock(): string {
   return new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(now);
 }
 
-/** What stays at the top of every page: the search, the battery where there is one, the time. */
-export function BigStatus() {
+/**
+ * What stays at the top of every page: the search, with the words the page is searched for, the
+ * battery where there is one, the time.
+ */
+export function BigStatus({ search }: { search: string }) {
   const { t } = useI18n();
   const { perform } = useBigInput();
   const battery = useBattery();
@@ -356,12 +359,14 @@ export function BigStatus() {
     <div className="big-status">
       <button
         type="button"
-        aria-label={t("common.search")}
+        aria-label={search ? `${t("common.search")}: ${search}` : t("common.search")}
+        data-set={search ? "" : undefined}
         // With the mouse the focus stays on what was selected
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => perform({ type: "search" })}
       >
         <Search aria-hidden="true" />
+        {search && <span>{search}</span>}
       </button>
       {battery && (
         <span>

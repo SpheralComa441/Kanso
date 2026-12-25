@@ -247,6 +247,12 @@ export default function BigPicture(props: BigPictureProps) {
   const [isSaving, onActivity] = useIdle(config.bigPicture.screensaverMinutes, inFront && !isPlaying && !opening);
   const saverGames = useMemo(() => homeGames(rows).slice(0, SAVER_GAMES), [rows]);
 
+  /* ---------------------------------------------------------------- search */
+
+  /** Where one was, and what the Library listed, before searching it. */
+  const beforeSearch = useRef<{ page: Page; view: BigLibraryView } | null>(null);
+  const search = page === "store" ? storeBar.search : page === "library" ? libraryView.search : "";
+
   /* --------------------------------------------------------------- commands */
 
   const value = useMemo<BigPictureValue>(
@@ -284,18 +290,44 @@ export default function BigPicture(props: BigPictureProps) {
     ]
   );
 
+  const showPage = (next: Page) => {
+    // Who goes elsewhere meanwhile, and then back, takes the search away and stays in the Library
+    if (beforeSearch.current && next !== "library") beforeSearch.current.page = "library";
+    setPage(next);
+  };
   const goToPage = (next: Page) => {
     // The focus follows the page, also from the names at the top
     (document.activeElement as HTMLElement | null)?.blur();
-    setPage(next);
+    showPage(next);
+  };
+  const leaveSearch = () => {
+    const before = beforeSearch.current;
+    beforeSearch.current = null;
+    setLibraryView(before?.view ?? FIRST_LIBRARY_VIEW);
+    if (before && before.page !== page) goToPage(before.page);
+  };
+  /** The whole library is searched, whatever the page and the filters: the Library lists what is found. */
+  const searchLibrary = (query: string) => {
+    setIsSearching(false);
+    if (!query) {
+      if (search) leaveSearch();
+      return;
+    }
+    if (!search) beforeSearch.current = { page, view: beforeSearch.current?.view ?? libraryView };
+    setLibraryView({ ...FIRST_LIBRARY_VIEW, search: query });
+    if (page !== "library") {
+      (document.activeElement as HTMLElement | null)?.blur();
+      setPage("library");
+    }
   };
   const turnPage = (delta: -1 | 1) => {
     const at = pages.findIndex((one) => one.id === page);
     goToPage(pages[(at + delta + pages.length) % pages.length].id);
   };
 
+  // The words searched for are at the top, where a click changes them
   const everywhere: Hint[] = [
-    { name: "search", label: t("common.search") },
+    search ? { name: "back", label: t("store.clearSearch") } : { name: "search", label: t("common.search") },
     { name: "menu", label: t("big.menu") },
   ];
   const rowAt = rowOfPlace(rows, homePlace);
@@ -346,6 +378,7 @@ export default function BigPicture(props: BigPictureProps) {
         pageCommands={(command) => {
           if (command.type === "page") turnPage(command.delta);
           else if (command.type === "search") setIsSearching(true);
+          else if (command.type === "back" && page === "library" && search) leaveSearch();
           else if (command.type === "menu" || (command.type === "back" && page === "home")) setIsMenuOpen(true);
           else if (command.type === "back") goToPage("home");
           else return false;
@@ -364,14 +397,14 @@ export default function BigPicture(props: BigPictureProps) {
                     type="button"
                     data-big-tab=""
                     aria-current={one.id === page ? "page" : undefined}
-                    onClick={() => setPage(one.id)}
+                    onClick={() => showPage(one.id)}
                   >
                     {t(one.label)}
                   </button>
                 ))}
                 <BigGlyph name="after" />
               </nav>
-              <BigStatus />
+              <BigStatus search={search} />
             </header>
             <div ref={pageRef} className="big-main">
               {resting ? (
@@ -383,6 +416,7 @@ export default function BigPicture(props: BigPictureProps) {
                   onPlace={setHomePlace}
                   total={visibleGames.length}
                   onOpenLibrary={() => {
+                    beforeSearch.current = null;
                     setLibraryView((view) => ({ ...FIRST_LIBRARY_VIEW, sort: view.sort }));
                     goToPage("library");
                   }}
@@ -410,7 +444,9 @@ export default function BigPicture(props: BigPictureProps) {
           </div>
 
           <div ref={setOverlay} className="big-overlay" />
-          {isSearching && !resting && <BigSearch games={visibleGames} onClose={() => setIsSearching(false)} />}
+          {isSearching && !resting && (
+            <BigSearch games={allGames} first={search} onSearch={searchLibrary} onClose={() => setIsSearching(false)} />
+          )}
           {sheetGame && !resting && (
             <BigGameSheet
               key={sheetGame.id}

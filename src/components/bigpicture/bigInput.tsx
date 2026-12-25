@@ -82,7 +82,13 @@ function actOnFocus(command: BigCommand): boolean {
   const focused = focusedElement();
   const inside = focused && scope.contains(focused) && isVisible(focused) ? focused : null;
   if (command.type === "move") {
-    return inside ? focusBig(findSpatialNext(scope, inside, command.direction)) : focusFirst(scope);
+    if (!inside) return focusFirst(scope);
+    // The lists go on behind the bars: from a bar one goes to what is in the bars, and to the
+    // list only down, where nothing else is there
+    const isListed = (control: HTMLElement) => control.closest(".big-scroll") !== null;
+    const next = findSpatialNext(scope, inside, command.direction, isListed(inside) ? undefined : (one) => !isListed(one));
+    if (next || command.direction !== "down") return focusBig(next);
+    return focusBig(findSpatialNext(scope, inside, "down"));
   }
   if (command.type !== "confirm") return false;
   if (!inside) return focusFirst(scope);
