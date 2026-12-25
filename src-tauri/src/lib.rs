@@ -1,6 +1,7 @@
 mod accounts;
 mod art;
 mod big_picture;
+mod console;
 mod emulators;
 mod playtime;
 mod plugins;
@@ -2220,6 +2221,11 @@ pub fn run() {
             big_picture::set_big_picture,
             big_picture::power_actions,
             big_picture::run_power_action,
+            console::pc_status,
+            console::set_pc_volume,
+            console::is_game_open,
+            console::return_to_game,
+            console::close_game,
             art::big_picture_art,
             weather::home_weather,
             weather::search_weather_places,

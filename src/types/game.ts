@@ -397,10 +397,27 @@ export interface BigPictureConfig {
   sounds: boolean;
   /** Minutes without a command before the screensaver starts (up to 60); 0 for never. */
   screensaverMinutes: number;
+  /** Smaller covers in its Library, and more of them at once. */
+  compactLibrary: boolean;
 }
 
 /** What the menu of Big Picture can do with the PC: these three, and nothing else. */
 export type PowerAction = "sleep" | "restart" | "shutDown";
+
+/** The volume of the PC, from 0 to 100. */
+export interface PcVolume {
+  percent: number;
+  muted: boolean;
+}
+
+/** How the PC is connected; `offline` also on a network that does not reach the internet. */
+export type PcNetwork = "wired" | "wireless" | "other" | "offline";
+
+/** What the bar at the top of Big Picture shows. `null`: it cannot be told. */
+export interface PcStatus {
+  volume: PcVolume | null;
+  network: PcNetwork | null;
+}
 
 export interface AppConfig {
   steamgriddbApiKey: string;

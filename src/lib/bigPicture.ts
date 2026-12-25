@@ -1,10 +1,10 @@
 /**
  * What Big Picture decides without drawing: which command a button or a key is, which games
- * are on its Home and in which order, where a jump by letter lands, the keys of its on-screen
+ * are on its Home and in which rows, where a jump by letter lands, the keys of its on-screen
  * keyboard. No React and no Tauri here: plain functions, tested on their own
  * (tests/web/bigPicture.test.ts).
  */
-import type { DetectedGame } from "../types/game";
+import type { Achievement, Deal, DetectedGame, PcVolume } from "../types/game";
 import type { Direction, PadButton, PadEvent } from "./gamepad";
 
 export type BigCommand =
@@ -88,50 +88,98 @@ export function commandKey(command: BigCommand): string {
 
 /* ------------------------------------------------------------------- home */
 
-/** Why a game is on the row of Home. */
-export type HomeGroup = "recent" | "upNext" | "favorites" | "library";
+/** The rows of Home, in the order they are in. */
+export type HomeRowId = "recent" | "upNext" | "favorites" | "mostPlayed" | "library" | "deals";
 
-export interface HomeEntry {
-  game: DetectedGame;
-  group: HomeGroup;
+/** A row has games or deals in it: one with nothing is not there. */
+export interface HomeRow {
+  id: HomeRowId;
+  games: DetectedGame[];
+  deals: Deal[];
 }
 
-const MAX_RECENT = 10;
-const MAX_FAVORITES = 10;
-/** With fewer games than this, the row is filled from the library. */
+/** The rows that are also a part of the desktop's Home, by the name of that part. */
+const DESKTOP_PARTS: Partial<Record<HomeRowId, string>> = {
+  recent: "resume",
+  upNext: "upNext",
+  mostPlayed: "mostPlayed",
+  deals: "recommendations",
+};
+/** As many as one goes through without tiring; the Library has them all. */
+const ROW_MAX = 12;
+/** With fewer different games than this on Home, a last row lists others from the library. */
 const HOME_FILL = 12;
 
 /**
- * The games on the row of Home, each once: the ones played last that are still on disk, the
- * ones the user lined up to play next, the favourites; then, while there are few, the others
- * that are on disk. `games`: the ones not hidden.
+ * The rows of Home: the games played last that are still on disk, the ones the user lined up to
+ * play next, the favourites, the ones played most; then, while these show few games, others that
+ * are on disk; last, the deals the stores have for the user. A game can be in more than one row.
+ * `games`: the ones not hidden. `hidden`: the parts the user left out of Home.
  */
-export function homeEntries(games: readonly DetectedGame[], upNext: readonly string[]): HomeEntry[] {
-  const entries: HomeEntry[] = [];
-  const seen = new Set<string>();
-  const add = (group: HomeGroup, list: readonly (DetectedGame | undefined)[], most: number) => {
-    let added = 0;
-    for (const game of list) {
-      if (!game || seen.has(game.id)) continue;
-      if (added >= most) return;
-      seen.add(game.id);
-      entries.push({ game, group });
-      added += 1;
-    }
-  };
+export function homeRows(
+  games: readonly DetectedGame[],
+  upNext: readonly string[],
+  hidden: readonly string[] = [],
+  deals: readonly Deal[] = []
+): HomeRow[] {
   const byLastPlayed = (a: DetectedGame, b: DetectedGame) => (b.lastPlayedAt ?? 0) - (a.lastPlayedAt ?? 0);
   const byId = new Map(games.map((game) => [game.id, game]));
-  add("recent", games.filter((game) => game.isInstalled && game.lastPlayedAt !== null).sort(byLastPlayed), MAX_RECENT);
-  add("upNext", upNext.map((id) => byId.get(id)), upNext.length);
+  const rows: HomeRow[] = [];
+  const isLeftOut = (id: HomeRowId) => hidden.includes(DESKTOP_PARTS[id] ?? "");
+  const add = (id: HomeRowId, list: DetectedGame[]) => {
+    if (list.length > 0 && !isLeftOut(id)) rows.push({ id, games: list.slice(0, ROW_MAX), deals: [] });
+  };
+  add("recent", games.filter((game) => game.isInstalled && game.lastPlayedAt !== null).sort(byLastPlayed));
+  add("upNext", upNext.flatMap((id) => byId.get(id) ?? []));
   add(
     "favorites",
-    games.filter((game) => game.isFavorite).sort((a, b) => Number(b.isInstalled) - Number(a.isInstalled) || byLastPlayed(a, b)),
-    MAX_FAVORITES
+    games.filter((game) => game.isFavorite).sort((a, b) => Number(b.isInstalled) - Number(a.isInstalled) || byLastPlayed(a, b))
   );
-  add("library", games.filter((game) => game.isInstalled), Math.max(0, HOME_FILL - entries.length));
-  // Nothing on disk at all: what there is in the library is still worth showing
-  if (entries.length === 0) add("library", games, HOME_FILL);
-  return entries;
+  add(
+    "mostPlayed",
+    games
+      .filter((game) => (game.playtimeMinutes ?? 0) > 0)
+      .sort((a, b) => (b.playtimeMinutes ?? 0) - (a.playtimeMinutes ?? 0))
+  );
+  const shown = new Set(rows.flatMap((row) => row.games.map((game) => game.id)));
+  if (shown.size < HOME_FILL) {
+    const others = games.filter((game) => game.isInstalled && !shown.has(game.id));
+    // Nothing on disk at all: what there is in the library is still worth showing
+    add("library", (others.length > 0 || rows.length > 0 ? others : [...games]).slice(0, HOME_FILL - shown.size));
+  }
+  if (deals.length > 0 && !isLeftOut("deals")) rows.push({ id: "deals", games: [], deals: deals.slice(0, ROW_MAX) });
+  return rows;
+}
+
+/** The games on Home, each once, in the order one meets them. */
+export function homeGames(rows: readonly HomeRow[]): DetectedGame[] {
+  return [...new Map(rows.flatMap((row) => row.games.map((game) => [game.id, game] as const))).values()];
+}
+
+/** Where one is on Home, and where one was in each of its rows. */
+export interface HomePlace {
+  row: HomeRowId | null;
+  /** What was selected, a game, a deal or one of the things that close the row, and its place. */
+  at: Partial<Record<HomeRowId, { id: string; index: number }>>;
+}
+
+export const FIRST_HOME_PLACE: HomePlace = { row: null, at: {} };
+
+/**
+ * The place in a row: what was selected wherever it is now, or what took its place. `closing`:
+ * what comes after the games of the row, by id.
+ */
+export function placeInRow({ id, games, deals }: HomeRow, place: HomePlace, closing: readonly string[]): number {
+  const spot = place.at[id];
+  if (!spot) return 0;
+  const listed = [...games, ...deals].map((one) => one.id);
+  const found = [...listed, ...closing].indexOf(spot.id);
+  return found >= 0 ? found : Math.min(spot.index, listed.length - 1);
+}
+
+/** The row one is in; the first one when that row is gone. */
+export function rowOfPlace(rows: readonly HomeRow[], place: HomePlace): number {
+  return Math.max(0, rows.findIndex((row) => row.id === place.row));
 }
 
 /** After how many minutes the screensaver can be told to start; 0 for never. */
@@ -195,6 +243,42 @@ export function stepInGrid(index: number, count: number, columns: number, direct
   }
 }
 
+/**
+ * What a search found, by how likely it is what one was after: the titles that begin with the
+ * words, those that have them further on, then the games found by genre, tag or notes. In each
+ * group the order stays the one of the list.
+ */
+export function likeliestFirst<T extends { title: string }>(games: readonly T[], query: string): T[] {
+  const wanted = query.trim().toLowerCase();
+  if (!wanted) return [...games];
+  const groups: [T[], T[], T[]] = [[], [], []];
+  for (const game of games) {
+    const title = game.title.toLowerCase();
+    groups[title.startsWith(wanted) ? 0 : title.includes(wanted) ? 1 : 2].push(game);
+  }
+  return groups.flat();
+}
+
+/* ------------------------------------------------------------ achievements */
+
+/**
+ * The two achievements worth pointing out: the locked one that most players have, and among the
+ * unlocked ones the one that fewest have. Only those whose share is known count.
+ */
+export function achievementHighlights(items: readonly Achievement[]): {
+  easiest: Achievement | null;
+  rarest: Achievement | null;
+} {
+  const known = items.filter((one) => one.globalPercent !== null);
+  const share = (one: Achievement) => one.globalPercent ?? 0;
+  const first = (list: Achievement[], order: (a: Achievement, b: Achievement) => number) => list.sort(order)[0] ?? null;
+  return {
+    // As easy as another, the one that is further along
+    easiest: first(known.filter((one) => !one.unlocked), (a, b) => share(b) - share(a) || (b.progress ?? 0) - (a.progress ?? 0)),
+    rarest: first(known.filter((one) => one.unlocked), (a, b) => share(a) - share(b) || (b.unlockedAt ?? 0) - (a.unlockedAt ?? 0)),
+  };
+}
+
 /* --------------------------------------------------------------- keyboard */
 
 export type KeyboardLayout = "latin" | "cyrillic";
@@ -204,3 +288,18 @@ export const KEYBOARD_ROWS: Record<KeyboardLayout, readonly string[]> = {
   latin: ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-:."],
   cyrillic: ["1234567890-", "йцукенгшщзх", "фывапролджэ", "ячсмитьбюъё"],
 };
+
+/* ----------------------------------------------------------------- volume */
+
+const VOLUME_STEP = 5;
+
+/**
+ * The volume one step up or down, on the round numbers. Turning it up is also how one hears
+ * again; turning it down is not.
+ */
+export function stepVolume({ percent, muted }: PcVolume, direction: "left" | "right"): PcVolume {
+  const step = percent / VOLUME_STEP;
+  return direction === "right"
+    ? { percent: Math.min(100, (Math.floor(step) + 1) * VOLUME_STEP), muted: false }
+    : { percent: Math.max(0, (Math.ceil(step) - 1) * VOLUME_STEP), muted };
+}

@@ -3,6 +3,7 @@ import { stepInGrid, type BigCommand } from "../../lib/bigPicture";
 import { useWindowedItems } from "../../lib/useWindowedItems";
 import { useBigPicture } from "./bigContext";
 import { focusBig } from "./bigInput";
+import { clearOf } from "./BigParts";
 
 interface BigGridOptions {
   /** What the grid lists, in order. */
@@ -12,8 +13,9 @@ interface BigGridOptions {
   /** Which list this is: when it changes the selected item is brought into view again. */
   listKey: string;
   /**
-   * The row of controls over the grid: going down from it leads to the selected item, going up
-   * from the grid to its control marked with `data-big-up`, or to the first.
+   * The row of controls over the grid, which may not always be there: going down from it leads to
+   * the selected item, going up from the grid to its control marked with `data-big-up`, or to the
+   * first.
    */
   above: string;
   /** What is under the last row, if anything. */
@@ -37,7 +39,14 @@ interface BigGrid {
   move: (command: BigCommand) => boolean;
   /** From the grid to the controls over it, leaving the list where it is, and back. */
   toggleAbove: () => void;
+  /** How many items the rows that are whole on the page hold. */
+  screenful: () => number;
 }
+
+/** How far apart two rows are. The cell that has the focus is drawn larger: its own height counts. */
+const pitchOf = (grid: HTMLElement, cell: Element) =>
+  (parseFloat(getComputedStyle(cell).height) || cell.getBoundingClientRect().height) +
+  (parseFloat(getComputedStyle(grid).rowGap) || 0);
 
 const columnsOf = (grid: HTMLElement) => getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length;
 
@@ -55,6 +64,8 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
   useEffect(() => {
     lastAt.current = selectedAt;
   });
+  /** The item whose row could not be scrolled to yet. */
+  const unshown = useRef<number | null>(null);
   /** The item to give the focus to as soon as it is drawn. */
   const wanted = useRef<number | null>(null);
 
@@ -65,19 +76,33 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     wanted.current = null;
     cell.focus({ preventScroll: true });
   };
-  useLayoutEffect(focusWanted);
-
-  /** Scrolls to the row of an item, in the middle of the page. */
+  /** Scrolls to the row of an item, in the middle of what is free on the page. */
   const show = (index: number, smooth: boolean) => {
     const grid = containerRef.current;
     const scroller = grid?.closest<HTMLElement>(".scroll-area");
     const cell = grid?.firstElementChild;
-    if (!grid || !scroller || !cell) return;
-    const pitch = cell.getBoundingClientRect().height + (parseFloat(getComputedStyle(grid).rowGap) || 0);
+    if (!grid || !scroller) return;
+    if (!cell) {
+      // Nothing is drawn yet of a list that was empty until now
+      unshown.current = ids.length > 0 ? index : null;
+      return;
+    }
+    const pitch = pitchOf(grid, cell);
     const gridTop = grid.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    const top = gridTop + Math.floor(index / columnsOf(grid)) * pitch - (scroller.clientHeight - pitch) / 2;
+    const { over, under } = clearOf(scroller);
+    const free = scroller.clientHeight - over - under;
+    const columns = columnsOf(grid);
+    const top = gridTop + Math.floor(index / columns) * pitch - over - (free - pitch) / 2;
     scroller.scrollTo({ top, behavior: smooth && !still ? "smooth" : "instant" });
+    // A list just grown is as tall as all its rows only once they are measured, and until then
+    // it does not scroll that far
+    const gap = parseFloat(getComputedStyle(grid).rowGap) || 0;
+    unshown.current = grid.offsetHeight + 1 < Math.ceil(ids.length / columns) * pitch - gap ? index : null;
   };
+  useLayoutEffect(() => {
+    if (unshown.current !== null) show(unshown.current, false);
+    focusWanted();
+  });
   const goTo = (index: number, smooth: boolean) => {
     if (ids[index] === undefined) return;
     wanted.current = index;
@@ -108,6 +133,15 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
   };
   const toggleAbove = () => {
     if (!backToGrid()) focusAbove();
+  };
+
+  const screenful = () => {
+    const grid = containerRef.current;
+    const scroller = grid?.closest<HTMLElement>(".scroll-area");
+    const cell = grid?.firstElementChild;
+    if (!grid || !scroller || !cell) return 1;
+    const { over, under } = clearOf(scroller);
+    return columnsOf(grid) * Math.max(1, Math.floor((scroller.clientHeight - over - under) / pitchOf(grid, cell)));
   };
 
   const move = (command: BigCommand) => {
@@ -147,5 +181,5 @@ export function useBigGrid({ ids, selectedId, onSelect, listKey, above, below }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids, listKey]);
 
-  return { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove };
+  return { containerRef, start, end, style, selectedAt, focusedAt, goTo, move, toggleAbove, screenful };
 }

@@ -54,6 +54,16 @@ windows-sys = { version = "0.48", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# Same version sysinfo already pulls in; for the volume of the PC and for how it is connected,
+# two things Windows tells only through COM and WinRT objects, which windows-sys does not wrap
+windows = { version = "0.62", features = [
+    "Networking_Connectivity",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
 
 [dev-dependencies]
 tempfile = "3.14"

@@ -2014,6 +2014,7 @@ dependencies = [
  "ureq",
  "url",
  "walkdir",
+ "windows",
  "windows-sys 0.48.0",
  "winreg 0.52.0",
  "yaml-rust2",

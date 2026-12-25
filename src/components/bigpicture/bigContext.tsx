@@ -22,8 +22,21 @@ export interface PickerSpec {
 export interface ConfirmSpec {
   title: string;
   text?: string;
+  /** A second paragraph, smaller. */
+  note?: string;
   confirmLabel: string;
+  /** Nothing is lost by saying yes: it is the first choice, and not the second. */
+  isHarmless?: boolean;
   onConfirm: () => void;
+}
+
+/** A page that can only be read in the browser. */
+export interface BrowserSpec {
+  title: string;
+  text?: string;
+  open: () => Promise<void>;
+  /** What to say when it does not open. */
+  failure: string;
 }
 
 /** What every part of Big Picture can read and do. */
@@ -41,8 +54,13 @@ export interface BigPictureValue {
   toggleFavorite: (game: DetectedGame) => void;
   setStatus: (game: DetectedGame, status: GameStatus | null) => void;
   selectLaunchProfile: (game: DetectedGame, profileId: string | null) => void;
+  /** The games lined up to play next, and the way in and out of there. */
+  isUpNext: (game: DetectedGame) => boolean;
+  toggleUpNext: (game: DetectedGame) => void;
   pick: (spec: PickerSpec) => void;
   confirm: (spec: ConfirmSpec) => void;
+  /** Opens a page in the browser, after saying that the controller does not reach there. */
+  openInBrowser: (spec: BrowserSpec) => void;
   /** Nothing moves: the user asked for it, or a game is in front. */
   still: boolean;
   /** Where a page draws what goes over everything (`null` for the instant before it is there). */
@@ -122,14 +140,23 @@ export function coverOf(game: DetectedGame): string | null {
   return resolveCoverUrl(game.coverPath, game.updatedAt);
 }
 
-/** The line about a game: where it is from, how long and when it was played, what was unlocked. */
-export function useFacts(): (game: DetectedGame) => string[] {
+/** How long a game was played. From ten hours up the minutes say nothing from the sofa. */
+export function roundPlaytime(minutes: number): number {
+  return minutes >= 600 ? Math.round(minutes / 60) * 60 : minutes;
+}
+
+/**
+ * The line about a game: where it is from, how long and when it was played, what was unlocked.
+ * `brief`: only where it is from, and that it is not on disk.
+ */
+export function useFacts(): (game: DetectedGame, brief?: boolean) => string[] {
   const { t, duration, relativePast, number } = useI18n();
-  return (game) => {
+  return (game, brief = false) => {
     const facts = [platformLabel(sourceOf(game), t)];
+    if (!game.isInstalled) facts.push(t("game.notInstalled"));
+    if (brief) return facts;
     const minutes = game.playtimeMinutes ?? 0;
-    // From ten hours up the minutes say nothing from the sofa
-    if (minutes > 0) facts.push(duration(minutes >= 600 ? Math.round(minutes / 60) * 60 : minutes));
+    if (minutes > 0) facts.push(duration(roundPlaytime(minutes)));
     if (game.lastPlayedAt) facts.push(t("big.played", { when: relativePast(game.lastPlayedAt) }));
     if ((game.achievementsTotal ?? 0) > 0) {
       facts.push(
@@ -139,7 +166,6 @@ export function useFacts(): (game: DetectedGame) => string[] {
         })
       );
     }
-    if (!game.isInstalled) facts.push(t("game.notInstalled"));
     return facts;
   };
 }

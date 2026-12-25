@@ -46,24 +46,31 @@ Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e rus
 
 ## Big Picture
 
-![La Home della Big Picture: il gioco scelto riempie lo schermo con la sua immagine larga e il suo logo, sotto ci sono Gioca e Dettagli e una fila con gli ultimi giochi avviati](docs/screenshots/big-picture.webp)
+![La Home della Big Picture: il gioco scelto riempie lo schermo con la sua immagine larga e il suo logo, sotto ci sono le ore e gli obiettivi, e in basso una fila con gli ultimi giochi avviati](docs/screenshots/big-picture.webp)
 
 Una vista a schermo intero per controller e TV, nel tema in uso, qualunque sia. Si apre con
 `F11`, con il pulsante nella barra in alto o tenendo premuto **☰** sul controller, e Kanso può
 anche avviarsi direttamente così.
 
-- **Il gioco scelto riempie lo schermo** con la sua immagine larga e il suo logo. La sua scheda
-  ha i profili di avvio, il preferito, lo stato, la descrizione e gli obiettivi.
+- **Il gioco scelto riempie lo schermo** con la sua immagine larga e il suo logo, e si vede una
+  fila di giochi alla volta: ultimi avviati, prossimi, preferiti, più giocati, sconti per te. La
+  scheda di un gioco ha i profili di avvio, la descrizione, i suoi numeri, gli obiettivi e quello
+  che sanno i plugin: quanto dura, recensioni, compatibilità.
+- **Cosa gioco stasera?** Tre carte coperte: ne giri una e ci giochi, o ne chiedi altre. Ci sono
+  anche Statistiche e Notizie, fatte per essere lette dal divano.
 - **Tutto è a portata di tasto**: i filtri della Libreria e dello Store da qualunque punto di una
   lista lunga, la lettera dopo, lo store dopo, una ricerca con la tastiera sullo schermo. La riga
   in basso mostra i simboli del controller che hai in mano: Xbox, PlayStation o Nintendo.
-- **Si fa da parte per il gioco**, torna davanti quando si chiude, e può sospendere, riavviare o
-  spegnere il PC. Ha suoni e salvaschermo, che si possono spegnere.
+- **Si fa da parte per il gioco** e torna davanti quando si chiude. Se ci vai prima, ti chiede:
+  torni al gioco o lo chiudi?
+- **Il PC, dal divano**: volume, rete, batteria, sospensione, riavvio e spegnimento. Ha suoni e
+  salvaschermo, che si possono spegnere.
 
 | | |
 |---|---|
-| ![La Libreria in Big Picture con il tema Aurora: filtri per collezione, piattaforma e genere sopra le copertine, con un gioco selezionato](docs/screenshots/big-picture-library.webp) | ![Lo Store in Big Picture con il tema Kanso Viola: una scheda per ogni store e gli sconti con prezzo vecchio, prezzo nuovo e scadenza](docs/screenshots/big-picture-store.webp) |
-| ![La scheda di un gioco in Big Picture con il tema Kanso Menta, con Gioca, preferito, stato, descrizione, tag e obiettivi](docs/screenshots/big-picture-game.webp) | ![La ricerca in Big Picture con il tema Kanso Ambra, con la tastiera sullo schermo e i giochi trovati](docs/screenshots/big-picture-search.webp) |
+| ![La Libreria in Big Picture con il tema Aurora: sei copertine per riga, a tutto schermo e dietro le barre trasparenti con le pagine, il numero di giochi, i filtri e i tasti, e un gioco selezionato](docs/screenshots/big-picture-library.webp) | ![Lo Store in Big Picture con il tema Kanso Viola: gli sconti con prezzo vecchio, prezzo nuovo e scadenza, a tutto schermo, e un'offerta selezionata](docs/screenshots/big-picture-store.webp) |
+| ![La scheda di un gioco in Big Picture con il tema Kanso Menta, con la descrizione e i generi, Gioca, preferito, stato, Prossimi giochi, e una riga con tempo di gioco, ultima sessione, obiettivi, durata della storia e gradimento su Steam](docs/screenshots/big-picture-game.webp) | ![La ricerca in Big Picture con il tema Kanso Ambra, con le parole scritte finora, quanti giochi le hanno e la tastiera sullo schermo](docs/screenshots/big-picture-search.webp) |
+| ![Cosa gioco stasera, in Big Picture con il tema Kanso OLED: tre carte, due coperte e quella in mezzo girata, con l'immagine del suo gioco dietro](docs/screenshots/big-picture-tonight.webp) | ![Le Statistiche in Big Picture con il tema Aurora: ore giocate, ultimi 30 giorni, giochi giocati, obiettivi, le ore delle ultime dodici settimane e le copertine dei più giocati](docs/screenshots/big-picture-stats.webp) |
 
 Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
@@ -89,8 +96,8 @@ Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
   giochi o profili di avvio, aggiungere un gioco locale (`.exe`), aprire collezioni, cambiare
   pagina o tema ed eseguire azioni rapide e comandi dei plugin, oppure muoviti nello spazio con
   un controller / gamepad collegato.
-- **[Big Picture](#big-picture)**: Home, Libreria, ricerca e Store sulla TV, con il controller.
-  Vedi [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
+- **[Big Picture](#big-picture)**: Home, Libreria, ricerca, Store, Notizie e Statistiche sulla
+  TV, con il controller. Vedi [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
 - **Backup locale portabile**: esporta e importa impostazioni, collezioni, preferiti, stati,
   appunti, sessioni di gioco e temi utente in un singolo file `.kanso-backup.json` privo di
   chiavi segrete, con supporto agli snapshot automatici in background.

@@ -51,23 +51,30 @@
 
 ## Big Picture
 
-![The Home of Big Picture: the selected game fills the screen with its wide picture and its logo, with Play and Details below and the games played last in a row](docs/screenshots/big-picture.webp)
+![The Home of Big Picture: the selected game fills the screen with its wide picture and its logo, with its hours and achievements below and the games played last in a row at the bottom](docs/screenshots/big-picture.webp)
 
 A full-screen view for a controller and a TV, in whichever theme is in use. Open it with `F11`,
 with the button in the top bar, by holding **☰** on the controller, or have Kanso start in it.
 
-- **The selected game fills the screen** with its wide picture and its logo. Its sheet has the
-  launch profiles, the favourite, the status, the description and the achievements.
+- **The selected game fills the screen** with its wide picture and its logo, and one row of games
+  is in sight at a time: played last, up next, favourites, most played, deals for you. A game's
+  sheet has the launch profiles, the description, its figures, the achievements and what the
+  plugins know: how long it takes, reviews, compatibility.
+- **What should I play tonight?** Three cards face down: turn one and play it, or ask for others.
+  Statistics and News are there too, made to be read from the sofa.
 - **Everything is a button away**: the filters of the Library and of the Store from any point of
   a long list, the next letter, the next store, a search with a keyboard on screen. The line at
   the bottom shows the signs of the controller in hand: Xbox, PlayStation or Nintendo.
-- **It steps aside for the game**, comes back to the front when the game closes, and can put the
-  PC to sleep, restart it or shut it down. It has sounds and a screensaver, both can be turned off.
+- **It steps aside for the game** and comes back to the front when the game closes. Go to it
+  before that, and it asks: back to the game, or close it?
+- **The PC, from the sofa**: volume, network, battery, sleep, restart and shutdown. It has sounds
+  and a screensaver, both can be turned off.
 
 | | |
 |---|---|
-| ![The Library in Big Picture under the Aurora theme: filters by collection, platform and genre above the covers, with the focus on a game](docs/screenshots/big-picture-library.webp) | ![The Store in Big Picture under the Kanso Viola theme: a tab for each store, and discounts with old price, new price and when they end](docs/screenshots/big-picture-store.webp) |
-| ![A game's sheet in Big Picture under the Kanso Menta theme, with Play, Favorite, Status, description, tags and achievements](docs/screenshots/big-picture-game.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the keyboard on screen and the games found](docs/screenshots/big-picture-search.webp) |
+| ![The Library in Big Picture under the Aurora theme: six covers in a line, over the whole screen and behind the see-through bars with the pages, the number of games, the filters and the buttons, and the focus on a game](docs/screenshots/big-picture-library.webp) | ![The Store in Big Picture under the Kanso Viola theme: discounts with old price, new price and when they end, over the whole screen, and the focus on a deal](docs/screenshots/big-picture-store.webp) |
+| ![A game's sheet in Big Picture under the Kanso Menta theme, with the description and the genres, Play, favourite, status, Up next, and one line with play time, last session, achievements, time to beat and Steam reviews](docs/screenshots/big-picture-game.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the words typed so far, how many games have them and the keyboard on screen](docs/screenshots/big-picture-search.webp) |
+| ![What should I play tonight, in Big Picture under the Kanso OLED theme: three cards, two of them face down and the one in the middle turned, with the picture of its game behind](docs/screenshots/big-picture-tonight.webp) | ![The Statistics in Big Picture under the Aurora theme: hours played, last 30 days, games played, achievements, the hours of the last twelve weeks and the covers of the games played most](docs/screenshots/big-picture-stats.webp) |
 
 Every command, how to start it with Windows and how it behaves beside Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
@@ -93,8 +100,8 @@ Every command, how to start it with Windows and how it behaves beside Steam:
   (including individual launch profiles), add a local `.exe` game, switch Smart Collections, jump
   between pages, export the library, change themes or run plugin commands, or navigate spatially
   with a connected controller / gamepad.
-- **[Big Picture](#big-picture)**: the Home, the Library, the search and the Store on a TV, with a
-  controller. See [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
+- **[Big Picture](#big-picture)**: the Home, the Library, the search, the Store, News and
+  Statistics on a TV, with a controller. See [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
 - **Portable local backup & automatic snapshots**: export and import settings, Smart
   Collections, curations, notes, play sessions and user themes in a single secret-free
   `.kanso-backup.json` file, and enable periodic background snapshot rotation (configurable

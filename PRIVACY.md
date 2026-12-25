@@ -51,6 +51,9 @@ your Windows user). None of it is sent anywhere.
 Kanso also reads, without changing them, the files the store clients keep on your PC: that is
 how it finds your games, your play time on Steam and your achievements with no sign-in.
 
+While Big Picture is open it asks Windows how loud the PC is and whether it is connected, by cable
+or Wi-Fi, to show it. It does not read the name of the network, and keeps none of it.
+
 Removing Kanso from Windows' *Installed apps* removes the program; the uninstaller of the
 `-setup.exe` installer also offers to delete that folder. Otherwise delete it by hand.
 

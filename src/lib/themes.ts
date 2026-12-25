@@ -782,6 +782,7 @@ export function applyTheme(
   root.toggleAttribute("data-surface-glow", surfaceGlow > 0);
   root.toggleAttribute("data-card-sheen", Boolean(effects.cardSheen));
   root.dataset.scheme = theme.colorScheme;
+  root.toggleAttribute("data-high-contrast", accessibility.highContrast);
   root.style.colorScheme = theme.colorScheme;
 
   // Typography

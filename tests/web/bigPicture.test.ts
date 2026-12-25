@@ -2,27 +2,35 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
+  achievementHighlights,
   clockPlace,
   commandKey,
   commandOfKey,
   commandOfPad,
-  homeEntries,
+  FIRST_HOME_PLACE,
+  homeGames,
+  homeRows,
   jumpByLetter,
   KEYBOARD_ROWS,
   letterOf,
+  likeliestFirst,
+  placeInRow,
+  rowOfPlace,
   SCREENSAVER_CHOICES,
   stepInGrid,
+  stepVolume,
+  type HomePlace,
   type KeyPress,
 } from "../../src/lib/bigPicture.ts";
 import { SOUND_NOTES } from "../../src/lib/bigPictureSounds.ts";
-import type { DetectedGame } from "../../src/types/game.ts";
+import type { Achievement, Deal, DetectedGame } from "../../src/types/game.ts";
 
 function key(code: string, name = code, more: Partial<KeyPress> = {}): KeyPress {
   return { key: name, code, ctrlKey: false, metaKey: false, altKey: false, repeat: false, ...more };
 }
 
 function game(id: string, more: Partial<DetectedGame> = {}): DetectedGame {
-  return { id, title: id, isInstalled: true, isFavorite: false, lastPlayedAt: null, ...more } as DetectedGame;
+  return { id, title: id, isInstalled: true, isFavorite: false, lastPlayedAt: null, playtimeMinutes: null, ...more } as DetectedGame;
 }
 
 describe("commands", () => {
@@ -72,34 +80,64 @@ describe("commands", () => {
   });
 });
 
-describe("the row of Home", () => {
-  it("lists the last played, then the queue, then the favourites, each game once", () => {
-    const games = [
-      game("old", { lastPlayedAt: 1 }),
-      game("new", { lastPlayedAt: 9, isFavorite: true }),
-      game("gone", { lastPlayedAt: 20, isInstalled: false }),
-      game("queued"),
-      game("loved", { isFavorite: true }),
-      game("other"),
-    ];
+describe("the rows of Home", () => {
+  const listed = (rows: ReturnType<typeof homeRows>) => rows.map((row) => [row.id, row.games.map((one) => one.id)]);
+  const games = [
+    game("old", { lastPlayedAt: 1, playtimeMinutes: 900 }),
+    game("new", { lastPlayedAt: 9, playtimeMinutes: 30, isFavorite: true }),
+    game("gone", { lastPlayedAt: 20, playtimeMinutes: 60, isInstalled: false }),
+    game("queued"),
+    game("loved", { isFavorite: true }),
+    game("other"),
+  ];
+
+  it("lists each game in every row it belongs to, and the others last", () => {
+    assert.deepEqual(listed(homeRows(games, ["queued", "new", "missing"])), [
+      ["recent", ["new", "old"]],
+      ["upNext", ["queued", "new"]],
+      ["favorites", ["new", "loved"]],
+      ["mostPlayed", ["old", "gone", "new"]],
+      ["library", ["other"]],
+    ]);
+  });
+
+  it("leaves out what the user left out of Home, and never says it twice", () => {
+    const rows = homeRows(games, ["queued"], ["resume", "upNext", "mostPlayed", "plugin:daily-pick"]);
+    assert.deepEqual(listed(rows), [
+      ["favorites", ["new", "loved"]],
+      ["library", ["old", "queued", "other"]],
+    ]);
     assert.deepEqual(
-      homeEntries(games, ["queued", "new", "missing"]).map((entry) => [entry.game.id, entry.group]),
-      [
-        ["new", "recent"],
-        ["old", "recent"],
-        ["queued", "upNext"],
-        ["loved", "favorites"],
-        ["other", "library"],
-      ]
+      homeGames(homeRows(games, ["queued", "new"])).map((one) => one.id),
+      ["new", "old", "queued", "loved", "gone", "other"]
     );
   });
 
   it("is not empty when nothing is on disk, and stays short when a lot is", () => {
-    assert.deepEqual(homeEntries([game("a", { isInstalled: false })], []).map((e) => e.group), ["library"]);
-    assert.deepEqual(homeEntries([], []), []);
+    assert.deepEqual(listed(homeRows([game("a", { isInstalled: false })], [])), [["library", ["a"]]]);
+    assert.deepEqual(homeRows([], ["a"]), []);
     const many = Array.from({ length: 300 }, (_, i) => game(`g${i}`, { lastPlayedAt: i + 1 }));
-    assert.equal(homeEntries(many, []).filter((e) => e.group === "recent").length, 10);
-    assert.equal(homeEntries(many, []).length, 12);
+    const [recent, ...more] = homeRows(many, []);
+    assert.equal(recent.games.length, 12);
+    assert.equal(recent.games[0].id, "g299");
+    assert.equal(more.length, 0);
+  });
+
+  it("finds the place in each row again, also when its game moved or left", () => {
+    const row = { id: "recent" as const, games: ["a", "b", "c"].map((id) => game(id)), deals: [] };
+    const at = (id: string, index: number): HomePlace => ({ row: "recent", at: { recent: { id, index } } });
+    const closing = ["all", "cards"];
+    assert.equal(placeInRow(row, FIRST_HOME_PLACE, closing), 0);
+    assert.equal(placeInRow(row, at("c", 0), closing), 2);
+    assert.equal(placeInRow(row, at("gone", 1), closing), 1);
+    // The last game, and not what comes after the games
+    assert.equal(placeInRow(row, at("gone", 7), closing), 2);
+    assert.equal(placeInRow(row, at("all", 9), closing), 3);
+    assert.equal(placeInRow(row, at("cards", 0), closing), 4);
+    const rows = [row, { ...row, id: "favorites" as const }];
+    assert.equal(rowOfPlace(rows, { row: "favorites", at: {} }), 1);
+    assert.equal(rowOfPlace(rows, { row: "upNext", at: {} }), 0);
+    assert.equal(rowOfPlace(rows, FIRST_HOME_PLACE), 0);
   });
 });
 
@@ -182,5 +220,101 @@ describe("screensaver and sounds", () => {
     }
     // Repeated by a held direction: done before the next step
     assert.ok(SOUND_NOTES.move[0].lasts <= 0.06);
+  });
+});
+
+describe("what a search found", () => {
+  const titles = (query: string, list: string[]) => likeliestFirst(list.map((id) => game(id)), query).map((one) => one.title);
+
+  it("puts the titles that begin with the words first, then those that have them, then the rest", () => {
+    assert.deepEqual(titles("ark", ["Batman: Arkham City", "Dark Souls", "Ark", "Hades", "Arkanoid"]), [
+      "Ark",
+      "Arkanoid",
+      "Batman: Arkham City",
+      "Dark Souls",
+      "Hades",
+    ]);
+  });
+
+  it("keeps the order of the list in each group, whatever the case and the spaces around", () => {
+    assert.deepEqual(titles("  HA ", ["Hades II", "Shadow", "Hades"]), ["Hades II", "Hades", "Shadow"]);
+  });
+
+  it("changes nothing with no words", () => {
+    assert.deepEqual(titles(" ", ["B", "A"]), ["B", "A"]);
+  });
+});
+
+describe("the achievements worth pointing out", () => {
+  const achievement = (id: string, more: Partial<Achievement>): Achievement => ({
+    id,
+    name: id,
+    description: null,
+    iconUrl: null,
+    unlocked: false,
+    unlockedAt: null,
+    globalPercent: null,
+    progress: null,
+    ...more,
+  });
+
+  it("are the locked one most players have and the unlocked one fewest have", () => {
+    const { easiest, rarest } = achievementHighlights([
+      achievement("common", { unlocked: true, globalPercent: 90 }),
+      achievement("rare", { unlocked: true, globalPercent: 1.4 }),
+      achievement("hard", { globalPercent: 0.3 }),
+      achievement("near", { globalPercent: 41, progress: 0.8 }),
+      achievement("far", { globalPercent: 41 }),
+    ]);
+    assert.equal(easiest?.id, "near");
+    assert.equal(rarest?.id, "rare");
+  });
+
+  it("are not guessed where the share of the players is not known", () => {
+    assert.deepEqual(achievementHighlights([achievement("a", {}), achievement("b", { unlocked: true })]), {
+      easiest: null,
+      rarest: null,
+    });
+    assert.deepEqual(achievementHighlights([]), { easiest: null, rarest: null });
+  });
+});
+
+describe("the deals on Home", () => {
+  const deals = Array.from({ length: 20 }, (_, i) => ({ id: `steam:${i}`, title: `Deal ${i}` }) as Deal);
+
+  it("are the last row, no longer than the others", () => {
+    const rows = homeRows([game("a", { lastPlayedAt: 1 })], [], [], deals);
+    assert.deepEqual(rows.map((row) => row.id), ["recent", "deals"]);
+    assert.equal(rows[1].deals.length, 12);
+    assert.equal(rows[1].games.length, 0);
+    assert.deepEqual(homeGames(rows).map((one) => one.id), ["a"]);
+  });
+
+  it("are left out with the part of the desktop's Home that has them", () => {
+    assert.deepEqual(homeRows([game("a", { lastPlayedAt: 1 })], [], ["recommendations"], deals).map((row) => row.id), ["recent"]);
+  });
+});
+
+describe("the volume in the menu", () => {
+  const from = (percent: number, muted = false) => ({ percent, muted });
+
+  it("goes by round numbers, wherever it was", () => {
+    assert.deepEqual(stepVolume(from(40), "right"), from(45));
+    assert.deepEqual(stepVolume(from(40), "left"), from(35));
+    assert.deepEqual(stepVolume(from(43), "right"), from(45));
+    assert.deepEqual(stepVolume(from(43), "left"), from(40));
+  });
+
+  it("stops at the ends", () => {
+    assert.deepEqual(stepVolume(from(98), "right"), from(100));
+    assert.deepEqual(stepVolume(from(100), "right"), from(100));
+    assert.deepEqual(stepVolume(from(2), "left"), from(0));
+    assert.deepEqual(stepVolume(from(0), "left"), from(0));
+  });
+
+  it("is heard again when it is turned up, and not when it is turned down", () => {
+    assert.deepEqual(stepVolume(from(100, true), "right"), from(100));
+    assert.deepEqual(stepVolume(from(30, true), "right"), from(35));
+    assert.deepEqual(stepVolume(from(30, true), "left"), from(25, true));
   });
 });

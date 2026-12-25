@@ -268,6 +268,10 @@ Requests are refused (the call throws) when the address is not `https`, its host
 `{ title?, sections?, games?, gamesStyle? }`; `home` returns the same as a command, plus
 `cacheHours?`.
 
+Big Picture shows the same answers on the whole screen: the panels of `gameDetails` in the game's
+sheet, commands at the top of its menu and at the end of the rows of Home. It leaves out blocks of
+kind `links`, which only lead to the browser; what `home` returns is on the desktop's Home alone.
+
 - **`cacheHours`** (`gameDetails` and `home`): keep *this* answer for less than the manifest's
   `cacheHours` — for a game whose data is not out yet, or when the service could only be reached
   in part. It can shorten the time, never extend it.

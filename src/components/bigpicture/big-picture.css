@@ -10,6 +10,15 @@
   /* What a TV may cut off along its edges */
   --big-x: 5vw;
   --big-y: 5vh;
+  /* Under what is written over pictures and covers: dark or light as the theme is, never opaque */
+  --big-glass: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+  /* How much of the covers is left behind the bars */
+  --big-behind: 0.5;
+}
+
+:root[data-big-picture][data-high-contrast] {
+  --big-glass: color-mix(in srgb, var(--bg-primary) 92%, transparent);
+  --big-behind: 0.25;
 }
 
 :root[data-big-picture][data-big-pointer="hidden"],
@@ -20,7 +29,8 @@
 .big {
   position: fixed;
   inset: 0;
-  overflow: hidden;
+  /* Not `hidden`: that can still be scrolled, and the menu coming in from the side did it */
+  overflow: clip;
   font-size: 1rem;
   line-height: 1.35;
   color: var(--text-primary);
@@ -56,6 +66,8 @@
 .big-page {
   position: absolute;
   inset: 0;
+  /* On the page and not on what is in it: older versions of WebView2 would keep the lists inside */
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   padding: var(--big-y) 0 calc(var(--big-y) * 0.7);
@@ -63,12 +75,34 @@
 
 /* ------------------------------------------------------------------ top */
 
+/*
+ * The bars at the top and at the bottom lie over the page, which goes on behind them up to the
+ * edges of the screen. Only their buttons take the mouse: the rest lets it through to the covers.
+ */
+.big-top,
+.big-head,
+.big-store-bar,
+.big-tabs,
+.big-filters,
+.big-clear,
+.big-footer {
+  pointer-events: none;
+}
+
+.big-top > *,
+.big-head .big-filters,
+.big-tabs > *,
+.big-filters > *,
+.big-footer > * {
+  pointer-events: auto;
+}
+
 .big-top {
   position: relative;
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 1.6rem;
+  gap: min(2rem, 2.4vw);
   padding: 0 var(--big-x);
 }
 
@@ -80,36 +114,146 @@
 .big-top nav {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: min(1.7rem, 2.2vw);
+  /* The glass goes round the words without taking room from the page: so do the others below */
+  margin: -0.35rem 0 -0.35rem -0.6rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 999px;
+  background: var(--big-glass);
 }
 
 .big-top nav button {
-  padding: 0.3rem 0.9rem;
-  border-radius: var(--radius-control);
+  position: relative;
+  padding: 0.3rem 0.2rem;
+  border-radius: var(--radius-chip);
   font-size: 1.1rem;
   color: var(--text-secondary);
 }
 
 .big-top nav button[aria-current] {
-  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.big-top nav button[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.2rem -0.1rem;
+  height: 0.14rem;
+  border-radius: 999px;
+  background: var(--accent-color);
 }
 
 .big-status {
   display: flex;
   align-items: center;
-  gap: 1.2rem;
+  gap: 1.1rem;
+  min-width: 0;
   margin-left: auto;
-  font-size: 1.1rem;
+  padding: 0.35rem 1.2rem 0.35rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, color-mix(in srgb, var(--text-primary) 10%, var(--bg-primary)) 76%, transparent);
+  font-size: 1.05rem;
   font-variant-numeric: tabular-nums;
 }
 
-.big-status span {
+.big-status button {
+  display: inline-flex;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--text-primary) 86%, transparent);
+}
+
+.big-status button:hover {
+  color: var(--text-primary);
+}
+
+/* The words the page is searched for */
+.big-status button[data-set] {
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.big-top nav,
+.big-status svg,
+.big-status time {
+  flex: none;
+}
+
+.big-status button span {
+  display: block;
+  max-width: min(16rem, 22vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  /* The bar is as tall with them as without: the page below does not move */
+  margin: -0.3rem 0;
+}
+
+.big-status > span {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  color: var(--text-secondary);
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--text-primary) 86%, transparent);
+}
+
+/* Signs side by side stand as far apart as those with a number after them */
+.big-status button + button {
+  margin-left: -1.4rem;
+}
+
+.big-status button + .big-network {
+  margin-left: -0.7rem;
+}
+
+.big-network[data-offline] {
+  color: var(--text-primary);
+}
+
+/*
+ * The larger the text, the less there is room for: first the word goes and the sign stays, then
+ * what the menu has too, and the time where something else has to be said.
+ */
+@container (max-width: 62rem) {
+  .big-network > span {
+    display: none;
+  }
+}
+
+@container (max-width: 46rem) {
+  .big-status button + button,
+  .big-network:not([data-offline]),
+  .big-status button[data-set] ~ time,
+  .big-network[data-offline] ~ time {
+    display: none;
+  }
+}
+
+@container (max-width: 40rem) {
+  .big-status {
+    gap: 0.6rem;
+    padding-right: 0.8rem;
+  }
+}
+
+@container (max-width: 36rem) {
+  .big-status {
+    padding-inline: 0.2rem 0.6rem;
+  }
+
+  .big-status button {
+    min-width: 2.4rem;
+    padding-inline: 0.4rem;
+  }
+
+  .big-status time,
+  .big-status button[data-set]:has(~ .big-network[data-offline]) span {
+    display: none;
+  }
 }
 
 .big-main {
@@ -121,14 +265,12 @@
 
 /* ----------------------------------------------------- the wide picture */
 
+/* As large as the screen: a picture that ends halfway makes the page look full */
 .big-hero {
   position: absolute;
   inset: 0 0 auto;
-  height: 80vh;
+  height: 100vh;
   overflow: hidden;
-  /* Fades into whatever the theme has behind: a color, a gradient */
-  -webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent);
-  mask-image: linear-gradient(to bottom, #000 50%, transparent);
 }
 
 .big-hero img {
@@ -152,7 +294,10 @@
   filter: blur(2.6rem) saturate(1.15);
 }
 
-/* The words stay readable on any picture: the theme's own color comes in from their side */
+/*
+ * The words stay readable on any picture: the theme's own color comes in from their side, and
+ * from below, where the covers are.
+ */
 .big-hero::after {
   content: "";
   position: absolute;
@@ -160,12 +305,17 @@
   background:
     linear-gradient(
       to right,
-      color-mix(in srgb, var(--bg-primary) 88%, transparent),
-      color-mix(in srgb, var(--bg-primary) 62%, transparent) 26%,
-      transparent 62%
+      color-mix(in srgb, var(--bg-primary) 84%, transparent),
+      color-mix(in srgb, var(--bg-primary) 66%, transparent) 26%,
+      color-mix(in srgb, var(--bg-primary) 40%, transparent) 38%,
+      transparent 58%
     ),
-    linear-gradient(to bottom, color-mix(in srgb, var(--bg-primary) 72%, transparent), transparent 22%),
-    linear-gradient(to top, color-mix(in srgb, var(--bg-primary) 80%, transparent), transparent 45%);
+    linear-gradient(
+      to top,
+      color-mix(in srgb, var(--bg-primary) 52%, transparent),
+      color-mix(in srgb, var(--bg-primary) 34%, transparent) 32%,
+      transparent 60%
+    );
 }
 
 /* ------------------------------------------------------------------ home */
@@ -187,6 +337,13 @@
   justify-content: flex-end;
   gap: 1.1rem;
   padding: 1rem var(--big-x) 1.6rem;
+}
+
+/* The game is told at the top and the covers are at the bottom: between them, its picture */
+.big-home .big-stage {
+  justify-content: flex-start;
+  gap: min(1.3rem, 3vh);
+  padding: min(2.4rem, 5vh) var(--big-x) 0;
 }
 
 .big-home .big-stage > * {
@@ -214,6 +371,12 @@
   overflow: visible;
 }
 
+/* Never so small that it cannot be read, also where large text leaves it little room */
+.big-home .big-title[data-logo] {
+  flex: 0 1 17vh;
+  min-height: 7vh;
+}
+
 .big-title img {
   width: 100%;
   height: 100%;
@@ -232,13 +395,28 @@
   flex-wrap: wrap;
   align-items: center;
   font-size: 1.08rem;
-  color: var(--text-secondary);
+  color: color-mix(in srgb, var(--text-primary) 90%, transparent);
+}
+
+/* Where a bright picture still comes through: only around the letters, to leave it as it is */
+.big-facts,
+.big-shelf h2,
+.big-lead {
+  text-shadow:
+    0 0 0.25rem var(--bg-primary),
+    0 0 0.6rem var(--bg-primary),
+    0 0 1.1rem var(--bg-primary),
+    0 0 1.8rem color-mix(in srgb, var(--bg-primary) 80%, transparent);
 }
 
 .big-facts > span:not(.big-chip) + span::before {
   content: "·";
   margin: 0 0.6em;
   color: var(--text-muted);
+}
+
+.big-facts .big-price s {
+  color: var(--text-secondary);
 }
 
 .big-chip {
@@ -255,6 +433,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.9rem;
+}
+
+.big-actions[data-yes-first] {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
 }
 
 .big-button {
@@ -293,12 +476,41 @@
 .big-shelf {
   position: relative;
   z-index: 1;
+  margin-bottom: min(1.1rem, 2.4vh);
+}
+
+/* A row takes the place of the one before from the side it was waiting on */
+.big-shelf[data-from] {
+  --from: 5rem;
+  animation: big-from-row var(--motion-slow) var(--motion-ease) both;
+}
+
+.big-shelf[data-from="above"] {
+  --from: -5rem;
 }
 
 .big-shelf h2 {
-  padding: 0 var(--big-x) 0.7rem;
-  font-size: 1.05rem;
-  color: var(--text-secondary);
+  position: relative;
+  /* Room for the ring and the growth of the selected cover */
+  padding: 0 var(--big-x) min(2.1rem, 4.4vh);
+  font-size: 1.2rem;
+}
+
+.big-shelf h2 button {
+  position: absolute;
+  right: calc(100% - var(--big-x) + 0.2rem);
+  padding: 0.2rem;
+  color: var(--text-muted);
+}
+
+/* The pictures of the stores are wide, and as tall as is left to them by what is over them */
+.big-shelf[data-row="deals"] .big-card {
+  width: clamp(24vh, 52vh - 5rem, 42vh);
+}
+
+.big-shelf[data-row="deals"] .big-all {
+  aspect-ratio: 460 / 215;
+  gap: 0.5rem;
 }
 
 .big-row {
@@ -309,7 +521,7 @@
 
 .big-track {
   display: flex;
-  gap: 0.95rem;
+  gap: 1.7rem;
   width: max-content;
   transition: transform var(--motion-slow) var(--motion-ease);
 }
@@ -318,18 +530,35 @@
   position: relative;
   flex: none;
   /* A picture, not a text: with large letters it leaves them its room */
-  width: min(7.4rem, 16vh);
+  width: clamp(12vh, 30.5vh - 3.8rem, 22vh);
   border-radius: var(--card-radius);
-  transition: transform var(--motion-base) var(--motion-ease), opacity var(--motion-base) ease;
-  opacity: 0.72;
-}
-
-.big-card[data-selected] {
-  opacity: 1;
+  transform-origin: bottom center;
+  transition: transform var(--motion-base) var(--motion-ease);
 }
 
 .big-card:focus {
-  transform: scale(1.06);
+  transform: scale(1.08);
+}
+
+/* What closes a row: the way to all the games */
+.big-cover.big-all {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 0.6rem;
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  color: var(--text-secondary);
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.big-all svg {
+  width: 2rem;
+  height: 2rem;
+  color: var(--accent-color);
 }
 
 .big-cover {
@@ -372,7 +601,56 @@
   flex-direction: column;
 }
 
+.big-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: min(2.2rem, 4.4vh) var(--big-x) 0.4rem;
+}
+
+/* Always on one line: what is under them is what one is here for */
+.big-head .big-filters {
+  flex: none;
+  flex-wrap: nowrap;
+  max-width: 78%;
+  gap: 0.35rem;
+  /* Room for the ring of the focus, which the scrolling would cut */
+  margin: 0 -0.95rem 0 auto;
+  padding: 0.4rem;
+  border-radius: 1.4rem;
+  background: var(--big-glass);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.big-head .big-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.big-head .big-filter {
+  flex: none;
+  max-width: 14rem;
+  padding: 0.42rem 0.8rem;
+  border-color: transparent;
+  background: none;
+}
+
+.big-head .big-filter[data-set] {
+  background: color-mix(in srgb, var(--accent-color) 16%, transparent);
+}
+
+/* In large text there is room for the signs alone, and for the names of the ones in use */
+@container (max-width: 68rem) {
+  .big-head .big-filter:not([data-set]):not(:focus) > span {
+    display: none;
+  }
+}
+
 .big-filters {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -389,7 +667,7 @@
   padding: 0.42rem 0.95rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 86%, transparent);
   color: var(--text-secondary);
 }
 
@@ -414,20 +692,39 @@
 
 .big-count {
   margin-left: auto;
+  flex: none;
   white-space: nowrap;
   color: var(--text-muted);
 }
 
-.big-scroll {
+/* What is left free between the bars: BigScroll measures it */
+.big-clear {
   flex: 1;
   min-height: 0;
+}
+
+.big-scroll {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
   overflow-y: auto;
   /* Room above for the ring and the growth of the first row */
-  padding: 1.3rem var(--big-x) 1.6rem;
+  padding: calc(var(--over) + 1.3rem) var(--big-x) calc(var(--under) + 1.6rem);
+  scroll-padding: var(--over) 0 var(--under);
   scrollbar-width: none;
-  /* The rows come and go softly at the edges instead of being cut */
-  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 0.7rem, #000 calc(100% - 1.4rem), transparent);
-  mask-image: linear-gradient(to bottom, transparent, #000 0.7rem, #000 calc(100% - 1.4rem), transparent);
+  /*
+   * Behind the bars the covers are dimmed, so that what is written there can be read, and not
+   * hidden. A mask, and not a veil over them: it works on any background a theme can have
+   */
+  --dim: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / var(--big-behind)) calc(var(--over) + var(--big-more, 0rem) - 1.6rem),
+    #000 calc(var(--over) + var(--big-more, 0rem) + 1.2rem),
+    #000 calc(100% - var(--under) - 1.2rem),
+    rgb(0 0 0 / var(--big-behind)) calc(100% - var(--under) + 0.8rem)
+  );
+  -webkit-mask-image: var(--dim);
+  mask-image: var(--dim);
 }
 
 .big-scroll::-webkit-scrollbar,
@@ -435,10 +732,37 @@
   display: none;
 }
 
+.big-head .big-count,
+.big-store .big-count {
+  margin: -0.35rem -0.9rem -0.35rem auto;
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  background: var(--big-glass);
+  color: var(--text-secondary);
+}
+
+.big-head .big-count {
+  margin: -0.35rem 0 -0.35rem -0.9rem;
+  font-size: 1.15rem;
+}
+
 .big-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(7.7rem, 1fr));
   gap: 1.2rem 1.1rem;
+}
+
+/*
+ * Pictures, not text: large letters do not make them larger, nor fewer. The very largest leave
+ * less height, and there a cover must still fit whole.
+ */
+.big-library .big-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(10.4rem, 21.8vh, 50vh - 8.1rem), 1fr));
+  gap: min(0.9rem, 1.9vh) min(2.1rem, 4.4vh);
+}
+
+.big-library[data-compact] .big-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(7.7rem, 16.2vh), 1fr));
+  gap: min(1rem, 2.1vh) min(1.1rem, 2.3vh);
 }
 
 .big-cell {
@@ -468,6 +792,27 @@
   color: var(--text-primary);
 }
 
+/* The cover says which game it is: the title comes with the focus, and its room is kept */
+.big-library .big-cell-title {
+  height: 2.2rem;
+  padding-top: 0.7rem;
+  opacity: 0;
+}
+
+.big-library .big-cell:is(:focus, :hover) .big-cell-title {
+  opacity: 1;
+}
+
+/* Around the cover alone, so that the title is not crossed by the ring */
+.big .big-library .big-cell:focus {
+  outline: none !important;
+}
+
+.big-library .big-cell:focus .big-cover {
+  outline: 0.2rem solid var(--accent-color);
+  outline-offset: 0.18rem;
+}
+
 .big-empty {
   margin: auto;
   max-width: 40rem;
@@ -477,6 +822,14 @@
   color: var(--text-muted);
 }
 
+/* With something to do about it */
+div.big-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.4rem;
+}
+
 /* ----------------------------------------------------------------- store */
 
 .big-store {
@@ -484,6 +837,17 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/*
+ * The stores and the filters, when they are asked for: under the pages at the top, over a list
+ * that stays where it is. Closed, everything is as it was
+ */
+.big-store-bar {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  animation: big-rise var(--motion-fast) var(--motion-ease) both;
 }
 
 .big-tabs {
@@ -507,7 +871,7 @@
   gap: 0.45rem;
   padding: 0.42rem 0.95rem;
   border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 86%, transparent);
   color: var(--text-secondary);
   white-space: nowrap;
 }
@@ -532,12 +896,38 @@
   padding-top: 0.6rem;
 }
 
+/* How much further down the deals are dimmed, about as much as the bar takes */
+.big-store[data-bar="stores"] {
+  --big-more: 4rem;
+}
+
+.big-store[data-bar="filters"] {
+  --big-more: 7.4rem;
+}
+
+/* A store that did not answer */
+.big-failed {
+  color: #f59e0b;
+}
+
+/* In large text it would take a line of its own, and the tab says how many they are */
+@container (max-width: 56rem) {
+  .big-store .big-count {
+    display: none;
+  }
+}
+
+/* The deals have words of their own, which would mix with those of the bars */
+:root:not([data-high-contrast]) .big-store {
+  --big-behind: 0.35;
+}
+
 .big-filter[data-warning] svg {
   color: #f59e0b;
 }
 
 .big-deals {
-  grid-template-columns: repeat(auto-fill, minmax(13.4rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(13.4rem, 42vh), 1fr));
 }
 
 .big-deal-art {
@@ -657,17 +1047,6 @@
   color: var(--text-muted);
 }
 
-.big-result .big-price {
-  margin-left: auto;
-}
-
-.big-result .big-deal-art {
-  flex: none;
-  width: 7rem;
-  border-radius: var(--radius-chip);
-  box-shadow: none;
-}
-
 .big-deal-art .big-cover-blank {
   padding: 0.5rem;
 }
@@ -703,6 +1082,11 @@
   min-height: 7rem;
 }
 
+/* The picture gives way to the words, which are never cut */
+.big-deal-sheet > :not(.big-deal-art) {
+  flex: none;
+}
+
 .big-deal-sheet .big-discount {
   font-size: 1.15rem;
 }
@@ -718,6 +1102,294 @@
   font-size: 1.4rem;
 }
 
+/* ------------------------------------------------------------------ news */
+
+.big-news,
+.big-stats {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.big-articles {
+  grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr));
+  gap: min(2.2rem, 4.6vh) min(2.4rem, 5vh);
+}
+
+.big-news-art {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--card-radius);
+  background: var(--bg-surface);
+  box-shadow: 0 0.3rem 0.9rem rgb(0 0 0 / 0.3);
+}
+
+.big-news-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Two lines, also where one is enough: the rows are all as tall */
+.big-news-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  height: 3.55rem;
+  margin-bottom: 0.35rem;
+  padding: 0.85rem 0.2rem 0;
+  overflow: hidden;
+  font-size: 1.12rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.big-articles .big-deal-where {
+  display: block;
+  height: 1.6rem;
+  padding: 0 0.2rem;
+  font-size: 0.95rem;
+}
+
+.big-dialog.big-article {
+  width: min(46rem, 88vw);
+  max-height: 88vh;
+  overflow: hidden;
+}
+
+.big-article .big-news-art {
+  flex: 0 1 auto;
+  min-height: 5rem;
+  max-height: 40vh;
+}
+
+.big-article > :not(.big-news-art) {
+  flex: none;
+}
+
+.big-article :is(h2, .big-summary) {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.big-article .big-summary {
+  -webkit-line-clamp: 6;
+  font-size: 1.1rem;
+  line-height: 1.5;
+}
+
+/* In large text there is less of it, and the way to the article stays in sight */
+@container (max-height: 40rem) {
+  .big-article h2 {
+    -webkit-line-clamp: 2;
+  }
+
+  .big-article .big-summary {
+    -webkit-line-clamp: 4;
+  }
+}
+
+@container (max-height: 34rem) {
+  .big-article .big-summary {
+    -webkit-line-clamp: 2;
+  }
+
+  .big-article .big-news-art {
+    min-height: 0;
+  }
+}
+
+@container (max-height: 28rem) {
+  .big-dialog.big-article {
+    gap: 0.8rem;
+  }
+
+  .big-article .big-news-art {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------ statistics */
+
+.big-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1.4rem 3rem;
+  padding: min(1rem, 2vh) 0 min(2.6rem, 5vh);
+}
+
+.big-numbers dt {
+  font-size: 1.05rem;
+  color: var(--text-muted);
+}
+
+.big-numbers dd {
+  font-size: min(3.2rem, 7vh);
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-part + .big-part {
+  margin-top: 3.2rem;
+}
+
+.big-part h2 {
+  margin-bottom: 1.4rem;
+  font-size: 1.35rem;
+}
+
+.big-part :is(.big-cell, .big-panel) {
+  /* What is selected brings its title into view with it */
+  scroll-margin: 5rem 0 3.4rem;
+}
+
+.big-weeks {
+  position: relative;
+  display: flex;
+  height: clamp(8rem, 62vh - 17rem, 20rem);
+  /* Room for the hours over the highest column, for the scale beside and for the weeks under */
+  margin: 2.6rem 0 2.4rem 5rem;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.big-scale {
+  position: absolute;
+  left: -5rem;
+  right: 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.92rem;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+.big-week {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+/* What it says on itself is how one sees where the focus is */
+.big .big-week:focus {
+  outline: none !important;
+}
+
+.big-week i {
+  width: min(2.2rem, 60%);
+  min-height: 2px;
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in srgb, var(--accent-color) 58%, var(--bg-primary));
+  transition: background-color var(--motion-fast) ease;
+}
+
+.big-week:is(:focus, :hover) i {
+  background: var(--accent-color);
+}
+
+.big-week strong {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  margin-bottom: 0.5rem;
+  padding: 0.1rem 0.7rem;
+  border-radius: var(--radius-chip);
+  background: var(--bg-elevated);
+  font-size: 1.15rem;
+  white-space: nowrap;
+  visibility: hidden;
+  transform: translateX(-50%);
+}
+
+.big-week:is(:focus, :hover) strong {
+  visibility: visible;
+}
+
+/* One at a time: the mouse passing by takes the place of the focus */
+.big-weeks:has(.big-week:hover) .big-week:not(:hover) strong {
+  visibility: hidden;
+}
+
+.big-week span {
+  position: absolute;
+  top: calc(100% + 0.6rem);
+  font-size: 0.95rem;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.big-week:is(:focus, :hover) span {
+  color: var(--text-primary);
+}
+
+/* In large text the dates would touch: one every three, up to this week's */
+@container (max-width: 60rem) {
+  .big-week:not(:nth-last-child(3n + 1), :focus) span {
+    display: none;
+  }
+}
+
+.big-podium {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: min(2.1rem, 4.4vh);
+}
+
+.big-podium li {
+  text-align: center;
+}
+
+.big-podium .big-cell {
+  width: 100%;
+  margin-bottom: 0.8rem;
+}
+
+.big-podium strong {
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 44rem) {
+  .big-podium {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.big-ranking {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.big-ranking > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+}
+
+.big-ranking dd:not(.big-bar) {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-ranking .big-bar {
+  flex: none;
+  min-width: 2px;
+  height: 0.5rem;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent-color);
+}
+
 /* ---------------------------------------------------------------- footer */
 
 .big-footer {
@@ -726,10 +1398,24 @@
   display: flex;
   /* A second line only where one is not enough: long words, in large text */
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
-  gap: 0.5rem 1.6rem;
+  gap: 0.5rem min(1.6rem, 1.8vw);
   min-height: 1.8rem;
   padding: 1rem var(--big-x) 0;
+  color: var(--text-muted);
+}
+
+.big-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem min(1.6rem, 1.8vw);
+  margin: -0.35rem -0.9rem;
+  padding: 0.35rem 0.9rem;
+  border-radius: 1.4rem;
+  background: var(--big-glass);
   color: var(--text-secondary);
 }
 
@@ -744,6 +1430,20 @@
   color: var(--text-primary);
 }
 
+.big-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--text-secondary);
+}
+
+.big-footer .big-next {
+  margin: -0.35rem auto -0.35rem -0.9rem;
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  background: var(--big-glass);
+}
+
 .big-glyph {
   display: inline-flex;
   align-items: center;
@@ -751,10 +1451,9 @@
   min-width: 1.65rem;
   height: 1.65rem;
   padding: 0 0.45rem;
-  border: 1px solid var(--border-strong);
   border-radius: 0.4rem;
-  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
-  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 13%, transparent);
+  color: var(--text-secondary);
   font-family: var(--font-sans);
   font-size: 0.88rem;
   font-weight: 700;
@@ -785,27 +1484,205 @@
   animation: big-fade-in var(--motion-base) ease-out both;
 }
 
+/* The covers of the page that will show the results are still there, behind; its words are not */
+.big-search {
+  background: color-mix(in srgb, var(--bg-primary) 93%, transparent);
+}
+
+.big:has(.big-search) :is(.big-top, .big-head, .big-title, .big-facts, .big-shelf h2, .big-page > .big-footer) {
+  opacity: 0;
+}
+
 .big-sheet-body {
-  position: relative;
-  flex: 1;
-  min-height: 0;
+  position: absolute;
+  z-index: 0;
+  inset: 0;
   overflow-y: auto;
+  padding-bottom: var(--under);
+  /* Above, room for the ring of the focus */
+  scroll-padding: 1.2rem 0 var(--under);
   scrollbar-width: none;
 }
 
 .big-sheet {
+  container-type: size;
   padding-top: 0;
 }
 
-/* The picture scrolls away with the page: the text below never runs over it */
+/* The picture scrolls away with the page, into whatever the theme has behind */
+.big-sheet .big-hero {
+  /* Of the part that scrolls, not of the screen: with less under it there is nothing to scroll to */
+  height: 100%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 78%, transparent);
+  mask-image: linear-gradient(to bottom, #000 78%, transparent);
+}
+
+/* The first screen is the game alone: its name at the top, what can be done at the bottom */
 .big-sheet .big-stage {
-  min-height: 62vh;
-  padding-top: var(--big-y);
+  /* Behind the bar at the bottom too: what comes after it is not to be seen under the hints */
+  min-height: calc(100% + var(--under));
+  justify-content: flex-start;
+  gap: min(1.3rem, 3vh);
+  padding: min(4rem, 9vh) var(--big-x) calc(var(--under) + 0.6rem);
 }
 
 .big-sheet .big-title[data-logo] {
-  flex: 0 1 11.5rem;
+  /* 19vh, and less in large text: Play and the figures must stay in sight */
+  flex: 0 0 clamp(9vh, 33vh - 6.7rem, 19vh);
   width: 27rem;
+}
+
+/* The game that is open: its picture, its name, and what can be done, low on the left */
+.big-now .big-stage {
+  min-height: 0;
+  justify-content: flex-end;
+  gap: min(1.5rem, 3vh);
+  padding: min(4rem, 9vh) var(--big-x) min(2.4rem, 5vh);
+}
+
+.big-now .big-hero {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* The words are all in one corner: that is darkened more, and most of the picture hardly at all */
+.big-now .big-hero::after {
+  background:
+    radial-gradient(
+      ellipse 74% 96% at 0 100%,
+      color-mix(in srgb, var(--bg-primary) 86%, transparent),
+      color-mix(in srgb, var(--bg-primary) 80%, transparent) 64%,
+      color-mix(in srgb, var(--bg-primary) 40%, transparent) 82%,
+      transparent
+    ),
+    linear-gradient(to top, color-mix(in srgb, var(--bg-primary) 62%, transparent), transparent 34%);
+}
+
+.big-now-label,
+.big-now-note {
+  text-shadow: 0 0 0.5rem color-mix(in srgb, var(--bg-primary) 70%, transparent);
+}
+
+.big-now-label {
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.big-now-note {
+  /* Where the picture is darkened for the words */
+  max-width: min(34rem, 42vw);
+  color: var(--text-primary);
+}
+
+.big-now-note:empty {
+  display: none;
+}
+
+.big-now-note svg {
+  margin-right: 0.6rem;
+  vertical-align: -0.2em;
+  animation: big-turn 1s linear infinite;
+}
+
+.big-now .big-button[aria-disabled="true"] {
+  color: var(--text-muted);
+}
+
+.big-lead {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  max-width: 42rem;
+  margin-top: auto;
+}
+
+.big-lead .big-about {
+  color: color-mix(in srgb, var(--text-primary) 90%, transparent);
+}
+
+.big-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.2rem 2.8rem;
+  margin-top: 0.7rem;
+  padding: 1.2rem 1.6rem;
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--bg-surface) 76%, transparent);
+}
+
+.big-icon {
+  position: relative;
+  padding: 0.45rem 0.95rem;
+}
+
+.big-tip {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 0.7rem);
+  left: 50%;
+  padding: 0.25rem 0.8rem;
+  border-radius: var(--radius-chip);
+  background: var(--bg-elevated);
+  font-size: 0.95rem;
+  white-space: nowrap;
+  visibility: hidden;
+  transform: translateX(-50%);
+}
+
+.big-icon:is(:focus, :hover) .big-tip {
+  visibility: visible;
+}
+
+.big-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem 2.6rem;
+}
+
+.big-figures dt {
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}
+
+.big-figures dd {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-sheet .big-stage > .big-next {
+  align-self: flex-start;
+  margin-top: 0.3rem;
+}
+
+/* In large text the first screen keeps what counts: what the game is, Play and the figures */
+@container (max-height: 32rem) {
+  .big-sheet .big-stage {
+    gap: 0.7rem;
+    padding-top: min(4rem, 6vh);
+  }
+
+  .big-lead .big-genres {
+    display: none;
+  }
+
+  .big-band {
+    gap: 0.8rem 1.6rem;
+    margin-top: 0;
+    padding: 0.9rem 1.2rem;
+  }
+
+  .big-figures {
+    gap: 0.4rem 1.5rem;
+  }
+}
+
+/* It has been followed: what it names is right under it */
+.big-sheet:has(.big-section :focus) .big-stage > .big-next {
+  visibility: hidden;
 }
 
 .big-note {
@@ -819,7 +1696,7 @@
   align-items: flex-start;
   gap: 1rem;
   max-width: 62rem;
-  padding: 0.6rem var(--big-x) 1.8rem;
+  padding: 2rem var(--big-x) 1.8rem;
 }
 
 .big-section h2 {
@@ -929,26 +1806,357 @@
   flex: none;
 }
 
+/* The two worth pointing out, side by side over the others */
+.big-highlights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr));
+  gap: 0.9rem;
+  width: 100%;
+  margin-bottom: 0.4rem;
+}
+
+.big-achievement[data-highlight] {
+  padding: 1rem 1.2rem;
+  border-radius: var(--radius-panel);
+}
+
+.big-achievement em {
+  font-size: 0.95rem;
+  font-style: normal;
+  color: var(--text-secondary);
+}
+
+/* What the plugins say of a game, and the rankings of the Statistics: a few facts for each */
+.big-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(26rem, 100%), 1fr));
+  align-items: stretch;
+  gap: 1.4rem;
+}
+
+.big-section.big-panels {
+  max-width: none;
+}
+
+/* A list has titles, which are long, and not figures */
+.big-panel:has(.big-panel-list) {
+  grid-column: 1 / -1;
+}
+
+.big-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  min-width: 0;
+  padding: 1.5rem 1.7rem 1.7rem;
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.big-panel h3 {
+  font-size: 1.25rem;
+}
+
+.big-panel h3 small {
+  margin-left: 0.8rem;
+  font-family: var(--font-sans);
+  font-size: 0.92rem;
+  font-weight: 400;
+}
+
+.big-panel h4 {
+  font-size: 1.05rem;
+}
+
+.big-panel :is(p, h4, small) {
+  color: var(--text-secondary);
+}
+
+.big-figures .big-hint,
+.big-numbers .big-hint {
+  font-size: 0.92rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.big-gauge {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.big-gauge p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.2rem 1rem;
+}
+
+.big-gauge strong {
+  font-size: 1.25rem;
+  color: var(--text-primary);
+}
+
+.big-panel-notice {
+  display: flex;
+  gap: 0.7rem;
+}
+
+.big-panel-notice svg {
+  flex: none;
+  margin-top: 0.15em;
+  color: var(--accent-color);
+}
+
+.big-panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.big-panel-list li > * {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  /* The words line up with the title of the panel, and the button has room round them */
+  width: calc(100% + 1.6rem);
+  margin: 0 -0.8rem;
+  padding: 0.5rem 0.8rem;
+  border-radius: var(--radius-control);
+  text-align: left;
+}
+
+/* With the title of the panel, coming from below */
+.big-panel-list button {
+  scroll-margin-top: 5.5rem;
+}
+
+.big-panel-list small {
+  display: block;
+  font-size: 0.92rem;
+}
+
+.big-panel-list svg {
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  color: var(--text-muted);
+}
+
+.big-silent {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8rem 1.4rem;
+}
+
+/* -------------------------------------------------------------- proposals */
+
+/* Over the page like the search: its picture is the one of the card that is face up */
+.big-proposals {
+  position: absolute;
+  inset: 0;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  padding: var(--big-y) 0 calc(var(--big-y) * 0.7);
+  background: var(--app-background);
+  background-color: var(--bg-primary);
+  animation: big-fade-in var(--motion-base) ease-out both;
+}
+
+.big-proposals h1 {
+  position: relative;
+  z-index: 1;
+  padding: min(1.6rem, 3vh) var(--big-x) 0;
+  font-size: min(2.6rem, 5.6vh);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.big-proposals h1,
+.big-hand p {
+  text-shadow:
+    0 0 0.25rem var(--bg-primary),
+    0 0 0.6rem var(--bg-primary),
+    0 0 1.1rem var(--bg-primary);
+}
+
+/* Its own veil: here what is written is over and under the cards, not at the left */
+.big-proposals .big-hero::after {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg-primary) 82%, transparent) 18%,
+    color-mix(in srgb, var(--bg-primary) 48%, transparent) 38%,
+    color-mix(in srgb, var(--bg-primary) 48%, transparent) 50%,
+    color-mix(in srgb, var(--bg-primary) 84%, transparent) 66%
+  );
+}
+
+/* There are words, or more than a row of cards: nowhere is the picture alone */
+.big-proposals:has(.big-words, .big-hand li:nth-child(5)) .big-hero::after {
+  background: color-mix(in srgb, var(--bg-primary) 84%, transparent);
+}
+
+.big-table {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  gap: min(1.6rem, 3vh);
+  padding: 1rem var(--big-x);
+  overflow-y: auto;
+  scrollbar-width: none;
+  transition: opacity var(--motion-base) ease;
+}
+
+.big-table::-webkit-scrollbar {
+  display: none;
+}
+
+/* Other cards are being chosen: these are on their way out */
+.big-table[data-asking] {
+  opacity: 0.4;
+}
+
+.big-words {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  width: min(46rem, 100%);
+  margin: 0 auto;
+}
+
+.big-hand {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: safe center;
+  gap: 2rem min(4.4rem, 5cqi);
+}
+
+.big-hand li {
+  --card: clamp(20vh, 48vh - 7rem, 33vh);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: min(1.5rem, 3vh);
+  width: var(--card);
+  animation: big-rise var(--motion-slow) var(--motion-ease) both;
+}
+
+.big-hand li:nth-child(2) {
+  animation-delay: 70ms;
+}
+
+.big-hand li:nth-child(n + 3) {
+  animation-delay: 140ms;
+}
+
+/* Many: as large as the covers of the Library */
+.big-hand:has(li:nth-child(5)) li {
+  --card: min(12rem, 25vh);
+}
+
+.big-hand p {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  /* As tall face down as face up, so that nothing moves when a card is turned */
+  min-height: 4.6rem;
+  text-align: center;
+}
+
+.big-hand p strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 1.2rem;
+  line-height: 1.25;
+}
+
+.big-hand p span {
+  color: color-mix(in srgb, var(--text-primary) 88%, transparent);
+}
+
+.big-turning {
+  display: block;
+  width: 100%;
+  border-radius: var(--card-radius);
+  perspective: 90rem;
+  transition: transform var(--motion-base) var(--motion-ease);
+}
+
+.big-turning:focus {
+  transform: scale(1.05);
+}
+
+.big-faces {
+  position: relative;
+  display: block;
+  transform-style: preserve-3d;
+  transition: transform 520ms var(--motion-ease);
+}
+
+.big-faces > .big-cover {
+  backface-visibility: hidden;
+}
+
+.big-faces > .big-back {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0.14rem solid color-mix(in srgb, var(--accent-color) 60%, transparent);
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--accent-color) 26%, transparent), transparent 62%),
+    var(--bg-elevated);
+  color: var(--accent-color);
+  font-size: min(6rem, 14vh);
+  font-weight: 700;
+  transform: rotateY(180deg);
+}
+
+.big-turning[data-covered] .big-faces {
+  transform: rotateY(180deg);
+}
+
 .big-search-body {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: 3rem;
-  padding: 1rem var(--big-x) 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: min(2rem, 4vh);
+  width: min(50rem, 100% - 2 * var(--big-x));
+  margin: 0 auto;
 }
 
+/* The words being typed: large and on one line, with nothing round them but the line */
 .big-query {
   display: flex;
   align-items: center;
-  gap: 0.8rem;
-  min-height: 3.6rem;
-  margin-bottom: 1.4rem;
-  padding: 0.6rem 1.2rem;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-panel);
-  background: var(--bg-surface);
-  font-size: 1.5rem;
+  gap: 1.1rem;
+  min-height: min(4.4rem, 10vh);
+  padding: 0 0.4rem;
+  border-bottom: 0.12rem solid var(--border-strong, var(--border-subtle));
+  font-size: min(2.1rem, 5.4vh);
+}
+
+.big-query svg {
+  flex: none;
+  width: 0.9em !important;
+  height: 0.9em !important;
+  color: var(--text-muted);
 }
 
 .big-query span {
@@ -971,18 +2179,25 @@
 }
 
 .big-query [data-empty] {
-  font-size: 1.15rem;
-  color: var(--text-faint);
+  font-size: 0.72em;
+  color: var(--text-muted);
+}
+
+.big-query small {
+  flex: none;
+  margin-left: auto;
+  font-size: min(1.15rem, 3vh);
+  color: var(--text-secondary);
 }
 
 .big-keyboard {
   display: grid;
-  gap: 0.55rem;
+  gap: min(0.7rem, 1.3vh);
 }
 
 .big-keyboard > div {
   display: flex;
-  gap: 0.55rem;
+  gap: min(0.7rem, 1.3vh);
 }
 
 .big-keyboard button {
@@ -990,15 +2205,24 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 0.7rem;
   min-width: 0;
-  height: 3.3rem;
+  height: min(3.6rem, 8.4vh);
   border-radius: var(--radius-control);
   background: var(--bg-elevated);
-  font-size: 1.3rem;
+  font-size: min(1.4rem, 3.6vh);
 }
 
 .big-keyboard button[data-wide] {
   flex: 4;
+}
+
+.big-keyboard button[data-search] {
+  flex: 3;
+  background: var(--accent-color);
+  color: var(--accent-contrast);
+  font-size: min(1.2rem, 3.2vh);
+  font-weight: 600;
 }
 
 .big-keyboard button:active {
@@ -1006,66 +2230,12 @@
   color: var(--accent-contrast);
 }
 
-.big-results {
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  padding: 0.4rem;
-  scrollbar-width: none;
-}
-
-.big-results::-webkit-scrollbar {
-  display: none;
-}
-
-.big-result {
-  display: flex;
-  align-items: center;
-  gap: 1.1rem;
-  flex: none;
-  padding: 0.55rem 0.8rem;
-  border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--bg-surface) 85%, transparent);
-  text-align: left;
-}
-
-.big-result .big-cover {
-  flex: none;
-  width: 3.1rem;
-  border-radius: var(--radius-chip);
-  box-shadow: none;
-}
-
-.big-result .big-cover-blank {
-  padding: 0.2rem;
-  font-size: 0.5rem;
-}
-
-.big-result > span:last-child {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.big-result strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 1.12rem;
-}
-
-.big-result small {
-  color: var(--text-muted);
-  font-size: 0.92rem;
-}
-
 /* --------------------------------------------------------------- dialogs */
 
 .big-veil {
   position: absolute;
   inset: 0;
+  container-type: size;
   display: flex;
   background: rgb(0 0 0 / 0.66);
   animation: big-fade-in var(--motion-fast) ease-out both;
@@ -1169,6 +2339,14 @@
   padding: 0 0.9rem 0.8rem;
 }
 
+.big-menu hr {
+  flex: none;
+  height: 1px;
+  margin: 0.5rem 0.9rem;
+  border: 0;
+  background: var(--border-subtle);
+}
+
 .big-menu-item[aria-disabled="true"] {
   color: var(--text-faint);
 }
@@ -1192,6 +2370,42 @@
 .big-menu-item small {
   font-size: 0.9rem;
   color: var(--text-muted);
+}
+
+/* As wide with "5%" as with "100%": the line does not move under the thumb */
+.big-level + em {
+  min-width: 3.4rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.big-level {
+  position: relative;
+  flex: 0 1 9rem;
+  min-width: 3rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--border-strong);
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* What the mouse can take hold of is taller than what is seen */
+.big-level::before {
+  content: "";
+  position: absolute;
+  inset: -0.8rem 0;
+}
+
+.big-level > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-color);
+}
+
+.big-level[data-muted] > i {
+  background: var(--text-faint);
 }
 
 .big-switch {
@@ -1273,8 +2487,6 @@
 
 .big-saver .big-hero {
   height: 100%;
-  -webkit-mask-image: none;
-  mask-image: none;
   animation: big-drift 80s ease-in-out infinite alternate;
 }
 
@@ -1331,6 +2543,13 @@
   from {
     opacity: 0;
     transform: translateY(var(--motion-distance));
+  }
+}
+
+@keyframes big-from-row {
+  from {
+    opacity: 0;
+    transform: translateY(var(--from));
   }
 }
 

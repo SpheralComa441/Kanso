@@ -10,6 +10,8 @@ import type {
   AutoBackupConfig,
   BigPictureArt,
   BigPictureConfig,
+  PcStatus,
+  PcVolume,
   PowerAction,
   AutoBackupEntry,
   BackupImportReport,
@@ -405,7 +407,12 @@ export function withExportDefaults(raw: unknown): ExportDefaultsConfig {
   };
 }
 
-export const DEFAULT_BIG_PICTURE: BigPictureConfig = { startIn: false, sounds: true, screensaverMinutes: 5 };
+export const DEFAULT_BIG_PICTURE: BigPictureConfig = {
+  startIn: false,
+  sounds: true,
+  screensaverMinutes: 5,
+  compactLibrary: false,
+};
 
 function withBigPicture(raw: unknown): BigPictureConfig {
   const cfg = (raw && typeof raw === "object" ? raw : {}) as Partial<BigPictureConfig>;
@@ -413,6 +420,7 @@ function withBigPicture(raw: unknown): BigPictureConfig {
     startIn: cfg.startIn === true,
     sounds: cfg.sounds !== false,
     screensaverMinutes: clampInt(cfg.screensaverMinutes, 0, 60, DEFAULT_BIG_PICTURE.screensaverMinutes),
+    compactLibrary: cfg.compactLibrary === true,
   };
 }
 
@@ -2396,6 +2404,42 @@ export async function getPowerActions(): Promise<PowerAction[]> {
 /** Puts the PC to sleep, restarts it or shuts it down, once the user has said yes. */
 export async function runPowerAction(action: PowerAction): Promise<void> {
   if (isTauri()) await invoke("run_power_action", { action });
+}
+
+/** The preview has a volume of its own, which nobody hears. */
+let previewVolume: PcVolume = { percent: 45, muted: false };
+
+/** How loud the PC is and how it is connected. */
+export async function getPcStatus(): Promise<PcStatus> {
+  if (isTauri()) return invoke<PcStatus>("pc_status");
+  return { volume: previewVolume, network: "wired" };
+}
+
+/** Sets the volume of the PC; resolves to what it became. */
+export async function setPcVolume({ percent, muted }: PcVolume): Promise<PcVolume> {
+  if (isTauri()) return invoke<PcVolume>("set_pc_volume", { percent, muted });
+  previewVolume = { percent, muted };
+  return previewVolume;
+}
+
+/** Whether a game has a window to go back to at this moment: the lists of what is running are behind. */
+export async function isGameOpen(gameId: string): Promise<boolean> {
+  if (isTauri()) return invoke<boolean>("is_game_open", { gameId });
+  return false;
+}
+
+/** Puts a game that is open back in front of Kanso. */
+export async function returnToGame(gameId: string): Promise<void> {
+  if (isTauri()) await invoke("return_to_game", { gameId });
+}
+
+/**
+ * Asks a game to close and resolves to whether it did: it may have a question of its own, or not
+ * listen. `byForce` ends it without asking, and what was not saved is lost.
+ */
+export async function closeGame(gameId: string, byForce: boolean): Promise<boolean> {
+  if (isTauri()) return invoke<boolean>("close_game", { gameId, byForce });
+  return true;
 }
 
 /**

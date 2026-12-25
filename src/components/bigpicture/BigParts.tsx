@@ -1,13 +1,33 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Check, Copy, Play } from "lucide-react";
-import { useI18n } from "../../i18n";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  BatteryCharging,
+  BatteryFull,
+  BatteryLow,
+  BatteryMedium,
+  Check,
+  ChevronDown,
+  Copy,
+  EthernetPort,
+  Gamepad2,
+  Globe,
+  Play,
+  Search,
+  TriangleAlert,
+  Volume1,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+import { useI18n, type MessageKey } from "../../i18n";
 import type { BigCommand } from "../../lib/bigPicture";
 import { PAD_LABELS, type PadButton } from "../../lib/gamepad";
 import { useBrokenCovers } from "../../lib/useBrokenCovers";
-import type { DetectedGame } from "../../types/game";
+import type { DetectedGame, PcNetwork, PcVolume } from "../../types/game";
 import { Cover } from "../Cover";
 import { coverOf, useBigPicture, useFacts, type ConfirmSpec, type PickerSpec } from "./bigContext";
 import { BigLayer, LAYER, useBigCommands, useBigInput } from "./bigInput";
+import { usePcStatus } from "./pcStatus";
 
 /* ------------------------------------------------------------ backgrounds */
 
@@ -24,10 +44,10 @@ interface HeroPicture {
 
 /**
  * The wide picture of a game, faded into the theme's background. Without one its cover fills
- * the place, blurred. There are never more than two in the page: the one leaving and the one
+ * the place, blurred, and so does `picture` where there is no game. There are never more than two in the page: the one leaving and the one
  * arriving, which is shown once it is ready to be drawn.
  */
-export function BigHero({ game }: { game: DetectedGame | null }) {
+export function BigHero({ game, picture = null }: { game: DetectedGame | null; picture?: string | null }) {
   const { artOf, wantArt, still } = useBigPicture();
   const { usableCover, markBroken } = useBrokenCovers();
   const [pictures, setPictures] = useState<HeroPicture[]>([]);
@@ -35,7 +55,7 @@ export function BigHero({ game }: { game: DetectedGame | null }) {
   const gameId = game?.id ?? null;
   const art = gameId ? artOf(gameId) : null;
   const hero = usableCover(art?.hero ?? null);
-  const cover = game ? usableCover(coverOf(game)) : null;
+  const cover = usableCover(game ? coverOf(game) : picture);
   const url = hero ?? cover;
   const isCover = hero === null;
 
@@ -106,14 +126,15 @@ export function BigTitle({ game }: { game: DetectedGame }) {
   );
 }
 
-export function BigFacts({ game }: { game: DetectedGame }) {
+/** `brief`: only what the game is and how it stands, where its figures are told elsewhere. */
+export function BigFacts({ game, brief }: { game: DetectedGame; brief?: boolean }) {
   const { t } = useI18n();
   const { isRunning } = useBigPicture();
   const factsOf = useFacts();
   return (
     <p className="big-facts">
       {isRunning(game.id) && <span className="big-chip">{t("detail.running")}</span>}
-      {factsOf(game).map((fact) => (
+      {factsOf(game, brief).map((fact) => (
         <span key={fact}>{fact}</span>
       ))}
     </p>
@@ -136,19 +157,64 @@ export function BigCover({ game }: { game: DetectedGame }) {
 }
 
 /** A choice over a list: what it is about, for who cannot see it, and what is chosen. */
-export function BigFilter({ icon, label, value, isSet, onClick }: {
+export function BigFilter({ icon, label, value, text, isSet, onClick }: {
   icon: ReactNode;
   label: string;
   value: string;
+  /** What is written on it, when it is not `value`. */
+  text?: string;
   isSet: boolean;
   onClick: () => void;
 }) {
   return (
     <button type="button" className="big-filter" data-set={isSet ? "" : undefined} aria-label={`${label}: ${value}`} onClick={onClick}>
       {icon}
-      <span>{value}</span>
+      <span>{text ?? value}</span>
     </button>
   );
+}
+
+/* ------------------------------------------------------------------- lists */
+
+/**
+ * A list as tall as the screen: it goes on behind what is written over and under it on the page.
+ * How much room that takes is measured, since it depends on the language and on the size of the
+ * text: `--over` and `--under` keep the first and the last row, and whatever is selected, clear.
+ */
+export function BigScroll({ className, children }: { className: string; children: ReactNode }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** What is left free between the two. */
+  const clearRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    const clear = clearRef.current;
+    if (!scroll || !clear) return;
+    const measure = () => {
+      const all = scroll.getBoundingClientRect();
+      const free = clear.getBoundingClientRect();
+      scroll.style.setProperty("--over", `${Math.max(0, free.top - all.top)}px`);
+      scroll.style.setProperty("--under", `${Math.max(0, all.bottom - free.bottom)}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroll);
+    observer.observe(clear);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <>
+      <div ref={scrollRef} className={`${className} scroll-area`}>
+        {children}
+      </div>
+      <div ref={clearRef} className="big-clear" />
+    </>
+  );
+}
+
+/** What `BigScroll` keeps clear at the top and at the bottom of a list, in pixels. */
+export function clearOf(scroller: HTMLElement): { over: number; under: number } {
+  const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(scroller);
+  return { over: parseFloat(scrollPaddingTop) || 0, under: parseFloat(scrollPaddingBottom) || 0 };
 }
 
 /* ------------------------------------------------------------------ footer */
@@ -172,6 +238,8 @@ export interface Hint {
   label: string;
   /** Other keys of the keyboard than the usual ones; empty when the keyboard has none. */
   keys?: string;
+  /** There is something to see to there. */
+  isWarning?: boolean;
 }
 
 /** The sign of a button on the controller in use, or the key that does the same. */
@@ -191,26 +259,47 @@ export function BigGlyph({ name, keys }: { name: HintName; keys?: string }) {
   );
 }
 
-/** What the buttons do here. Each can be clicked too. */
-export function BigFooter({ hints }: { hints: readonly Hint[] }) {
+/** What is further down, out of sight: the name of it, which can be clicked. */
+export function BigNext({ label }: { label: string }) {
+  const { perform } = useBigInput();
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      className="big-next"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => perform({ type: "move", direction: "down", repeat: false })}
+    >
+      <ChevronDown aria-hidden="true" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+/** What the buttons do here, each of which can be clicked too, and what is further down. */
+export function BigFooter({ hints, next }: { hints: readonly Hint[]; next?: string }) {
   const { device, perform } = useBigInput();
   return (
     <footer className="big-footer">
-      {hints
-        .filter((hint) => device !== "keyboard" || hint.keys !== "")
-        .map((hint) => (
-          <button
-            key={hint.name}
-            type="button"
-            tabIndex={-1}
-            // The click must find the focus where it was
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => perform(HINTS[hint.name].command)}
-          >
-            <BigGlyph name={hint.name} keys={hint.keys} />
-            <span>{hint.label}</span>
-          </button>
-        ))}
+      {next && <BigNext label={next} />}
+      <div className="big-hints">
+        {hints
+          .filter((hint) => device !== "keyboard" || hint.keys !== "")
+          .map((hint) => (
+            <button
+              key={hint.name}
+              type="button"
+              tabIndex={-1}
+              // The click must find the focus where it was
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => perform(HINTS[hint.name].command)}
+            >
+              <BigGlyph name={hint.name} keys={hint.keys} />
+              <span>{hint.label}</span>
+              {hint.isWarning && <TriangleAlert aria-hidden="true" className="big-failed" />}
+            </button>
+          ))}
+      </div>
     </footer>
   );
 }
@@ -270,7 +359,28 @@ export function useClock(): string {
   return new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }).format(now);
 }
 
-export function BigStatus() {
+/** The loudspeaker, with fewer waves the lower the volume is. */
+export function VolumeIcon({ volume: { percent, muted } }: { volume: PcVolume }) {
+  const Icon = muted || percent === 0 ? VolumeX : percent < 50 ? Volume1 : Volume2;
+  return <Icon aria-hidden="true" />;
+}
+
+const NETWORKS: Record<PcNetwork, { icon: typeof Wifi; label: MessageKey }> = {
+  wired: { icon: EthernetPort, label: "big.wired" },
+  wireless: { icon: Wifi, label: "big.wireless" },
+  other: { icon: Globe, label: "big.connected" },
+  offline: { icon: WifiOff, label: "big.offline" },
+};
+
+/**
+ * What stays at the top of every page: the search, with the words the page is searched for, the
+ * volume, the network, the battery where there is one, the time. A sign each: what needs a word
+ * is only that there is no network, since the Store and the news stay empty for that.
+ */
+export function BigStatus({ search, onVolume }: { search: string; onVolume: () => void }) {
+  const { t } = useI18n();
+  const { perform } = useBigInput();
+  const { volume, network } = usePcStatus();
   const battery = useBattery();
   const clock = useClock();
   const Icon = battery?.charging
@@ -282,6 +392,28 @@ export function BigStatus() {
         : BatteryLow;
   return (
     <div className="big-status">
+      <button
+        type="button"
+        aria-label={search ? `${t("common.search")}: ${search}` : t("common.search")}
+        data-set={search ? "" : undefined}
+        // With the mouse the focus stays on what was selected
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => perform({ type: "search" })}
+      >
+        <Search aria-hidden="true" />
+        {search && <span>{search}</span>}
+      </button>
+      {volume && (
+        <button
+          type="button"
+          aria-label={`${t("big.volume")}: ${volume.muted ? t("big.muted") : `${volume.percent}%`}`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onVolume}
+        >
+          <VolumeIcon volume={volume} />
+        </button>
+      )}
+      {network && <NetworkSign network={network} />}
       {battery && (
         <span>
           <Icon aria-hidden="true" />
@@ -290,6 +422,17 @@ export function BigStatus() {
       )}
       <time>{clock}</time>
     </div>
+  );
+}
+
+function NetworkSign({ network }: { network: PcNetwork }) {
+  const { t } = useI18n();
+  const { icon: Icon, label } = NETWORKS[network];
+  return (
+    <span className="big-network" data-offline={network === "offline" ? "" : undefined} title={t(label)}>
+      <Icon role="img" aria-label={t(label)} />
+      {network === "offline" && <span aria-hidden="true">{t(label)}</span>}
+    </span>
   );
 }
 
@@ -335,7 +478,7 @@ export function BigPicker({ spec, onClose }: { spec: PickerSpec; onClose: () => 
   );
 }
 
-/** Asks before doing something that cannot be taken back: saying no is the first choice. */
+/** Asks before doing something. Where it cannot be taken back, saying no is the first choice. */
 export function BigConfirm({ spec, onClose }: { spec: ConfirmSpec; onClose: () => void }) {
   const { t } = useI18n();
   useBigCommands(LAYER.confirm, (command) => {
@@ -348,13 +491,16 @@ export function BigConfirm({ spec, onClose }: { spec: ConfirmSpec; onClose: () =
       <div className="big-dialog" data-confirm="">
         <h2>{spec.title}</h2>
         {spec.text && <p>{spec.text}</p>}
-        <div className="big-actions">
-          <button type="button" className="big-button" data-big-first="" onClick={onClose}>
+        {spec.note && <p className="big-note">{spec.note}</p>}
+        <div className="big-actions" data-yes-first={spec.isHarmless ? "" : undefined}>
+          <button type="button" className="big-button" data-big-first={spec.isHarmless ? undefined : ""} onClick={onClose}>
             {t("common.cancel")}
           </button>
           <button
             type="button"
             className="big-button"
+            data-primary={spec.isHarmless ? "" : undefined}
+            data-big-first={spec.isHarmless ? "" : undefined}
             onClick={() => {
               onClose();
               spec.onConfirm();
@@ -368,10 +514,11 @@ export function BigConfirm({ spec, onClose }: { spec: ConfirmSpec; onClose: () =
   );
 }
 
-/** The button that starts a game, or leads to installing it. */
+/** The button that starts a game, or leads to installing it; to the way back, when it is open. */
 export function PlayButton({ game, first }: { game: DetectedGame; first?: boolean }) {
   const { t } = useI18n();
-  const { play } = useBigPicture();
+  const { play, isRunning } = useBigPicture();
+  const isOpen = isRunning(game.id);
   return (
     <button
       type="button"
@@ -381,8 +528,8 @@ export function PlayButton({ game, first }: { game: DetectedGame; first?: boolea
       data-big-first={first ? "" : undefined}
       onClick={() => play(game)}
     >
-      <Play aria-hidden="true" className="fill-current" />
-      <span>{t("big.play")}</span>
+      {isOpen ? <Gamepad2 aria-hidden="true" /> : <Play aria-hidden="true" className="fill-current" />}
+      <span>{t(isOpen ? "big.nowPlaying" : "big.play")}</span>
     </button>
   );
 }

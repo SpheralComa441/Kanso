@@ -1,7 +1,7 @@
 # Big Picture
 
-A full-screen view of Kanso for a controller and a TV: one game at a time fills the screen,
-the others wait in a row below. It wears the theme in use, whichever it is.
+A full-screen view of Kanso for a controller and a TV: one game at a time fills the screen, and
+one row of games is in sight below it. It wears the theme in use, whichever it is.
 
 ## Opening it
 
@@ -34,33 +34,96 @@ the size and place it had.
 | A | Enter, Space | Choose, play |
 | B | Esc | Back |
 | X | F, `Ctrl+K` | Search |
-| Y | I | On Home, details of a game; in the Library, the filters; in the Store, *Like* |
-| ⧉ (View) | R | In the Library and in the Store, the filters |
+| Y | I | On Home, details of a game; in the Library, the filters; on a deal, *Like* |
+| ⧉ (View) | R | In the Library, the filters; in the Store, the tabs of the stores and the filters; in News, topics and sites |
 | LB, RB | Q, E | Page before, page after |
-| LT, RT | Page Up, Page Down | In the Library, another letter; in the Store, another store |
+| LT, RT | Page Up, Page Down | In the Library, another letter; in the Store, another store; in News, a screenful |
 | ☰ | M | Menu |
 
 The buttons are named here as on an Xbox controller. The line at the bottom of the screen shows
 the signs of the controller last used (Xbox, PlayStation or Nintendo), or the keys when it was
-the keyboard. The mouse works too. While searching, the letters typed on a keyboard go to the
-search.
+the keyboard. The mouse works too.
+
+X, or F, opens the search: type on the keyboard on screen (Y is the space, X deletes) or on a real
+one. ☰, Enter or the *Search* key show what is found in the page itself: from Home and the Library
+in the Library, whatever its filters were, from the Store in the Store. The words are at the top,
+beside the clock. X again changes them; B takes them away and goes back to where you were.
 
 From anywhere in a long list, the button of the filters goes to them without moving the list.
-B, down, or the same button again go back to the game that was selected.
+B, down, or the same button again go back to the game that was selected. In the Store they are
+there only meanwhile: the button makes them appear, and going back takes them away.
+
+On Home, down and up go from one row to the next and back; each row keeps the game that was
+selected in it. The line at the bottom says, on the left, which row comes next. Up from the
+first row goes to the pages and to the search and the volume at the top.
+
+At the top right are the search, the volume of the PC, how it is connected (cable, Wi-Fi, or *No
+internet*), the battery where there is one, and the time. In very large text only what fits is
+there. The volume opens the menu on its line: left and right change it by five, A mutes it, and
+the mouse drags it.
 
 ## The pages
 
-- **Home**: the games played last, then the ones in *Up next*, then the favourites.
-- **Library**: every game, with filters by collection, platform and genre, *Installed only* and
-  the order. A game's sheet has the launch profiles, the favourite, the status, the description
-  and the achievements.
-- **Store**: the same discounts as the Store of the desktop view, one store per tab. The page of
-  a deal opens in the browser, which a controller does not reach: it takes a mouse and a keyboard.
+- **Home**: a row at a time: the games played last, the ones in *Up next*, the favourites, the
+  most played and, last, the deals for you: the ones the Store picks by the games you play. A row
+  with nothing in it is not there, nor are the ones switched off for the desktop's Home in
+  *Settings* (the deals go with *For you*); in a small library, one more has the other
+  games. *All games*, at the end of each row of games, opens the Library; after it are the
+  commands of the plugins in use, such as *What should I play tonight?*.
+- **Library**: every game, how many they are, and filters by collection, platform and genre,
+  *Installed only* and the order. A filter shows its name until it is set, then what it is set to;
+  in very large text, its sign alone. *Menu → Big Picture settings → Compact Library*, also in *Settings → General*,
+  makes the covers smaller, with more of them in sight.
+- **A game's sheet**: play or install, the launch profiles, the favourite, the status, *Up next*
+  (when its five places are taken, Kanso asks which game gives up its own), the description and
+  the genres, and one line of figures: play time, last session, achievements and,
+  from each plugin in use that has a short label for the covers, that label (how long the story
+  takes from *HowLongToBeat*, the share of good reviews on Steam from *Review scores*). Below, down
+  goes to the achievements, with the easiest one left and the rarest you have where the store says
+  how many players have each (Steam does), and to the panels of the plugins in use.
+- **Store**: the same discounts as the Store of the desktop view. ⧉ (View), or R, opens the tabs
+  of the stores and, under them, the filters: lowest discount, highest price and order; up and
+  down go from one line to the other. LT and RT change store also while they are closed, and the
+  tabs show for two seconds. *Filters*, in the line at the bottom, has a number when some are set
+  and a warning sign when a store did not answer: *Retry* is beside the filters. The page of a
+  deal opens in the browser, which a controller does not reach: it takes a mouse and a keyboard.
 
-News, Statistics, Emulators, the panels of the plugins, editing a game and the other settings
-are in the desktop view.
+- **News** and **Statistics** are in the menu: B, or another page, leaves them, and B goes back to
+  the page you came from. News has the articles of the sites left on in the desktop's News page:
+  A shows what one is about, and from there it opens in the browser. Statistics has the figures of
+  the library, the hours of the last twelve weeks, a week at a time, the games played most and the
+  hours by genre and by platform.
+
+*What should I play tonight?*, and any other command of a plugin, is at the top of the menu too.
+Its cards lie face down: A turns one, and pressed again plays the game (or opens its sheet, if it is
+not installed); Y turns them all, and on a card already turned opens the sheet; X asks for other
+cards; B closes.
+
+In the Library and in the Store the covers take the whole height of the screen: they go on, dimmed,
+behind the bar at the top, the filters of the Library and the line at the bottom. What is selected stops between
+them, where nothing covers it. *High contrast*, in *Settings*, makes what is behind the words
+almost solid.
+
+Emulators, the links of the plugins, the News sites, editing a game and the other settings are in
+the desktop view.
 
 ## While a game is open
+
+Going to Kanso without closing the game, with `Alt+Tab` for instance, opens **Now playing**:
+
+![Now playing: the picture of the open game fills the screen, with its logo and, below, Back to the game and Close game](screenshots/big-picture-now.webp)
+
+- **Back to the game** puts it in front again.
+- **Close game** asks first, then tells the game to close as the cross of its window does, and
+  waits up to eight seconds: the game can save, or ask something. If it is still open Kanso says so,
+  and only then is there *Force it to close*, which stops the game at once, after another question.
+- **B** stays in Kanso, with the game open behind. *Menu → Now playing*, or *Play* on that game,
+  opens the page again.
+
+Kanso finds the game by its program, as it does to measure the play time: a game whose program it
+does not recognise has no such page. For an emulated game, what is closed is the emulator.
+Windows does not let Kanso close a game that runs as administrator: that one is closed from the
+game.
 
 Kanso stays behind the game, with no animation and no picture on screen, and hardly reads the
 controller. When the game closes it comes back to the front. That works for the games started
@@ -79,11 +142,16 @@ serves for Battlefield 6. They are looked for only while Big Picture is open, fo
 sight, and kept in the folder `art` of Kanso's data; what each request carries is in
 [PRIVACY.md](../PRIVACY.md).
 
-## Power, sounds, screensaver
+## Power, volume, sounds, screensaver
 
 - **Menu → Power** puts the PC to sleep, restarts it or shuts it down, always after a question.
   Kanso asks Windows without closing anything by force: a program with unsaved work can hold the
   shutdown up, as it does from the Start menu. *Sleep* is there only on a PC that has it.
+- **The volume** is the one of the PC, for the speakers or the TV in use at that moment: what
+  Windows shows changes too. Turning it up also takes the mute away.
+- **The network** says only whether there is internet and by which way. The name and the strength
+  of a Wi-Fi are not shown: Windows gives them only to
+  the programs allowed to know where the PC is.
 - **Sounds** accompany moving and choosing. Turn them off in *Menu → Big Picture settings*, or
   in *Settings → General*.
 - **The screensaver** shows the pictures of the games on Home and the time after five minutes
