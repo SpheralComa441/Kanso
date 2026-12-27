@@ -1979,7 +1979,7 @@ export async function fetchSteamDeals(appids: string[], country: string): Promis
   return invoke<Deal[]>("fetch_steam_deals", { appids, country });
 }
 
-/** Opens a deal's store page in the default browser. */
+/** Opens a deal's page in the store's own app when it is installed, else in the default browser. */
 export async function openStorePage(url: string): Promise<void> {
   if (isTauri()) {
     await invoke<void>("open_store_page", { url });

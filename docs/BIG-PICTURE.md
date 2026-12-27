@@ -86,7 +86,8 @@ the mouse drags it.
   down go from one line to the other. LT and RT change store also while they are closed, and the
   tabs show for two seconds. *Filters*, in the line at the bottom, has a number when some are set
   and a warning sign when a store did not answer: *Retry* is beside the filters. The page of a
-  deal opens in the browser, which a controller does not reach: it takes a mouse and a keyboard.
+  deal opens in the store's app when it is installed (Steam, Epic Games Launcher, GOG Galaxy,
+  Microsoft Store) and in the browser otherwise: either way it takes a mouse and a keyboard.
 
 - **News** and **Statistics** are in the menu: B, or another page, leaves them, and B goes back to
   the page you came from. News has the articles of the sites left on in the desktop's News page:

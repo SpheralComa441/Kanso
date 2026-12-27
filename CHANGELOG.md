@@ -2,6 +2,10 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## Unreleased
+
+- **Store: a deal opens in the store's app.** With Steam, the Epic Games Launcher, GOG Galaxy or the Microsoft Store installed, a deal of theirs opens on the game's page inside the app; without the app, and for the other shops, it opens in the browser as before. It is so on the Store page, on Home and in Big Picture.
+
 ## 0.7.0
 
 - **Big Picture: more room.** On Home the picture of the selected game fills the whole screen, its logo is at the top and the covers, larger, at the bottom, with nothing in between; *Play* and *Details* are no longer buttons, since the line at the bottom already says which button does what. The Library shows six larger covers in a line instead of eight, and only the selected one has its title below; its filters are on one line beside the number of games, which takes the place of the heading. *Compact Library*, in *Menu → Big Picture settings* and in *Settings → General*, makes the covers smaller and shows more of them.

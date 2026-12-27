@@ -1108,6 +1108,7 @@ export const en: Dictionary = {
   "big.hintStore": "Change store",
   "big.openIn": "Open on {store}",
   "big.browserNote": "The page opens in the browser, out of the controller's reach: you will need a mouse and a keyboard.",
+  "big.dealNote": "The page opens in the store's app, or in the browser without it: you will need a mouse and a keyboard.",
   "big.noStores": "Every store is hidden. Choose them in the Settings of the desktop view.",
   "big.menu": "Menu",
   "big.exit": "Back to the desktop view",

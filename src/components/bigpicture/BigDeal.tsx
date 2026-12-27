@@ -124,7 +124,7 @@ export function BigDeal({ item, owned, liked, onOpen, onToggleLike, onHide, onCl
             ))}
           </div>
         )}
-        <p className="big-note">{t("big.browserNote")}</p>
+        <p className="big-note">{t(entry.store === "others" ? "big.browserNote" : "big.dealNote")}</p>
         <div className="big-actions">
           <button type="button" className="big-button" data-primary="" data-big-first="" onClick={onOpen}>
             <ExternalLink aria-hidden="true" />

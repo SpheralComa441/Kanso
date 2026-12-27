@@ -15,6 +15,7 @@ mod updater;
 mod weather;
 
 use kanso_core::deals::is_allowed_store_url;
+use kanso_core::store_app::installed_app_address;
 use kanso_core::theme::{
     delete_user_theme, export_theme_file, import_theme_file, list_user_themes, save_user_theme,
 };
@@ -1440,12 +1441,18 @@ async fn fetch_steam_deals(app: AppHandle, appids: Vec<String>, country: String)
     .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?
 }
 
-/// Opens a deal's store page in the default browser. Only `https` pages on the stores' own
-/// domains are accepted: the URLs originate from remote JSON.
+/// Opens a deal's store page in the store's own app when it is installed, else in the default
+/// browser. Only `https` pages on the stores' own domains are accepted: the URLs originate from
+/// remote JSON.
 #[tauri::command]
 fn open_store_page(app: AppHandle, url: String) -> Result<(), String> {
     if !is_allowed_store_url(&url) {
         return Err(format!("{}: {url}", T::UrlNotAllowed.s()));
+    }
+    if let Some(address) = installed_app_address(&url) {
+        if app.opener().open_url(&address, None::<&str>).is_ok() {
+            return Ok(());
+        }
     }
     app.opener()
         .open_url(&url, None::<&str>)
