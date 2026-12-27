@@ -1149,6 +1149,8 @@ export const en: Dictionary = {
   "big.sounds": "Navigation sounds",
   "big.compactLibrary": "Compact Library",
   "big.compactLibraryNote": "More covers at once, and smaller.",
+  "big.guideButton": "Return to Kanso with the Xbox button",
+  "big.guideButtonNote": "Experimental. From a game it brings you here, from here back to it.",
   "big.screensaver": "Screensaver",
   "big.screensaverNote": "Pictures of recent games and the time, while nobody touches anything.",
   "big.screensaverNever": "Never",
@@ -1168,4 +1170,6 @@ export const en: Dictionary = {
   "big.openStore": "Go to the Store",
   "settings.bigPictureTitle": "Big Picture",
   "settings.bigPictureHelp": "Full-screen view for a controller and a TV. Opens with F11, from the button at the top or by holding ☰ on the controller.",
+  "settings.guideButtonHelp":
+    "Xbox controllers only. If Game Bar opens too, take the button away from it in Windows Settings › Gaming › Game Bar.",
 };

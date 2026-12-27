@@ -104,11 +104,20 @@ pub struct BigPictureConfig {
     pub screensaver_minutes: u32,
     /// Smaller covers in its Library, and more of them at once.
     pub compact_library: bool,
+    /// Come back from a game, and go back to it, with the Guide button of an Xbox controller.
+    /// Off until the user turns it on: an experiment, and others answer to that button too.
+    pub guide_button: bool,
 }
 
 impl Default for BigPictureConfig {
     fn default() -> Self {
-        Self { start_in: false, sounds: true, screensaver_minutes: 5, compact_library: false }
+        Self {
+            start_in: false,
+            sounds: true,
+            screensaver_minutes: 5,
+            compact_library: false,
+            guide_button: false,
+        }
     }
 }
 
@@ -1410,6 +1419,7 @@ mod tests {
                 sounds: false,
                 screensaver_minutes: 9_000,
                 compact_library: true,
+                guide_button: true,
             },
             ..AppConfig::default()
         };
@@ -1534,7 +1544,13 @@ mod tests {
         assert!(old.compact_detail_windowed, "windowed game sheet opens compact unless switched off");
         assert_eq!(
             old.big_picture,
-            BigPictureConfig { start_in: false, sounds: true, screensaver_minutes: 5, compact_library: false },
+            BigPictureConfig {
+                start_in: false,
+                sounds: true,
+                screensaver_minutes: 5,
+                compact_library: false,
+                guide_button: false,
+            },
             "Kanso opens on the desktop view until asked otherwise"
         );
         assert!(old.collections.is_empty());
@@ -1549,7 +1565,8 @@ mod tests {
                 start_in: true,
                 sounds: false,
                 screensaver_minutes: MAX_SCREENSAVER_MINUTES,
-                compact_library: true
+                compact_library: true,
+                guide_button: true,
             }
         );
         assert_eq!(saved.collections.len(), 1);

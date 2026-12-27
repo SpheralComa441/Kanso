@@ -1121,6 +1121,21 @@ export function SettingsModal({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
+                    <span>
+                      <span className="block">{t("big.guideButton")}</span>
+                      <span className="block text-2xs leading-relaxed text-zinc-500">
+                        {t("big.guideButtonNote")} {t("settings.guideButtonHelp")}
+                      </span>
+                    </span>
+                    <input
+                      id="big-picture-guide-checkbox"
+                      type="checkbox"
+                      checked={bigPicture.guideButton}
+                      onChange={(e) => setBigPicture({ ...bigPicture, guideButton: e.target.checked })}
+                      className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
                     <span>{t("big.screensaver")}</span>
                     <select
                       id="big-picture-screensaver-select"

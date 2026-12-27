@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { LoaderCircle } from "lucide-react";
 import "./big-picture.css";
 import { useI18n, type MessageKey } from "../../i18n";
-import { isGameOpen, MAX_UP_NEXT, runPowerAction } from "../../lib/backend";
+import { isGameOpen, MAX_UP_NEXT, returnToGame, runPowerAction, watchGuideButton } from "../../lib/backend";
 import { FIRST_HOME_PLACE, homeGames, homeRows, placeInRow, rowOfPlace, type HomePlace } from "../../lib/bigPicture";
 import { BigSounds } from "../../lib/bigPictureSounds";
 import type {
@@ -241,6 +241,30 @@ export default function BigPicture(props: BigPictureProps) {
       gone = true;
     };
   }, [resting]);
+
+  // The button that brings Kanso in front of the game takes one back to it
+  const goToGame = useRef(() => {});
+  goToGame.current = () => {
+    const id = openGameId.current;
+    if (id === null) return;
+    isGameOpen(id)
+      .then((isOpen) => (isOpen ? returnToGame(id) : undefined))
+      .catch(() => props.onError(t("big.returnError")));
+  };
+  useEffect(() => {
+    let gone = false;
+    let stop: (() => void) | null = null;
+    watchGuideButton(() => goToGame.current())
+      .then((stopWatching) => {
+        if (gone) stopWatching();
+        else stop = stopWatching;
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const root = document.documentElement;

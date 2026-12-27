@@ -399,6 +399,8 @@ export interface BigPictureConfig {
   screensaverMinutes: number;
   /** Smaller covers in its Library, and more of them at once. */
   compactLibrary: boolean;
+  /** Come back from a game, and go back to it, with the Guide button of an Xbox controller. */
+  guideButton: boolean;
 }
 
 /** What the menu of Big Picture can do with the PC: these three, and nothing else. */

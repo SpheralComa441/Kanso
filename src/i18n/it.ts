@@ -1159,6 +1159,8 @@ export const it = {
   "big.sounds": "Suoni di navigazione",
   "big.compactLibrary": "Libreria compatta",
   "big.compactLibraryNote": "Più copertine insieme, e più piccole.",
+  "big.guideButton": "Torna a Kanso con il tasto Xbox",
+  "big.guideButtonNote": "Sperimentale. Dal gioco riporta qui, da qui al gioco.",
   "big.screensaver": "Salvaschermo",
   "big.screensaverNote": "Le immagini dei giochi recenti e l'ora, quando nessuno tocca nulla.",
   "big.screensaverNever": "Mai",
@@ -1178,6 +1180,8 @@ export const it = {
   "big.openStore": "Vai allo Store",
   "settings.bigPictureTitle": "Big Picture",
   "settings.bigPictureHelp": "Vista a schermo intero per controller e TV. Si apre con F11, dal pulsante in alto o tenendo premuto ☰ sul controller.",
+  "settings.guideButtonHelp":
+    "Solo per controller Xbox. Se si apre anche la Game Bar, toglile il tasto in Impostazioni di Windows › Giochi › Game Bar.",
 } as const;
 
 export type MessageKey = keyof typeof it;
