@@ -1,7 +1,7 @@
 //! Big Picture, the full-screen view for a controller and a TV: the window, starting in it,
 //! and coming back to the front when a game started from it closes.
 
-use crate::{lock_db, show_main_window, AppState, SharedDb};
+use crate::{guide, lock_db, show_main_window, AppState, SharedDb};
 use kanso_core::playtime::{path_key, FollowStep, GameFollower, ProcessLister, ProcessMatcher};
 use kanso_core::power::{self, PowerAction};
 use kanso_core::{now_timestamp_ms, T};
@@ -74,6 +74,7 @@ fn switch(app: &AppHandle, big_picture: &BigPicture, enabled: bool) -> Result<()
     big_picture.on.store(enabled, Ordering::Release);
     if enabled {
         let _ = window.set_focus();
+        guide::listen_if_wanted(app);
     }
     Ok(())
 }

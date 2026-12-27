@@ -219,6 +219,12 @@ export function BigMenu(props: BigMenuProps) {
               onClick={() => onChange({ compactLibrary: !settings.compactLibrary })}
             />
             <Item
+              label={t("big.guideButton")}
+              note={t("big.guideButtonNote")}
+              isOn={settings.guideButton}
+              onClick={() => onChange({ guideButton: !settings.guideButton })}
+            />
+            <Item
               label={t("big.screensaver")}
               note={t("big.screensaverNote")}
               value={minutesLabel(settings.screensaverMinutes)}

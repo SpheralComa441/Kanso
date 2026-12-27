@@ -19,6 +19,7 @@ pub mod epic_account;
 pub mod export;
 pub mod gamepass;
 pub mod gog_account;
+pub mod guide_button;
 pub mod i18n;
 pub mod metadata;
 pub mod models;

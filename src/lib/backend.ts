@@ -412,6 +412,7 @@ export const DEFAULT_BIG_PICTURE: BigPictureConfig = {
   sounds: true,
   screensaverMinutes: 5,
   compactLibrary: false,
+  guideButton: false,
 };
 
 function withBigPicture(raw: unknown): BigPictureConfig {
@@ -421,6 +422,7 @@ function withBigPicture(raw: unknown): BigPictureConfig {
     sounds: cfg.sounds !== false,
     screensaverMinutes: clampInt(cfg.screensaverMinutes, 0, 60, DEFAULT_BIG_PICTURE.screensaverMinutes),
     compactLibrary: cfg.compactLibrary === true,
+    guideButton: cfg.guideButton === true,
   };
 }
 
@@ -2457,6 +2459,16 @@ export async function watchBigPicture(handlers: {
     listen<string | null>("big-picture:playing", (ev) => handlers.onPlaying(ev.payload)),
   ]);
   return () => stops.forEach((stop) => stop());
+}
+
+/**
+ * Reports the presses of the Guide button of the controller while Kanso is in front, when the
+ * user wants it heard: with a game in front it is the backend that brings Kanso back. Resolves
+ * to the function that stops watching.
+ */
+export async function watchGuideButton(onPress: () => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  return listen("big-picture:guide", () => onPress());
 }
 
 /** The addresses the webview loads the pictures from; the backend gives them as local files. */

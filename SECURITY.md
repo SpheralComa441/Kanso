@@ -50,6 +50,11 @@ vulnerability, and we want to hear about it.
   force only if it stays open and after a second question. The interface names the game, by its id
   in the database, never a process: Kanso ends only the processes of that game's own program, and
   checks each one again just before.
+- **The controller during a game.** Kanso reads it behind another window only for the Xbox button,
+  only while Big Picture is open and once you turn that on. It looks at whether that button, or
+  another together with it, is pressed; it keeps nothing, and takes nothing away from the game. To
+  come to the front it sends Windows one movement of the mouse by zero pixels, and if that is not
+  enough one press of Alt.
 - **Your games' files.** Kanso changes none of them, with one exception you have to ask for:
   updating a game's DLSS libraries, which keeps the original next to the new file and only
   accepts a library Windows confirms as signed by NVIDIA. See [docs/DLSS.md](docs/DLSS.md).

@@ -125,6 +125,27 @@ does not recognise has no such page. For an emulated game, what is closed is the
 Windows does not let Kanso close a game that runs as administrator: that one is closed from the
 game.
 
+### With the Xbox button
+
+This is an experiment, off until you turn on *Menu → Big Picture settings → Return to Kanso with
+the Xbox button*, also in *Settings → General*. Then a short press of the button with the Xbox logo
+(*Guide*), while something else is in front of Big Picture, brings Kanso back: with a game open, on
+**Now playing**. Pressed again, it goes back to the game.
+
+- **Others answer to it too.** In Windows a short press opens Game Bar: turn that off in *Windows
+  Settings → Gaming → Game Bar*. In Steam it opens the overlay or Steam itself: look for *Guide
+  button focuses Steam* in *Settings → Controller*. Kanso cannot keep the button for itself, and
+  changes neither setting.
+- **Held down**, or pressed with another button, it is left to Windows, to Steam and to the
+  controller, which switches off that way.
+- **The game goes on** behind Kanso, and may still hear the controller: pause it first. One in
+  exclusive full screen goes to the taskbar until you return to it.
+- **It may not work** with a game that runs as administrator, which Windows may keep in front, and
+  it does not in the *Xbox mode* of Windows 11, which
+  [keeps the button for itself](https://docs.xbox.com/build/gdk-and-engines/handheld/handheld-launchers).
+- **Xbox controllers only**, and those that pass for one. The PS button of a PlayStation
+  controller and the Home button of a Nintendo one are not read.
+
 Kanso stays behind the game, with no animation and no picture on screen, and hardly reads the
 controller. When the game closes it comes back to the front. That works for the games started
 from Big Picture whose program Kanso can recognise, the same it can measure the play time of;
@@ -165,4 +186,5 @@ sight, and kept in the folder `art` of Kanso's data; what each request carries i
   that arrive together with a press of the controller, whichever they are; the desktop view does
   not. To switch it off in Steam: *Settings → Controller → Desktop Layout → Edit → Disable Steam
   Input*, or quit Steam.
-- **Nothing happens**: Kanso listens only while its window is the one in front. Click it once.
+- **Nothing happens**: Kanso listens only while its window is the one in front, but for the
+  [Xbox button](#with-the-xbox-button). Click it once.

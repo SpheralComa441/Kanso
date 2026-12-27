@@ -1154,6 +1154,8 @@ export const es: Dictionary = {
   "big.sounds": "Sonidos de navegación",
   "big.compactLibrary": "Biblioteca compacta",
   "big.compactLibraryNote": "Más portadas a la vez, y más pequeñas.",
+  "big.guideButton": "Volver a Kanso con el botón Xbox",
+  "big.guideButtonNote": "Experimental. Desde un juego te trae aquí, y desde aquí de vuelta al juego.",
   "big.screensaver": "Salvapantallas",
   "big.screensaverNote": "Las imágenes de los juegos recientes y la hora, cuando nadie toca nada.",
   "big.screensaverNever": "Nunca",
@@ -1173,4 +1175,6 @@ export const es: Dictionary = {
   "big.openStore": "Ir a la tienda",
   "settings.bigPictureTitle": "Big Picture",
   "settings.bigPictureHelp": "Vista a pantalla completa para mando y TV. Se abre con F11, con el botón de arriba o manteniendo pulsado ☰ en el mando.",
+  "settings.guideButtonHelp":
+    "Solo para mandos Xbox. Si también se abre Game Bar, quítale el botón en Configuración de Windows › Juegos › Game Bar.",
 };

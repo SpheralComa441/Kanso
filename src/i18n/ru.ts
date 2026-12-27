@@ -1149,6 +1149,8 @@ export const ru: Dictionary = {
   "big.sounds": "Звуки навигации",
   "big.compactLibrary": "Компактная библиотека",
   "big.compactLibraryNote": "Больше обложек сразу, но меньшего размера.",
+  "big.guideButton": "Возврат в Kanso кнопкой Xbox",
+  "big.guideButtonNote": "Экспериментально. Из игры возвращает сюда, отсюда — в игру.",
   "big.screensaver": "Заставка",
   "big.screensaverNote": "Изображения недавних игр и время, пока никто ничего не трогает.",
   "big.screensaverNever": "Никогда",
@@ -1168,4 +1170,6 @@ export const ru: Dictionary = {
   "big.openStore": "Перейти в магазин",
   "settings.bigPictureTitle": "Big Picture",
   "settings.bigPictureHelp": "Полноэкранный вид для геймпада и телевизора. Открывается клавишей F11, кнопкой вверху или удержанием ☰ на геймпаде.",
+  "settings.guideButtonHelp":
+    "Только для геймпадов Xbox. Если открывается и Game Bar, отключите для неё эту кнопку: «Параметры» Windows › «Игры» › Game Bar.",
 };

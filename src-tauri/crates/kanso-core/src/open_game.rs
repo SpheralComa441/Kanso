@@ -1,4 +1,5 @@
-//! Going back to a game that is open, and closing it, from Big Picture.
+//! Going back to a game that is open, and closing it, from Big Picture; and coming to Kanso
+//! from the game.
 //!
 //! What is touched is only what [`crate::playtime::ProcessMatcher`] says is the game: its own
 //! processes and their windows. Closing is what the cross of a window does: the game can save,
@@ -32,6 +33,25 @@ pub fn bring_forward(game: &[RunningProcess]) -> Result<(), String> {
         let _ = game;
         Err(NOT_HERE.to_string())
     }
+}
+
+/// Whether the window in front is one of Kanso's.
+pub fn is_kanso_in_front() -> bool {
+    #[cfg(windows)]
+    {
+        windows::is_kanso_in_front()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Puts `window`, one of Kanso's, in front of the game without the game noticing a key. Answers
+/// whether it came: Windows has the last word here too.
+#[cfg(windows)]
+pub fn put_kanso_in_front(window: isize) -> bool {
+    windows::put_kanso_in_front(window)
 }
 
 /// Asks the windows of the game to close, and answers whether there was one to ask. It does not
@@ -77,6 +97,7 @@ mod windows {
         OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, FindWindowExW, GetClassNameW, GetForegroundWindow, GetLastActivePopup, GetWindow, GetWindowLongW,
         GetWindowPlacement, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SetForegroundWindow,
@@ -85,6 +106,8 @@ mod windows {
 
     /// How long a game may take to come forward.
     const FORWARD: Duration = Duration::from_millis(2000);
+    /// The same for Kanso, for which there is another way to try.
+    const KANSO_FORWARD: Duration = Duration::from_millis(400);
     /// Between a look at what is in front and the next.
     const LOOK: Duration = Duration::from_millis(100);
     /// How long a process that was ended may take to be gone, in milliseconds.
@@ -183,6 +206,39 @@ mod windows {
         }
     }
 
+    /// Looks until `is_there`, for no longer than `limit`.
+    fn comes(limit: Duration, is_there: impl Fn() -> bool) -> bool {
+        let start = Instant::now();
+        while !is_there() {
+            if start.elapsed() > limit {
+                return false;
+            }
+            std::thread::sleep(LOOK);
+        }
+        true
+    }
+
+    pub(super) fn is_kanso_in_front() -> bool {
+        // SAFETY: a question without arguments.
+        let front = unsafe { GetForegroundWindow() };
+        front != 0 && process_of(front) == std::process::id()
+    }
+
+    pub(super) fn put_kanso_in_front(window: HWND) -> bool {
+        // Windows lets come forward the program that the last input came from. A movement of the
+        // mouse by nothing is enough, and is nothing for the game.
+        // SAFETY: a plain structure of numbers, for which zero is a value.
+        let mut nothing: INPUT = unsafe { std::mem::zeroed() };
+        nothing.r#type = INPUT_MOUSE;
+        // SAFETY: one structure, of the size that is said; then a request about a window, which
+        // is refused when it is gone.
+        unsafe {
+            SendInput(1, &nothing, std::mem::size_of::<INPUT>() as i32);
+            SetForegroundWindow(window);
+        }
+        comes(KANSO_FORWARD, is_kanso_in_front)
+    }
+
     pub(super) fn bring_forward(game: &[RunningProcess]) -> std::result::Result<(), String> {
         let Some(window) = windows_of(game).first().copied() else {
             return Err("no window".to_string());
@@ -196,14 +252,11 @@ mod windows {
             // The question it is asking, if it is asking one, or else the window itself
             SetForegroundWindow(GetLastActivePopup(window));
         }
-        let start = Instant::now();
-        while !is_in_front(game) {
-            if start.elapsed() > FORWARD {
-                return Err("still behind".to_string());
-            }
-            std::thread::sleep(LOOK);
+        if comes(FORWARD, || is_in_front(game)) {
+            Ok(())
+        } else {
+            Err("still behind".to_string())
         }
-        Ok(())
     }
 
     pub(super) fn ask_to_close(game: &[RunningProcess]) -> Result<bool> {
@@ -298,7 +351,8 @@ mod tests {
         use std::process::{Child, Command};
         use std::time::{Duration, Instant};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DispatchMessageW, GetMessageW, IsWindow, WM_CLOSE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            CreateWindowExW, DispatchMessageW, GetMessageW, IsWindow, ShowWindow, SW_SHOWNOACTIVATE, WM_CLOSE,
+            WS_OVERLAPPEDWINDOW, WS_VISIBLE,
         };
 
         /// Set for the copy of this test program that plays the part of the game.
@@ -315,6 +369,15 @@ mod tests {
             true
         }
 
+        /// A window with nothing in it, of a class Windows always has.
+        fn window(style: u32) -> isize {
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            // SAFETY: the names end with a zero and live for the whole call.
+            unsafe {
+                CreateWindowExW(0, class.as_ptr(), class.as_ptr(), style, 50, 50, 400, 300, 0, 0, 0, std::ptr::null())
+            }
+        }
+
         /// Not a test by itself: with [`PART`] set it is a game with one window, which either
         /// closes when it is asked to or only when it is ended.
         #[test]
@@ -322,25 +385,11 @@ mod tests {
             let Ok(part) = std::env::var(PART) else {
                 return;
             };
-            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-            // SAFETY: a window of a class Windows always has, used only on this thread; the loop
-            // reads its messages as every program does.
+            let window = window(WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+            assert_ne!(window, 0);
+            // SAFETY: a window used only on this thread, whose messages the loop reads as every
+            // program does.
             unsafe {
-                let window = CreateWindowExW(
-                    0,
-                    class.as_ptr(),
-                    class.as_ptr(),
-                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                    50,
-                    50,
-                    400,
-                    300,
-                    0,
-                    0,
-                    0,
-                    std::ptr::null(),
-                );
-                assert_ne!(window, 0);
                 let mut message = std::mem::zeroed();
                 while IsWindow(window) != 0 && GetMessageW(&mut message, 0, 0, 0) > 0 {
                     if part == "stubborn" && message.message == WM_CLOSE {
@@ -378,6 +427,33 @@ mod tests {
             // Closed already: there is nothing to ask, and nothing to end
             assert_eq!(ask_to_close(&game), Ok(false));
             assert_eq!(end(&game), Ok(()));
+        }
+
+        #[test]
+        fn kanso_comes_in_front_of_the_game() {
+            let (mut child, game) = start("polite");
+            assert!(wait_for(|| has_window(&game)), "its window did not show");
+            // A window of this program, shown behind, on a thread that reads its messages
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let window = window(WS_OVERLAPPEDWINDOW);
+                // SAFETY: a window used only on this thread, whose messages the loop reads until
+                // the tests are over.
+                unsafe {
+                    ShowWindow(window, SW_SHOWNOACTIVATE);
+                    tell.send(window).unwrap();
+                    let mut message = std::mem::zeroed();
+                    while GetMessageW(&mut message, 0, 0, 0) > 0 {
+                        DispatchMessageW(&message);
+                    }
+                }
+            });
+            let ours = told.recv().unwrap();
+            assert_ne!(ours, 0);
+            // More than once if need be: the games of the other tests come forward too
+            assert!(wait_for(|| put_kanso_in_front(ours)), "it stayed behind");
+            assert_eq!(end(&game), Ok(()));
+            child.wait().unwrap();
         }
 
         #[test]

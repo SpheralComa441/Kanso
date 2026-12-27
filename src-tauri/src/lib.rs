@@ -3,6 +3,7 @@ mod art;
 mod big_picture;
 mod console;
 mod emulators;
+mod guide;
 mod playtime;
 mod plugins;
 mod browser_signin;
@@ -82,6 +83,8 @@ pub(crate) struct AppState {
     pub(crate) emulated_sessions: emulators::EmulatedSessions,
     /// Whether Kanso is in Big Picture, and which game started from it is followed.
     pub(crate) big_picture: big_picture::SharedBigPicture,
+    /// The Guide button of the controllers, listened to in Big Picture when the user wants it.
+    pub(crate) guide: guide::Guide,
     /// The wide pictures and the logos Big Picture shows, and the ones being looked for.
     pub(crate) art: art::ArtDesk,
     /// Cached release check and in-flight state for in-app updates.
@@ -219,6 +222,7 @@ fn save_settings(
             *known = None;
         }
     }
+    guide::apply_setting(&app, saved.big_picture.guide_button);
     if saved.auto_backup != before.auto_backup {
         let (lock, cvar) = &*state.auto_backup_wake;
         if let Ok(mut seq) = lock.lock() {
@@ -2047,6 +2051,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
         emulators: Arc::default(),
         emulated_sessions: Arc::clone(&emulated_sessions),
         big_picture: Arc::clone(&big_picture),
+        guide: guide::Guide::default(),
         art: Arc::default(),
         updater_cache: Arc::default(),
         auto_backup_lock: Arc::clone(&auto_backup_lock),
@@ -2096,6 +2101,7 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
     if let Err(err) = setup_system_tray(app) {
         eprintln!("Kanso: could not create the system tray icon: {err}");
     }
+    guide::apply_setting(app, config.big_picture.guide_button);
     big_picture::start_if_asked(app, &big_picture, config.big_picture.start_in);
     Ok(())
 }

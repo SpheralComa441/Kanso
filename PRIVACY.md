@@ -52,7 +52,9 @@ Kanso also reads, without changing them, the files the store clients keep on you
 how it finds your games, your play time on Steam and your achievements with no sign-in.
 
 While Big Picture is open it asks Windows how loud the PC is and whether it is connected, by cable
-or Wi-Fi, to show it. It does not read the name of the network, and keeps none of it.
+or Wi-Fi, to show it. It does not read the name of the network, and keeps none of it. If you turn on
+*Return to Kanso with the Xbox button* it also looks at the buttons of the Xbox controller during a
+game, only to know when that one is pressed, and keeps none of them.
 
 Removing Kanso from Windows' *Installed apps* removes the program; the uninstaller of the
 `-setup.exe` installer also offers to delete that folder. Otherwise delete it by hand.
