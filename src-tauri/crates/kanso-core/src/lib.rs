@@ -35,6 +35,7 @@ pub mod scanner;
 pub mod secrets;
 pub mod signin;
 pub mod store;
+pub mod store_app;
 #[cfg(test)]
 mod test_http;
 pub mod theme;

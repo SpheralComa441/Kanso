@@ -39,7 +39,8 @@ Signing in to a store opens the store's own page, in your browser or in a separa
 with a profile of its own. What you type there goes to the store and to nobody else; Kanso
 never sees your password or your two-factor codes.
 
-Opening a store page, a news article or any other link hands the address to your browser.
+Opening a news article or any other link hands the address to your browser. The page of a deal
+goes to the store's own app when it is installed, and to your browser when it is not.
 
 ## What stays on your PC
 

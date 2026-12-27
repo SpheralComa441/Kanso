@@ -1118,6 +1118,7 @@ export const it = {
   "big.hintStore": "Cambia store",
   "big.openIn": "Apri su {store}",
   "big.browserNote": "La pagina si apre nel browser: lì il controller non arriva, servono mouse e tastiera.",
+  "big.dealNote": "La pagina si apre nell'app dello store, o nel browser se l'app non c'è: servono mouse e tastiera.",
   "big.noStores": "Tutti gli store sono nascosti. Si scelgono nelle Impostazioni della vista desktop.",
   "big.menu": "Menu",
   "big.exit": "Torna alla vista desktop",

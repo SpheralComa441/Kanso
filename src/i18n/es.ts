@@ -1113,6 +1113,7 @@ export const es: Dictionary = {
   "big.hintStore": "Cambiar de tienda",
   "big.openIn": "Abrir en {store}",
   "big.browserNote": "La página se abre en el navegador, donde el mando no llega: harán falta ratón y teclado.",
+  "big.dealNote": "La página se abre en la aplicación de la tienda, o en el navegador si no está: harán falta ratón y teclado.",
   "big.noStores": "Todas las tiendas están ocultas. Se eligen en los Ajustes de la vista de escritorio.",
   "big.menu": "Menú",
   "big.exit": "Volver a la vista de escritorio",
