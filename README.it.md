@@ -4,40 +4,99 @@
 
 <h1 align="center">Kanso</h1>
 
+<h3 align="center">Il launcher che ti trova anche le offerte e ti aggiorna i DLSS.</h3>
+
 <p align="center">
-  Un launcher di giochi per Windows, pulito e leggero.<br>
-  Tutti gli store in una sola libreria, ridisegnata dai temi ed estesa dai plugin, senza nessun account nostro da creare.
+  Tutti i tuoi giochi PC da 11 store in un'unica libreria.<br>
+  Nessun account Kanso, nessuna telemetria e plugin isolati in una sandbox.
 </p>
 
-<p align="center"><a href="README.md">English</a></p>
+<p align="center">
+  <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><img src="https://img.shields.io/github/v/release/SpheralComa441/Kanso?label=download&cacheSeconds=300" alt="Ultima versione"></a>
+  <a href="https://github.com/SpheralComa441/Kanso/actions/workflows/build-windows.yml"><img src="https://github.com/SpheralComa441/Kanso/actions/workflows/build-windows.yml/badge.svg" alt="Build"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="Licenza: GPL-3.0-or-later"></a>
+</p>
 
-![La Home di Kanso con la barra di navigazione in alto, scorciatoia Ctrl+K, Collezioni dinamiche e i nuovi store nella barra laterale](docs/screenshots/home.webp)
+<p align="center">
+  <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><b>Scarica per Windows</b></a> ·
+  <a href="#che-cosa-fa">Che cosa fa</a> ·
+  <a href="#big-picture">Big Picture</a> ·
+  <a href="#temi-e-plugin">Temi e plugin</a> ·
+  <a href="README.md">English</a>
+</p>
+
+## Che cosa ha di diverso
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Le offerte, dentro il launcher**
+
+![La pagina Store di Kanso: quante offerte ci sono, i giochi gratis, lo sconto più alto e che cosa sta per finire, le schede di ogni store e quella per te, e le offerte con prezzo vecchio e nuovo](docs/screenshots/store.webp)
+
+Tutti gli sconti del momento di Steam, Epic Games, GOG e Microsoft Store in una pagina sola, con i giochi gratis, una ricerca, i filtri per prezzo e una scheda *Per te* scelta da quello che giochi.
+
+</td>
+<td width="50%" valign="top">
+
+**Il DLSS più recente, gioco per gioco**
+
+![La pagina DLSS delle impostazioni di Kanso: i giochi che contengono DLSS con le versioni che hanno, un pulsante per aggiornare quelli indietro e uno per ripristinare l'originale di quelli già aggiornati](docs/screenshots/dlss.webp)
+
+Kanso vede quale versione di DLSS contiene ogni gioco e, quando glielo chiedi, ne mette una più recente: da un altro tuo gioco, da un file o, se lo accendi, da NVIDIA. Solo librerie firmate da NVIDIA, e l'originale è sempre conservato.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**Plugin di cui non devi fidarti alla cieca**
+
+![La pagina Plugin delle impostazioni di Kanso: ogni plugin ha un interruttore e, sotto la descrizione, i siti che contatta](docs/screenshots/plugins.webp)
+
+Girano in una sandbox: nessun accesso ai tuoi file o alle impostazioni, e solo i siti scritti sotto il loro nome. Un tema non contiene proprio codice.
+
+</td>
+<td width="50%" valign="top">
+
+**Una Big Picture per la TV, inclusa**
+
+![La Libreria in Big Picture con il tema Aurora: sei copertine per riga, a tutto schermo e dietro le barre trasparenti con le pagine, il numero di giochi, i filtri e i tasti, e un gioco selezionato](docs/screenshots/big-picture-library.webp)
+
+La libreria, le offerte e le statistiche dal divano, con il controller e nel tema che usi.
+
+</td>
+</tr>
+</table>
+
+**Nessuno in mezzo.** Non c'è un account Kanso da creare, né un nostro server, né telemetria:
+[ogni richiesta che fa è elencata](PRIVACY.md), e il codice è qui per controllarlo.
 
 ## Che cosa fa
+
+![La Home di Kanso con le schede delle pagine in alto e il pannello laterale con le collezioni, gli stati e gli store: i giochi da riprendere e i prossimi](docs/screenshots/home.webp)
 
 - **Una sola libreria.** Kanso trova sul PC i giochi di Steam, Epic Games, GOG, Ubisoft
   Connect, EA app, Battle.net, app Xbox, Amazon Games, Rockstar Games Launcher, Riot Client
   e HoYoPlay (con ogni scanner attivabile o disattivabile nelle impostazioni), più le cartelle
   e i singoli eseguibili (`.exe`) di giochi sfusi che gli indichi. Elenca anche quelli che
   possiedi ma non hai installato, e quando vuoi installarne uno lo passa al client del suo store.
-- **Nessuna registrazione.** Non esiste un account Kanso, né un server, né telemetria. Quasi
-  tutto quello che Kanso sa lo legge dai file che i client degli store tengono già sul PC.
-  Accedere a uno store è facoltativo e avviene sulla pagina dello store stesso.
+- **Nessuna registrazione.** Quasi tutto quello che Kanso sa lo legge dai file che i client degli
+  store tengono già sul PC. Accedere a uno store è facoltativo e avviene sulla pagina dello store
+  stesso.
 - **Da ridisegnare.** Un tema è un solo file `.json` che cambia colori, font, forme e
   animazioni, e ridisegna il pannello laterale, le schede di navigazione (posizione, stile,
   colori e animazioni) e le pagine Home, Store, News e Statistiche. Non contiene codice:
   importare il tema di uno sconosciuto è sicuro.
 - **Da estendere.** I plugin aggiungono sezioni alla scheda di un gioco, etichette alle
-  copertine, comandi, parti della Home e intere librerie di giochi di altri servizi. Girano
-  in una sandbox, in un processo proprio, e raggiungono solo i siti che dichiarano.
-- **A suo agio sulla TV.** La [Big Picture](#big-picture) riempie lo schermo con un gioco alla
-  volta e si usa dal divano, con il controller.
+  copertine, comandi, parti della Home e intere librerie di giochi di altri servizi.
 - **Leggero.** Una finestra nativa, un installer piccolo, e una libreria di migliaia di giochi
   che scorre come una di venti.
 
 | | |
 |---|---|
-| ![La libreria come griglia di copertine con Collezioni dinamiche, aggiunta rapida .exe, ordinamento ed esportazione; la copertina sotto il puntatore mostra generi, ore, ultima sessione e valutazione ProtonDB / Steam Deck](docs/screenshots/library.webp) | ![La scheda di un gioco: selettore del profilo di avvio, copia scheda in Markdown, appunti personali in Markdown, attività e compatibilità ProtonDB & Steam Deck](docs/screenshots/game.webp) |
+| ![La libreria come griglia di copertine, ognuna con il suo store, con Collezioni dinamiche, aggiunta rapida .exe, ordinamento ed esportazione; la copertina sotto il puntatore mostra il genere, le ore di gioco e quanto dura](docs/screenshots/library.webp) | ![La scheda di un gioco: Gioca con il suo profilo di avvio, ore, ultima sessione, obiettivi, stato, descrizione, appunti personali in Markdown e le versioni di DLSS, con un aggiornamento disponibile](docs/screenshots/game.webp) |
 | ![Statistiche: heatmap annuale di 365 giorni, serie consecutive, confronto anno su anno, filtri, giochi più giocati e ore per piattaforma](docs/screenshots/statistics.webp) | ![La stessa libreria con quattro dei temi inclusi](docs/screenshots/themes.webp) |
 
 ![Passaggio tra Home, Store, News, Statistiche ed Emulatori dalla barra di navigazione in alto, con tinta al passaggio del mouse, riquadro ad onda soft e transizioni fade](docs/screenshots/navigation-demo.gif)
@@ -62,15 +121,16 @@ anche avviarsi direttamente così.
   lista lunga, la lettera dopo, lo store dopo, una ricerca con la tastiera sullo schermo. La riga
   in basso mostra i simboli del controller che hai in mano: Xbox, PlayStation o Nintendo.
 - **Si fa da parte per il gioco** e torna davanti quando si chiude. Se ci vai prima, ti chiede:
-  torni al gioco o lo chiudi?
+  torni al gioco o lo chiudi? Con un controller Xbox, il suo tasto può portarti avanti e indietro
+  (sperimentale, spento finché non lo accendi).
 - **Il PC, dal divano**: volume, rete, batteria, sospensione, riavvio e spegnimento. Ha suoni e
   salvaschermo, che si possono spegnere.
 
 | | |
 |---|---|
-| ![La Libreria in Big Picture con il tema Aurora: sei copertine per riga, a tutto schermo e dietro le barre trasparenti con le pagine, il numero di giochi, i filtri e i tasti, e un gioco selezionato](docs/screenshots/big-picture-library.webp) | ![Lo Store in Big Picture con il tema Kanso Viola: gli sconti con prezzo vecchio, prezzo nuovo e scadenza, a tutto schermo, e un'offerta selezionata](docs/screenshots/big-picture-store.webp) |
-| ![La scheda di un gioco in Big Picture con il tema Kanso Menta, con la descrizione e i generi, Gioca, preferito, stato, Prossimi giochi, e una riga con tempo di gioco, ultima sessione, obiettivi, durata della storia e gradimento su Steam](docs/screenshots/big-picture-game.webp) | ![La ricerca in Big Picture con il tema Kanso Ambra, con le parole scritte finora, quanti giochi le hanno e la tastiera sullo schermo](docs/screenshots/big-picture-search.webp) |
-| ![Cosa gioco stasera, in Big Picture con il tema Kanso OLED: tre carte, due coperte e quella in mezzo girata, con l'immagine del suo gioco dietro](docs/screenshots/big-picture-tonight.webp) | ![Le Statistiche in Big Picture con il tema Aurora: ore giocate, ultimi 30 giorni, giochi giocati, obiettivi, le ore delle ultime dodici settimane e le copertine dei più giocati](docs/screenshots/big-picture-stats.webp) |
+| ![La scheda di un gioco in Big Picture con il tema Kanso Menta, con la descrizione e i generi, Gioca, preferito, stato, Prossimi giochi, e una riga con tempo di gioco, ultima sessione, obiettivi, durata della storia e gradimento su Steam](docs/screenshots/big-picture-game.webp) | ![Lo Store in Big Picture con il tema Kanso Viola: gli sconti con prezzo vecchio, prezzo nuovo e scadenza, a tutto schermo, e un'offerta selezionata](docs/screenshots/big-picture-store.webp) |
+| ![Cosa gioco stasera, in Big Picture con il tema Kanso OLED: tre carte, due coperte e quella in mezzo girata, con l'immagine del suo gioco dietro](docs/screenshots/big-picture-tonight.webp) | ![In gioco ora, in Big Picture: l'immagine del gioco aperto riempie lo schermo, con il suo logo e, sotto, Torna al gioco e Chiudi gioco](docs/screenshots/big-picture-now.webp) |
+| ![Le Statistiche in Big Picture con il tema Aurora: ore giocate, ultimi 30 giorni, giochi giocati, obiettivi, le ore delle ultime dodici settimane e le copertine dei più giocati](docs/screenshots/big-picture-stats.webp) | ![La ricerca in Big Picture con il tema Kanso Ambra, con le parole scritte finora, quanti giochi le hanno e la tastiera sullo schermo](docs/screenshots/big-picture-search.webp) |
 
 Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
@@ -152,7 +212,7 @@ Una volta installato, Kanso controlla automaticamente le nuove versioni su GitHu
 SHA-256 e installare gli aggiornamenti direttamente in app, con una finestra in linea con il
 tema attivo.
 
-![La finestra di aggiornamento in app coordinata con il tema attivo, con le novità di Kanso 0.6.0 e verifica SHA-256](docs/screenshots/updater.webp)
+![La finestra di aggiornamento in app coordinata con il tema attivo, con le novità di Kanso 0.7.0 e verifica SHA-256](docs/screenshots/updater.webp)
 
 ## Temi e plugin
 
@@ -201,7 +261,7 @@ Il quadro completo, e come segnalare un problema in privato: [SECURITY.md](SECUR
 
 ## Stato
 
-Kanso è giovane ed è in sviluppo attivo (0.6.x); è stato costruito da pochissime persone e
+Kanso è giovane ed è in sviluppo attivo (0.7.x); è stato costruito da pochissime persone e
 provato su pochissimi PC. Oltre 500 test automatici coprono i lettori degli store, il database
 SQLite locale e i backup portabili in JSON, le collezioni dinamiche, l'updater in-app, il
 validatore dei temi e ogni plugin ufficiale, e gli installer Windows vengono compilati e
