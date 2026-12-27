@@ -4,10 +4,11 @@
 
 <h1 align="center">Kanso</h1>
 
+<h3 align="center">The game launcher that also finds your deals and updates your DLSS.</h3>
+
 <p align="center">
-  A clean, light game launcher for Windows.<br>
-  Every store in one library, on the desktop and on the TV, restyled by themes and extended by plugins,<br>
-  with no account of ours to create.
+  All your PC games from 11 stores in one library.<br>
+  No Kanso account, no telemetry, and plugins that run in a sandbox.
 </p>
 
 <p align="center">
@@ -16,35 +17,85 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="License: GPL-3.0-or-later"></a>
 </p>
 
-<p align="center"><a href="README.it.md">Italiano</a></p>
+<p align="center">
+  <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><b>Download for Windows</b></a> ·
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#big-picture">Big Picture</a> ·
+  <a href="#themes-and-plugins">Themes and plugins</a> ·
+  <a href="README.it.md">Italiano</a>
+</p>
 
-![The Home page of Kanso with the top navigation bar, Ctrl+K quick palette, Smart Collections and multi-store sidebar: what to pick up again and what to play next](docs/screenshots/home.webp)
+## What makes it different
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Your deals, in the launcher**
+
+![The Store page of Kanso: how many deals there are, the free games, the highest discount and what ends soon, tabs for each store and for you, and the deals with old and new price](docs/screenshots/store.webp)
+
+Every current discount of Steam, Epic Games, GOG and the Microsoft Store in one page, with the free games, a search, filters by price and a *For you* tab chosen from what you play.
+
+</td>
+<td width="50%" valign="top">
+
+**The latest DLSS, game by game**
+
+![The DLSS page of Kanso's settings: the games that carry DLSS with the versions they have, a button to update those behind and one to restore the original of those already updated](docs/screenshots/dlss.webp)
+
+Kanso sees which version of DLSS each game carries and, when you ask, brings in a newer one: from another of your games, from a file or, if you turn it on, from NVIDIA. Only libraries signed by NVIDIA, and the original is always kept.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**Plugins you do not have to trust blindly**
+
+![The Plugins page of Kanso's settings: each plugin has a switch and, under its description, the sites it contacts](docs/screenshots/plugins.webp)
+
+They run in a sandbox: no access to your files or your settings, and only the sites written under their name. A theme carries no code at all.
+
+</td>
+<td width="50%" valign="top">
+
+**A Big Picture for the TV, included**
+
+![The Library in Big Picture under the Aurora theme: six covers in a line, over the whole screen and behind the see-through bars with the pages, the number of games, the filters and the buttons, and the focus on a game](docs/screenshots/big-picture-library.webp)
+
+Your library, the deals and the statistics from the sofa, with a controller and in the theme you use.
+
+</td>
+</tr>
+</table>
+
+**Nobody in the middle.** There is no Kanso account to create, no server of ours and no telemetry:
+[every request it makes is listed](PRIVACY.md), and the code is here to check it.
 
 ## What it does
+
+![The Home page of Kanso with the page tabs at the top and the side panel with the collections, the statuses and the stores: what to pick up again and what to play next](docs/screenshots/home.webp)
 
 - **One library.** Kanso finds the games of Steam, Epic Games, GOG, Ubisoft Connect, EA app,
   Battle.net, the Xbox app, Amazon Games, Rockstar Games Launcher, Riot Client and HoYoPlay on
   your PC, plus the folders and individual `.exe` executables of loose games you point it at
   (with individual scanner toggles in Settings). It also lists what you own but have not
   installed, and hands a game to its store's client when you want to install it.
-- **Nothing to sign up for.** There is no Kanso account, no server and no telemetry. Most of
-  what Kanso knows it reads from the files the store clients already keep on your PC. Signing
-  in to a store is optional, and happens on the store's own page.
+- **Nothing to sign up for.** Most of what Kanso knows it reads from the files the store clients
+  already keep on your PC. Signing in to a store is optional, and happens on the store's own page.
 - **Yours to restyle.** A theme is a single `.json` file that changes colours, fonts, shapes
   and motion, and rearranges the side panel, the navigation tabs (position, style, colours and
   animations) and the Home, Store, News and Statistics pages. It carries no code, so a theme
   from a stranger is safe to import.
 - **Yours to extend.** Plugins add sections to a game's sheet, labels to the covers, commands,
-  parts of the Home page, and whole libraries of games from other services. They run in a
-  sandbox, in a process of their own, and reach only the sites they declare.
-- **At home on a TV.** [Big Picture](#big-picture) fills the screen with one game at a time and
-  is used from the sofa, with a controller.
+  parts of the Home page, and whole libraries of games from other services.
 - **Light.** A native window, a small installer, and a library of thousands of games that
   scrolls as easily as one of twenty.
 
 | | |
 |---|---|
-| ![The library as a grid of covers with Smart Collections, Add .exe, catalog export and sort controls; the hovered cover shows genres, play time, last session and ProtonDB / Steam Deck rating](docs/screenshots/library.webp) | ![A game's sheet: launch profile selector, Markdown card copy, personal Markdown notes, 30-day activity and ProtonDB & Steam Deck compatibility](docs/screenshots/game.webp) |
+| ![The library as a grid of covers, each with its store, with Smart Collections, Add .exe, catalog export and sort controls; the cover under the pointer shows its genre, the play time and how long it takes to finish](docs/screenshots/library.webp) | ![A game's sheet: Play with its launch profile, play time, last session, achievements, status, description, personal Markdown notes and the versions of DLSS, with an update available](docs/screenshots/game.webp) |
 | ![Statistics: 365-day annual activity heatmap, streaks, year-over-year comparison, platform and genre filters, most played games and hours by platform](docs/screenshots/statistics.webp) | ![The same library under four of the built-in themes](docs/screenshots/themes.webp) |
 
 ![Switching between Home, Store, News, Statistics and Emulators from the top navigation bar, with hover tint, soft wave frame and fade transitions](docs/screenshots/navigation-demo.gif)
@@ -66,15 +117,16 @@ with the button in the top bar, by holding **☰** on the controller, or have Ka
   a long list, the next letter, the next store, a search with a keyboard on screen. The line at
   the bottom shows the signs of the controller in hand: Xbox, PlayStation or Nintendo.
 - **It steps aside for the game** and comes back to the front when the game closes. Go to it
-  before that, and it asks: back to the game, or close it?
+  before that, and it asks: back to the game, or close it? With an Xbox controller its own button
+  can take you there and back (experimental, off until you turn it on).
 - **The PC, from the sofa**: volume, network, battery, sleep, restart and shutdown. It has sounds
   and a screensaver, both can be turned off.
 
 | | |
 |---|---|
-| ![The Library in Big Picture under the Aurora theme: six covers in a line, over the whole screen and behind the see-through bars with the pages, the number of games, the filters and the buttons, and the focus on a game](docs/screenshots/big-picture-library.webp) | ![The Store in Big Picture under the Kanso Viola theme: discounts with old price, new price and when they end, over the whole screen, and the focus on a deal](docs/screenshots/big-picture-store.webp) |
-| ![A game's sheet in Big Picture under the Kanso Menta theme, with the description and the genres, Play, favourite, status, Up next, and one line with play time, last session, achievements, time to beat and Steam reviews](docs/screenshots/big-picture-game.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the words typed so far, how many games have them and the keyboard on screen](docs/screenshots/big-picture-search.webp) |
-| ![What should I play tonight, in Big Picture under the Kanso OLED theme: three cards, two of them face down and the one in the middle turned, with the picture of its game behind](docs/screenshots/big-picture-tonight.webp) | ![The Statistics in Big Picture under the Aurora theme: hours played, last 30 days, games played, achievements, the hours of the last twelve weeks and the covers of the games played most](docs/screenshots/big-picture-stats.webp) |
+| ![A game's sheet in Big Picture under the Kanso Menta theme, with the description and the genres, Play, favourite, status, Up next, and one line with play time, last session, achievements, time to beat and Steam reviews](docs/screenshots/big-picture-game.webp) | ![The Store in Big Picture under the Kanso Viola theme: discounts with old price, new price and when they end, over the whole screen, and the focus on a deal](docs/screenshots/big-picture-store.webp) |
+| ![What should I play tonight, in Big Picture under the Kanso OLED theme: three cards, two of them face down and the one in the middle turned, with the picture of its game behind](docs/screenshots/big-picture-tonight.webp) | ![Now playing, in Big Picture: the picture of the open game fills the screen, with its logo and, below, Back to the game and Close game](docs/screenshots/big-picture-now.webp) |
+| ![The Statistics in Big Picture under the Aurora theme: hours played, last 30 days, games played, achievements, the hours of the last twelve weeks and the covers of the games played most](docs/screenshots/big-picture-stats.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the words typed so far, how many games have them and the keyboard on screen](docs/screenshots/big-picture-search.webp) |
 
 Every command, how to start it with Windows and how it behaves beside Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
@@ -154,7 +206,7 @@ Once installed, Kanso checks GitHub Releases automatically on startup (configura
 *Settings → General*) and offers to download, SHA-256 verify and install new versions directly
 in the app, in a dialog styled to match your active theme.
 
-![The in-app update dialog styled to match the active theme, showing Kanso 0.6.0 release notes and SHA-256 verification](docs/screenshots/updater.webp)
+![The in-app update dialog styled to match the active theme, showing the release notes of Kanso 0.7.0 and SHA-256 verification](docs/screenshots/updater.webp)
 
 ## Themes and plugins
 
@@ -201,7 +253,7 @@ The whole picture, and how to report a problem privately: [SECURITY.md](SECURITY
 
 ## Status
 
-Kanso is young and in active development (0.6.x); it has been built by very few people and
+Kanso is young and in active development (0.7.x); it has been built by very few people and
 tried on very few PCs. Over 500 automated tests cover the store parsers, the local SQLite
 library and portable JSON backups, Smart Collections, the in-app updater, the theme validator
 and every official plugin, while Windows installers are built and tested automatically on
