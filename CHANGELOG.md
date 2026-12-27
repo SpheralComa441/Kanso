@@ -2,7 +2,7 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
-## Unreleased
+## 0.7.1
 
 - **Store: a deal opens in the store's app.** With Steam, the Epic Games Launcher, GOG Galaxy or the Microsoft Store installed, a deal of theirs opens on the game's page inside the app; without the app, and for the other shops, it opens in the browser as before. It is so on the Store page, on Home and in Big Picture.
 
