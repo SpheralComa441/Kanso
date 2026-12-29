@@ -7,8 +7,8 @@
 <h3 align="center">The game launcher that also finds your deals and updates your DLSS.</h3>
 
 <p align="center">
-  All your PC games from 11 stores in one library, and your Mac games from 6.<br>
-  No Kanso account, no telemetry, and plugins that run in a sandbox.
+  For Windows and Mac. Your PC games from 11 stores in one library, and your Mac games from 6.<br>
+  No Kanso account, no telemetry, nothing to pay, and plugins that run in a sandbox.
 </p>
 
 <p align="center">
@@ -18,14 +18,20 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><b>Download for Windows and Mac</b></a> ·
+  <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><b>Download</b></a> ·
+  <a href="#on-a-mac">On a Mac</a> ·
+  <a href="#whats-new">What's new</a> ·
   <a href="#what-it-does">What it does</a> ·
   <a href="#big-picture">Big Picture</a> ·
   <a href="#themes-and-plugins">Themes and plugins</a> ·
   <a href="README.it.md">Italiano</a>
 </p>
 
-## What makes it different
+<p align="center"><sub>The Mac version comes with the releases after 0.7.1.</sub></p>
+
+![Kanso on Windows, open on its Home, and in front of it Kanso on a Mac, open on the library under the Aurora theme](docs/screenshots/windows-and-mac.webp)
+
+## Where Kanso does more
 
 <table>
 <tr>
@@ -35,43 +41,87 @@
 
 ![The Store page of Kanso: how many deals there are, the free games, the highest discount and what ends soon, tabs for each store and for you, and the deals with old and new price](docs/screenshots/store.webp)
 
-Every current discount of Steam, Epic Games, GOG and the Microsoft Store in one page, with the free games, a search, filters by price and a *For you* tab chosen from what you play.
+Thousands of discounts from Steam, Epic Games, GOG and the Microsoft Store in one page, with the games Epic gives away. The search asks Steam and GOG themselves, *For you* is worked out on your computer from what you play, and a deal opens in its store's app if you have it.
 
 </td>
 <td width="50%" valign="top">
 
-**The latest DLSS, game by game**
+**A newer DLSS, game by game**
 
 ![The DLSS page of Kanso's settings: the games that carry DLSS with the versions they have, a button to update those behind and one to restore the original of those already updated](docs/screenshots/dlss.webp)
 
-Kanso sees which version of DLSS each game carries and, when you ask, brings in a newer one: from another of your games, from a file or, if you turn it on, from NVIDIA. Only libraries signed by NVIDIA, and the original is always kept. On Windows only.
+Kanso sees which version of DLSS each game carries and, when you ask, brings in a newer one: from another of your games, from a file or, if you turn it on, from NVIDIA. It goes in only if Windows confirms that NVIDIA signed it, and the original is always kept. On Windows only; [what is still to be tried](docs/DLSS.md#not-yet-tried-on-windows).
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
+**Your games, before you sign in to anything**
+
+![The library as a grid of covers, each with its store, with Smart Collections, Add .exe, catalog export and sort controls; the cover under the pointer shows its genre, the play time and how long it takes to finish](docs/screenshots/library.webp)
+
+Also those you own and have not installed: Kanso reads them from the files that Steam, Epic Games, GOG Galaxy and, on Windows, Ubisoft Connect keep on your computer. From Steam's come your play time, your achievements and what reaches you through your Steam family, with no sign-in and no API key.
+
+</td>
+<td width="50%" valign="top">
+
 **Plugins you do not have to trust blindly**
 
 ![The Plugins page of Kanso's settings: each plugin has a switch and, under its description, the sites it contacts](docs/screenshots/plugins.webp)
 
-They run in a sandbox: no access to your files or your settings, and only the sites written under their name. A theme carries no code at all.
+Each runs in a sandbox and in a process of its own: no access to your files or your settings, and only the sites written under its name. A theme carries no code at all.
 
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
 
 **A Big Picture for the TV, included**
 
 ![The Library in Big Picture under the Aurora theme: six covers in a line, over the whole screen and behind the see-through bars with the pages, the number of games, the filters and the buttons, and the focus on a game](docs/screenshots/big-picture-library.webp)
 
-Your library, the deals and the statistics from the sofa, with a controller and in the theme you use.
+Your library, the deals and the statistics from the sofa, with a controller and in the theme you use. When you cannot decide, three cards face down do it for you.
+
+</td>
+<td width="50%" valign="top">
+
+**The same Kanso on a Mac**
+
+![The Store page of Kanso on a Mac, under the Kanso Viola theme, with the discounts of the four stores](docs/screenshots/mac-store.webp)
+
+The library, the Store, the themes, the plugins and Big Picture are those of Windows, with the six stores that have an app there and without DLSS, in one file for Apple silicon and Intel. A backup carries your library from one system to the other. [What changes on a Mac](#on-a-mac).
 
 </td>
 </tr>
 </table>
 
+**Nothing to pay.** Kanso is free software, and there is no paid version: Big Picture, themes,
+plugins and statistics are all in the one you download.
+
 **Nobody in the middle.** There is no Kanso account to create, no server of ours and no telemetry:
 [every request it makes is listed](PRIVACY.md), and the code is here to check it.
+
+## What's new
+
+- **Kanso on the Mac** (in the releases after 0.7.1): Steam, Epic Games, GOG, the EA app,
+  Battle.net and the Riot Client in one library, with the Store, the themes, the plugins and Big
+  Picture, from macOS 14. [How to install it, and what changes](#on-a-mac).
+- **A backup that changes system** (in the releases after 0.7.1): play time, statuses, favourites,
+  notes and edits go from a PC to a Mac and back, in one file with no keys in it.
+- **Epic's new launcher** (in the releases after 0.7.1): a preview for now, it writes down the
+  games it installs in a new place, and Kanso finds them there too. With that launcher alone, the
+  games you have not installed are listed once you sign in to Epic.
+- **Deals in the store's own app** (0.7.1): with Steam, the Epic Games Launcher, GOG Galaxy or the
+  Microsoft Store installed, a deal opens on the game's page inside the app; otherwise in the
+  browser.
+- **Big Picture, over the whole screen** (0.7.0): larger covers, a Store whose filters stay
+  out of sight until you call them, *What should I play tonight?*, *Now playing*, Statistics and News, the
+  volume and the network of the PC.
+- **A Store that goes on as you scroll** (0.6.0): the discounts of the four stores page after page,
+  in place of a showcase of a few dozen, and the prices of [GG.deals](https://gg.deals) as a plugin.
+
+Everything, version by version: [CHANGELOG.md](CHANGELOG.md).
 
 ## What it does
 
@@ -80,26 +130,32 @@ Your library, the deals and the statistics from the sofa, with a controller and 
 - **One library.** Kanso finds the games of Steam, Epic Games, GOG, Ubisoft Connect, EA app,
   Battle.net, the Xbox app, Amazon Games, Rockstar Games Launcher, Riot Client and HoYoPlay on
   your PC, plus the folders and individual `.exe` executables of loose games you point it at
-  (with individual scanner toggles in Settings). It also lists what you own but have not
-  installed, and hands a game to its store's client when you want to install it. On a Mac it
-  does the same with the stores that have a client there: see [On a Mac](#on-a-mac).
-- **Nothing to sign up for.** Most of what Kanso knows it reads from the files the store clients
-  already keep on your PC. Signing in to a store is optional, and happens on the store's own page.
+  (with individual scanner toggles in Settings). Of Steam, Epic Games, GOG and Ubisoft Connect it
+  also lists what you own but have not installed. Once you sign in, on the store's own page, it does
+  so for the EA app and Battle.net too, and for Xbox it lists the games you have started at least
+  once on a PC. On a Mac it works with the stores that have an app there: see
+  [On a Mac](#on-a-mac).
 - **Yours to restyle.** A theme is a single `.json` file that changes colours, fonts, shapes
   and motion, and rearranges the side panel, the navigation tabs (position, style, colours and
-  animations) and the Home, Store, News and Statistics pages. It carries no code, so a theme
-  from a stranger is safe to import.
+  animations) and the Home, Store, News and Statistics pages. It carries no scripts, no CSS and
+  no web addresses, and Kanso checks every value before using it: you can try a stranger's theme
+  without running anything of theirs.
 - **Yours to extend.** Plugins add sections to a game's sheet, labels to the covers, commands,
   parts of the Home page, and whole libraries of games from other services.
-- **Light.** A native window, a small installer, and a library of thousands of games that
+- **Light.** A native window, an installer of about 8 MB on Windows, and a library of thousands of games that
   scrolls as easily as one of twenty.
 
 | | |
 |---|---|
-| ![The library as a grid of covers, each with its store, with Smart Collections, Add .exe, catalog export and sort controls; the cover under the pointer shows its genre, the play time and how long it takes to finish](docs/screenshots/library.webp) | ![A game's sheet: Play with its launch profile, play time, last session, achievements, status, description, personal Markdown notes and the versions of DLSS, with an update available](docs/screenshots/game.webp) |
-| ![Statistics: 365-day annual activity heatmap, streaks, year-over-year comparison, platform and genre filters, most played games and hours by platform](docs/screenshots/statistics.webp) | ![The same library under four of the built-in themes](docs/screenshots/themes.webp) |
+| ![A game's sheet: Play with its launch profile, play time, last session, achievements, status, description, personal Markdown notes and, at the bottom, the version of DLSS with an update available](docs/screenshots/game.webp) | ![Statistics: 365-day annual activity heatmap, streaks, year-over-year comparison, platform and genre filters, most played games and hours by platform](docs/screenshots/statistics.webp) |
+
+![The same library under four of the built-in themes](docs/screenshots/themes.webp)
 
 ![Switching between Home, Store, News, Statistics and Emulators from the top navigation bar, with hover tint, soft wave frame and fade transitions](docs/screenshots/navigation-demo.gif)
+
+The pictures on this page show the interface of Kanso in the preview that `npm run dev` opens, with
+an invented library in place of its sample one; those of the Mac have the three window buttons of
+macOS drawn in.
 
 ## Big Picture
 
@@ -118,31 +174,37 @@ Kanso start in it.
 - **Everything is a button away**: the filters of the Library and of the Store from any point of
   a long list, the next letter, the next store, a search with a keyboard on screen. The line at
   the bottom shows the signs of the controller in hand: Xbox, PlayStation or Nintendo.
-- **It steps aside for the game** and comes back to the front when the game closes. Go to it
-  before that, and it asks: back to the game, or close it? With an Xbox controller its own button
+- **It steps aside for the game** and comes back to the front when the game closes. If you go
+  back to Kanso before that, it asks: back to the game, or close it? With an Xbox controller its own button
   can take you there and back (experimental, off until you turn it on; Windows only).
 - **The PC, from the sofa**: volume, network, battery, sleep, restart and shutdown. It has sounds
-  and a screensaver, both can be turned off.
+  and a screensaver, and both can be turned off.
 
 | | |
 |---|---|
-| ![A game's sheet in Big Picture under the Kanso Menta theme, with the description and the genres, Play, favourite, status, Up next, and one line with play time, last session, achievements, time to beat and Steam reviews](docs/screenshots/big-picture-game.webp) | ![The Store in Big Picture under the Kanso Viola theme: discounts with old price, new price and when they end, over the whole screen, and the focus on a deal](docs/screenshots/big-picture-store.webp) |
+| ![A game's sheet in Big Picture under the Kanso Menta theme, with the description and the genres, Play, a launch profile, favourite, status, Up next, and one line with play time, last session, achievements, time to finish, Steam reviews and compatibility](docs/screenshots/big-picture-game.webp) | ![The Store in Big Picture under the Kanso Viola theme: discounts with old price, new price and when they end, over the whole screen, and the focus on a deal](docs/screenshots/big-picture-store.webp) |
 | ![What should I play tonight, in Big Picture under the Kanso OLED theme: three cards, two of them face down and the one in the middle turned, with the picture of its game behind](docs/screenshots/big-picture-tonight.webp) | ![Now playing, in Big Picture: the picture of the open game fills the screen, with its logo and, below, Back to the game and Close game](docs/screenshots/big-picture-now.webp) |
-| ![The Statistics in Big Picture under the Aurora theme: hours played, last 30 days, games played, achievements, the hours of the last twelve weeks and the covers of the games played most](docs/screenshots/big-picture-stats.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the words typed so far, how many games have them and the keyboard on screen](docs/screenshots/big-picture-search.webp) |
+| ![The Statistics in Big Picture under the Aurora theme: hours played, last 30 days, games played, achievements, the hours of the last twelve weeks and the covers of the games played most](docs/screenshots/big-picture-stats.webp) | ![The search in Big Picture under the Kanso Ambra theme, with the letters typed so far, how many games match them and the keyboard on screen](docs/screenshots/big-picture-search.webp) |
 
 Every command, how to start it with Windows and how it behaves beside Steam:
 [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
 
 ## Features
 
-- **Navigation**: a clean top bar for **Home**, **Store**, **News**, **Statistics** and
-  **Emulators**, with muted theme-tinted tabs that light up on hover, a soft wave-illuminated
-  frame around the active tab and smooth fade transitions — every aspect customizable in a
-  theme file.
+- **Store**: the discounts of Steam, Epic Games, GOG and the Microsoft Store, loaded as you
+  scroll (up to a hundred pages for each store, thousands of games), plus the free games and a
+  choice of deals from other shops, with a search that asks Steam and GOG themselves, filters by
+  discount and price, and picks close to what you play. A deal opens in its store's app when you
+  have it. Like one to keep it aside, and be told when it is about to end.
+- **DLSS** (on Windows): a game's sheet shows the versions it carries of Super Resolution, Frame
+  Generation and Ray Reconstruction. On request Kanso updates them, keeping the originals and
+  accepting only libraries signed by NVIDIA. How it works, and what is still to be tried on a real
+  PC: [docs/DLSS.md](docs/DLSS.md).
 - **Library**: a grid of covers or a compact list, flexible sorting (title, recent activity,
-  playtime, launches, achievements), instant search, boolean **Smart Collections** (`ALL` / `ANY`
-  rules combining platforms, statuses, genres, tags, playtime ranges and keywords, saved and
-  shared via `.kanso-collections.json`), up to 8 per-game **launch profiles** (alternate
+  playtime, launches, achievements), instant search, **Smart Collections** that fill
+  themselves from your rules, matching all of them or any (platforms, statuses, genres, tags,
+  playtime ranges and keywords, to include or to leave out, shared as
+  `.kanso-collections.json`), up to 8 per-game **launch profiles** (alternate
   executable, CLI arguments, working directory and filtered environment variables), quick addition
   of individual `.exe` games alongside custom folders, and one-click **catalog export**
   (Markdown, formula-safe CSV, JSON) plus shareable Markdown game cards.
@@ -153,13 +215,12 @@ Every command, how to start it with Windows and how it behaves beside Steam:
 - **Quick palette & controller support**: press `Ctrl+K` (`⌘K` on a Mac) anywhere to search and
   launch games (including individual launch profiles), add a local `.exe` game, switch Smart
   Collections, jump between pages, export the library, change themes or run plugin commands, or
-  navigate spatially with a connected controller / gamepad.
-- **[Big Picture](#big-picture)**: the Home, the Library, the search, the Store, News and
-  Statistics on a TV, with a controller. See [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md).
+  move from one item to the next with a connected controller.
 - **Portable local backup & automatic snapshots**: export and import settings, Smart
-  Collections, curations, notes, play sessions and user themes in a single secret-free
-  `.kanso-backup.json` file, and enable periodic background snapshot rotation (configurable
-  interval, retention limit and folder, with one-click restore).
+  Collections, favourites, statuses, notes, play sessions and user themes in a single secret-free
+  `.kanso-backup.json` file that works on Windows and on a Mac, whichever it comes from, and enable
+  periodic background snapshot rotation (configurable interval, retention limit and folder, with
+  one-click restore).
 - **Covers and details** from [SteamGridDB](https://www.steamgriddb.com) (with your own free
   key) and the Steam store, in your language. Steam games get covers without a key.
 - **Play time, status & annual statistics**: Steam's counters are read from its local files;
@@ -171,20 +232,15 @@ Every command, how to start it with Windows and how it behaves beside Steam:
 - **Home**: what to pick up again, a queue of what to play next, your most played games,
   suggestions by genre and the best discounts, over a pixel-art background that follows the
   season, the holidays and, if you turn it on, the weather.
-- **Store**: every current discount of Steam, Epic Games, GOG and the Microsoft Store, loaded as
-  you scroll, plus the free games and a choice of deals from other shops, with a search, filters
-  by discount and price, and picks close to what you play. Like a deal to keep it aside, and be
-  told when it is about to end.
 - **News** about PC games and hardware, from the sites' own public feeds.
-- **Emulators**: about twenty are recognised (RetroArch, Dolphin, PCSX2, DuckStation, RPCS3,
-  PPSSPP and others), each with the games in the folders its own settings list. Kanso starts
-  the emulator with the game and downloads nothing. See [docs/EMULATORS.md](docs/EMULATORS.md).
-- **DLSS** (on Windows): a game's sheet shows the versions of DLSS it carries. On request Kanso
-  updates them, keeping the originals and accepting only libraries signed by NVIDIA. See
-  [docs/DLSS.md](docs/DLSS.md).
-- **In-app updates**: checks GitHub Releases automatically on startup (or manually in
-  *Settings → General*) and proposes new versions in a dialog matching your active theme, with
-  direct download and SHA-256 verification.
+- **Emulators**: more than twenty are recognised (RetroArch, Dolphin, PCSX2, DuckStation, RPCS3,
+  PPSSPP and others), with the games in the folders their own settings list or, for the few whose
+  settings Kanso does not read, in those you add. Kanso starts
+  the emulator with the game and downloads nothing. See [docs/EMULATORS.md](docs/EMULATORS.md) (in Italian).
+- **In-app updates**: Kanso finds, checks and installs its new versions, when you say yes: see
+  [Updates](#updates).
+- **Navigation**: a bar at the top for **Home**, **Store**, **News**, **Statistics** and
+  **Emulators**; a theme can change its place, its style, its colours and its animations.
 - **Accessibility**: text size, high contrast, reduced motion, high-legibility fonts and a
   stronger keyboard focus, on top of any theme.
 - **Four languages**: English, Italian, Spanish and Russian — including automatic translation
@@ -208,10 +264,14 @@ Signing is on its way: see the [code signing policy](#code-signing-policy).
 
 ### On a Mac
 
-Get `Kanso_…_universal.dmg` from the
+The Mac version comes with the releases after 0.7.1. Get `Kanso_…_universal.dmg` from the
 [Releases page](https://github.com/SpheralComa441/Kanso/releases), from the most recent release that
-has it: one file for Apple silicon and Intel, for macOS 14 or later. Open it and drag Kanso to the *Applications* folder;
-from there it can also update itself.
+has it (a release can be for Windows alone): one file for Apple silicon and Intel, for macOS 14 or
+later. Open it and drag Kanso to the *Applications* folder; from there it can also update itself.
+
+The Mac version is new. Its automated tests pass on a Mac, but nobody has seen it yet with the
+real store clients, a controller or a TV: [tell us](https://github.com/SpheralComa441/Kanso/issues)
+how it goes on yours.
 
 **The first time, macOS will not open it.** It says that it could not check Kanso for malware,
 not that it found any. Apple checks (*notarizes*) the apps of those who pay for its developer
@@ -227,27 +287,31 @@ app you have no reason to trust, and it is right. Before you do, you can check t
 the one built here: `shasum -a 256` followed by its name, in Terminal, gives the sum that the
 release lists in `SHA256SUMS.txt`.
 
-What this page says of the PC holds for the Mac too, but for this:
+What this page says of the PC holds for the Mac too, except for this:
 
 | | On a Mac |
 |---|---|
 | **Stores** | Steam, Epic Games, GOG, EA app, Battle.net and Riot Client. Ubisoft Connect, the Xbox app with Game Pass, Amazon Games, Rockstar Games Launcher and HoYoPlay have no client for the Mac, so Kanso does not offer them there |
-| **Not installed yet** | Of the games you own on Epic Games, GOG, EA and Battle.net, those made for the Mac, and the few for which nothing says it. What Kanso reads of Steam does not say which are, so its games are all listed, also those made only for Windows |
+| **Not installed yet** | Of the games you own on Epic Games, GOG, EA and Battle.net, those made for the Mac, and the few for which Kanso cannot tell. What Kanso reads of Steam does not say which are, so its games are all listed, also those made only for Windows |
 | **Loose games** | Apps (`.app`), or the folders they are in, in place of `.exe` files |
 | **Emulators** | Those that are made for the Mac too |
-| **Not there** | DLSS, whose files are of Windows games, and going back to Kanso with the Xbox button |
+| **Not there** | DLSS, whose files belong to Windows games, and going back to Kanso with the Xbox button |
 
-The Mac version is new. Its automated tests pass on a Mac, but nobody has seen it yet with the
-real store clients, a controller or a TV: [tell us](https://github.com/SpheralComa441/Kanso/issues)
-how it goes on yours.
+| | |
+|---|---|
+| ![The library of Kanso on a Mac under the Aurora theme: the games of Steam, Epic Games, GOG, EA app, Battle.net and Riot Client in one grid, with Add app in place of Add .exe](docs/screenshots/mac-library.webp) | ![A game's sheet on a Mac, with Show in Finder in place of Open folder](docs/screenshots/mac-game.webp) |
+
+![The Home of Big Picture on a Mac, with the battery beside the clock and the signs of a PlayStation controller at the bottom](docs/screenshots/mac-big-picture.webp)
 
 ### Updates
 
 Once installed, Kanso checks GitHub Releases automatically on startup (configurable in
 *Settings → General*) and offers to download, SHA-256 verify and install new versions directly
-in the app, in a dialog styled to match your active theme.
+in the app, in a dialog styled to match your active theme. Windows and Mac normally
+come out together, with the same version number: each Kanso takes its own file, and does not offer
+you a version made for the other system alone.
 
-![The in-app update dialog styled to match the active theme, showing the release notes of Kanso 0.7.0 and SHA-256 verification](docs/screenshots/updater.webp)
+![The in-app update dialog styled to match the active theme, showing the release notes of Kanso 0.7.1 and SHA-256 verification](docs/screenshots/updater.webp)
 
 ## Themes and plugins
 
@@ -264,7 +328,7 @@ in the app, in a dialog styled to match your active theme.
   other than Steam are off until you switch them on, and background batch filling can be toggled
   and throttled in *Settings → Plugins*. To write your own: [docs/PLUGINS.md](docs/PLUGINS.md).
 
-![The same Home page under eight themes: five built in and three from theme files, with the page tabs at the top, at the bottom, on the left and in the side panel](docs/screenshots/themes-demo.gif)
+![The same Home page under eight themes: five built in and three from theme files, one of which puts the page tabs at the bottom](docs/screenshots/themes-demo.gif)
 
 Themes and plugins talk to Kanso only through the formats described in those guides. They are
 your own work: publish them wherever you like, under the licence you choose.
@@ -296,13 +360,14 @@ The whole picture, and how to report a problem privately: [SECURITY.md](SECURITY
 ## Status
 
 Kanso is young and in active development (0.7.x); it has been built by very few people and
-tried on very few PCs, and on even fewer Macs. Over 500 automated tests cover the store
+tried on very few PCs, and on even fewer Macs. About 800 automated tests cover the store
 parsers, the local SQLite library and portable JSON backups, Smart Collections, the in-app
 updater, the theme validator and every official plugin, while the installers for Windows and
 the app for the Mac are built and tested automatically on every release — yet much of what
 talks to a real store client or a live web service has still been exercised mostly against
-recorded or constructed data. What nobody has seen working yet is listed, line by line, in
-[docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md). If something does not work on your PC or Mac,
+recorded or constructed data. Among what is still to be seen on a real computer are the update of
+DLSS in a game, and the Mac version with the stores' real apps. What nobody has seen working yet is listed, line by line, in
+[docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md) (in Italian). If something does not work on your PC or Mac,
 [open an issue](https://github.com/SpheralComa441/Kanso/issues): it is the most useful thing
 you can do for the project.
 
