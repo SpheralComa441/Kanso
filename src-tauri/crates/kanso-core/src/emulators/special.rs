@@ -2,36 +2,65 @@
 //!
 //! - **RetroArch** runs many systems, each through a *core*. Its games are in its playlists
 //!   (`playlists/*.lpl`, JSON), which also say which core runs each one.
-//! - **RPCS3** keeps a list of games by serial (`config/games.yml`), each a folder holding the
+//! - **RPCS3** keeps a list of games by serial (`games.yml`), each a folder holding the
 //!   game's `EBOOT.BIN` and a `PARAM.SFO` with its title.
 //! - **shadPS4** runs games that are folders: each holds an `eboot.bin`, the same file name
 //!   for every game, and a `sce_sys/param.sfo` with its title.
 
+use super::bundle;
+use super::own_settings::Places;
 use super::roms::{game_title, rom_title, RomFile, MAX_GAMES_PER_EMULATOR};
+use crate::mac_bundle;
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// A path as RetroArch writes it: `:\cores\x.dll` is relative to RetroArch's folder.
-fn retroarch_path(raw: &str, exe_dir: &Path) -> PathBuf {
-    match raw.strip_prefix(':') {
-        Some(relative) => exe_dir.join(relative.trim_start_matches(['\\', '/'])),
-        None => PathBuf::from(raw),
+/// A path as RetroArch writes it: `:\cores\x.dll` is relative to RetroArch's folder. On a Mac
+/// it is relative to the app itself, and `~/x` to the user's folder.
+fn retroarch_path(raw: &str, exe_dir: &Path, places: &Places) -> PathBuf {
+    let below = |start: &Path, relative: &str| start.join(relative.trim_start_matches(['\\', '/']));
+    if let Some(relative) = raw.strip_prefix(':') {
+        let app = if places.os.is_mac() { mac_bundle::enclosing_app(exe_dir) } else { None };
+        return below(app.as_deref().unwrap_or(exe_dir), relative);
+    }
+    match (raw.strip_prefix('~'), &places.home) {
+        (Some(relative), Some(home)) if relative.is_empty() || relative.starts_with('/') => below(home, relative),
+        _ => PathBuf::from(raw),
+    }
+}
+
+/// On a Mac, the folder RetroArch keeps its settings in and the one of its playlists. Both are
+/// next to the app when it is portable: a `portable.txt` there says so, or the app itself, and
+/// the copy Steam installs always is.
+fn mac_retroarch_dirs(exe_dir: &Path, places: &Places) -> (PathBuf, PathBuf) {
+    let beside = bundle::folder_of(places.os, exe_dir);
+    let says_so = || {
+        mac_bundle::enclosing_app(exe_dir)
+            .and_then(|app| mac_bundle::read_info(&app.join("Contents/Info.plist")))
+            .is_some_and(|info| info.get("RAPortableInstall").and_then(|value| value.as_boolean()) == Some(true))
+    };
+    let from_steam = || beside.components().any(|part| part.as_os_str().eq_ignore_ascii_case("steamapps"));
+    let portable = beside.join("portable.txt").is_file() || from_steam() || says_so();
+    match (places.app_support("RetroArch"), places.documents.first()) {
+        (Some(settings), Some(documents)) if !portable => (settings.join("config"), documents.join("RetroArch/playlists")),
+        _ => (beside.join("config"), beside.join("playlists")),
     }
 }
 
 /// The folder RetroArch keeps its playlists in: `playlists` next to the executable, unless
-/// `retroarch.cfg` (next to the executable or in `%APPDATA%\RetroArch`) names another one.
-fn playlists_dir(exe_dir: &Path) -> PathBuf {
-    let appdata_dir = std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(|appdata| appdata.join("RetroArch"));
-    let cfg_candidates = [
-        Some(exe_dir.join("retroarch.cfg")),
-        appdata_dir.as_ref().map(|dir| dir.join("retroarch.cfg")),
-    ];
+/// `retroarch.cfg` (next to the executable or in `%APPDATA%\RetroArch`) names another one. For a
+/// Mac see [`mac_retroarch_dirs`].
+pub(super) fn playlists_dir(exe_dir: &Path, places: &Places) -> PathBuf {
+    let mac = places.os.is_mac().then(|| mac_retroarch_dirs(exe_dir, places));
+    let appdata_dir = places.appdata.as_ref().map(|appdata| appdata.join("RetroArch"));
+    let cfg_candidates = match &mac {
+        Some((settings, _)) => [Some(settings.join("retroarch.cfg")), None],
+        None => [
+            Some(exe_dir.join("retroarch.cfg")),
+            appdata_dir.as_ref().map(|dir| dir.join("retroarch.cfg")),
+        ],
+    };
     let configured = cfg_candidates
         .into_iter()
         .flatten()
@@ -45,8 +74,11 @@ fn playlists_dir(exe_dir: &Path) -> PathBuf {
             })
         });
     match configured.as_deref() {
-        Some(value) if !value.is_empty() && value != "default" => retroarch_path(value, exe_dir),
+        Some(value) if !value.is_empty() && value != "default" => retroarch_path(value, exe_dir, places),
         _ => {
+            if let Some((_, playlists)) = mac {
+                return playlists;
+            }
             let local = exe_dir.join("playlists");
             if local.is_dir() {
                 local
@@ -71,12 +103,12 @@ pub struct PlaylistGame {
 /// What RetroArch's playlists hold: the games that can be started (their file exists and a
 /// core is known for them), and how many were left out for lack of a core. RetroArch writes
 /// `DETECT` for the core until the game has been started once from RetroArch itself.
-pub fn retroarch_games(exe_dir: &Path) -> (Vec<PlaylistGame>, usize) {
+pub fn retroarch_games(exe_dir: &Path, places: &Places) -> (Vec<PlaylistGame>, usize) {
     let mut games = Vec::new();
     let mut without_core = 0;
     let mut seen: HashSet<String> = HashSet::new();
 
-    let mut playlists: Vec<PathBuf> = fs::read_dir(playlists_dir(exe_dir))
+    let mut playlists: Vec<PathBuf> = fs::read_dir(playlists_dir(exe_dir, places))
         .map(|entries| {
             entries
                 .flatten()
@@ -105,12 +137,12 @@ pub fn retroarch_games(exe_dir: &Path) -> (Vec<PlaylistGame>, usize) {
             };
             // "archive.zip#game.sfc": check if the literal path exists first (a folder or file
             // name itself can contain '#'), otherwise split at the last '#' for archive entries.
-            let full_candidate = retroarch_path(content, exe_dir);
+            let full_candidate = retroarch_path(content, exe_dir, places);
             let (file, resolved_content) = if full_candidate.is_file() {
                 let s = full_candidate.to_string_lossy().into_owned();
                 (full_candidate, s)
             } else if let Some((archive, entry)) = content.rsplit_once('#') {
-                let archive_path = retroarch_path(archive, exe_dir);
+                let archive_path = retroarch_path(archive, exe_dir, places);
                 let s = format!("{}#{entry}", archive_path.to_string_lossy());
                 (archive_path, s)
             } else {
@@ -124,7 +156,7 @@ pub fn retroarch_games(exe_dir: &Path) -> (Vec<PlaylistGame>, usize) {
                 without_core += 1;
                 continue;
             };
-            let core = retroarch_path(&core, exe_dir);
+            let core = retroarch_path(&core, exe_dir, places);
             if !core.is_file() {
                 without_core += 1;
                 continue;
@@ -145,18 +177,18 @@ pub fn retroarch_games(exe_dir: &Path) -> (Vec<PlaylistGame>, usize) {
 }
 
 /// The core RetroArch's playlists name for `content`, looked up again when the game starts.
-pub fn retroarch_core_for(exe_dir: &Path, content: &str) -> Option<PathBuf> {
-    let full_candidate = retroarch_path(content, exe_dir);
+pub fn retroarch_core_for(exe_dir: &Path, content: &str, places: &Places) -> Option<PathBuf> {
+    let full_candidate = retroarch_path(content, exe_dir, places);
     let resolved = if full_candidate.is_file() {
         full_candidate.to_string_lossy().into_owned()
     } else if let Some((archive, entry)) = content.rsplit_once('#') {
-        format!("{}#{entry}", retroarch_path(archive, exe_dir).to_string_lossy())
+        format!("{}#{entry}", retroarch_path(archive, exe_dir, places).to_string_lossy())
     } else {
         full_candidate.to_string_lossy().into_owned()
     };
     let content_key = content.replace('\\', "/").to_lowercase();
     let resolved_key = resolved.replace('\\', "/").to_lowercase();
-    retroarch_games(exe_dir)
+    retroarch_games(exe_dir, places)
         .0
         .into_iter()
         .find(|game| {
@@ -206,11 +238,17 @@ pub fn sfo_title(bytes: &[u8]) -> Option<String> {
 
 /// The games RPCS3 lists: for each folder in `games.yml`, the `EBOOT.BIN` that starts it and
 /// the title its `PARAM.SFO` gives (the folder's name when there is none).
-pub fn rpcs3_games(exe_dir: &Path) -> Vec<RomFile> {
+pub fn rpcs3_games(exe_dir: &Path, places: &Places) -> Vec<RomFile> {
+    let beside = bundle::folder_of(places.os, exe_dir);
     // A `portable` folder next to the executable holds everything, when it exists
-    let root = Some(exe_dir.join("portable")).filter(|dir| dir.is_dir()).unwrap_or_else(|| exe_dir.to_path_buf());
+    let root = Some(beside.join("portable"))
+        .filter(|dir| dir.is_dir())
+        .or_else(|| places.app_support("rpcs3"))
+        .unwrap_or(beside);
+    // On a Mac it is not in a `config` folder
     let Some(text) = [root.join("config").join("games.yml"), root.join("games.yml")]
         .iter()
+        .skip(usize::from(places.os.is_mac()))
         .find_map(|path| fs::read_to_string(path).ok())
     else {
         return Vec::new();
@@ -421,7 +459,7 @@ pub(crate) mod tests {
             &format!("BLUS30443: {}/\nNPUB30910: \"{}\"\nBLES00000: {}\nnot a pair\n", disc.display(), installed.display(), gone.display()),
         );
 
-        let games: Vec<(String, String)> = rpcs3_games(&exe_dir)
+        let games: Vec<(String, String)> = rpcs3_games(&exe_dir, &s.places())
             .into_iter()
             .map(|game| (game.title, game.path.strip_prefix(&s.root).unwrap().to_string_lossy().replace('\\', "/")))
             .collect();
@@ -432,7 +470,7 @@ pub(crate) mod tests {
                 ("NPUB30910".to_string(), "RPCS3/dev_hdd0/game/NPUB30910/USRDIR/EBOOT.BIN".to_string()),
             ]
         );
-        assert!(rpcs3_games(&s.root.join("nowhere")).is_empty());
+        assert!(rpcs3_games(&s.root.join("nowhere"), &s.places()).is_empty());
     }
 
     #[test]
@@ -472,21 +510,21 @@ pub(crate) mod tests {
         // RetroArch's history lives next to the executable, not among the playlists
         s.file("RetroArch/content_history.lpl", "{}");
 
-        let (games, without_core) = retroarch_games(&exe_dir);
+        let (games, without_core) = retroarch_games(&exe_dir, &s.places());
         let listed: Vec<(&str, &Path)> = games.iter().map(|game| (game.title.as_str(), game.core.as_path())).collect();
         assert_eq!(listed, [("Super Mario World", snes.as_path()), ("zelda", snes.as_path())]);
         assert_eq!(without_core, 1, "Sonic has no core yet");
         assert!(games[1].content.contains('#'), "the archive is passed to RetroArch as it wrote it");
-        assert_eq!(retroarch_core_for(&exe_dir, &games[0].content.to_uppercase()).as_deref(), Some(snes.as_path()));
-        assert_eq!(retroarch_core_for(&exe_dir, "elsewhere.sfc"), None);
+        assert_eq!(retroarch_core_for(&exe_dir, &games[0].content.to_uppercase(), &s.places()).as_deref(), Some(snes.as_path()));
+        assert_eq!(retroarch_core_for(&exe_dir, "elsewhere.sfc", &s.places()), None);
 
         // Another playlists folder, named in retroarch.cfg; and no playlists at all
         s.file("Elsewhere/lists/a.lpl", &format!(r#"{{"default_core_path":{},"items":[{{"path":{}}}]}}"#, quote(&snes), quote(&sonic)));
         s.file("RetroArch/retroarch.cfg", &format!("video_driver = \"vulkan\"\nplaylist_directory = {}\n", quote(&s.root.join("Elsewhere/lists")).replace("\\\\", "\\")));
-        let (elsewhere, _) = retroarch_games(&exe_dir);
+        let (elsewhere, _) = retroarch_games(&exe_dir, &s.places());
         assert_eq!(elsewhere.len(), 1);
         assert_eq!(elsewhere[0].title, "Sonic The Hedgehog", "no label: the file's name, cleaned");
-        assert_eq!(retroarch_games(&s.root.join("nowhere")), (Vec::new(), 0));
+        assert_eq!(retroarch_games(&s.root.join("nowhere"), &s.places()), (Vec::new(), 0));
 
         // Portable RetroArch playlists write :\Roms\... relative to the RetroArch folder
         let portable_rom = s.file("RetroArch/downloads/Chrono Trigger (USA).sfc", "x");
@@ -503,9 +541,70 @@ pub(crate) mod tests {
                 serde_json::to_string(portable_rel).unwrap()
             ),
         );
-        let (with_portable, _) = retroarch_games(&exe_dir);
+        let (with_portable, _) = retroarch_games(&exe_dir, &s.places());
         let chrono = with_portable.iter().find(|g| g.title == "Chrono Trigger").expect("portable ROM");
         assert_eq!(Path::new(&chrono.content), portable_rom.as_path());
-        assert_eq!(retroarch_core_for(&exe_dir, &chrono.content).as_deref(), Some(snes.as_path()));
+        assert_eq!(retroarch_core_for(&exe_dir, &chrono.content, &s.places()).as_deref(), Some(snes.as_path()));
+    }
+
+    #[test]
+    fn a_mac_keeps_retroarch_s_playlists_in_documents() {
+        let s = Scratch::new("mac-retroarch");
+        let places = s.mac_places();
+        let exe_dir = s.dir("Applications/RetroArch.app/Contents/MacOS");
+        let core = s.file("Home/Library/Application Support/RetroArch/cores/snes9x_libretro.dylib", "x");
+        let quote = |path: &Path| serde_json::to_string(&path.to_string_lossy()).unwrap();
+        let playlist = |rom: &Path, core: &str| format!(r#"{{"items":[{{"path":{},"label":"","core_path":"{core}"}}]}}"#, quote(rom));
+        let titles = |places: &Places| -> Vec<String> { retroarch_games(&exe_dir, places).0.into_iter().map(|game| game.title).collect() };
+
+        // As installed, with the core written from the user's folder
+        let mario = s.file("Roms/Mario.sfc", "x");
+        s.file("Home/Documents/RetroArch/playlists/snes.lpl", &playlist(&mario, "~/Library/Application Support/RetroArch/cores/snes9x_libretro.dylib"));
+        assert_eq!(titles(&places), ["Mario"]);
+        assert_eq!(retroarch_core_for(&exe_dir, &mario.to_string_lossy(), &places), Some(core.clone()));
+
+        // The playlists folder its settings name, from the user's folder and in full
+        let zelda = s.file("Roms/Zelda.sfc", "x");
+        s.file("Home/Lists/snes.lpl", &playlist(&zelda, &core.to_string_lossy().replace('\\', "\\\\")));
+        let settings = "Home/Library/Application Support/RetroArch/config/retroarch.cfg";
+        for written in ["~/Lists".to_string(), s.root.join("Home/Lists").to_string_lossy().into_owned()] {
+            s.file(settings, &format!("playlist_directory = \"{written}\"\n"));
+            assert_eq!(titles(&places), ["Zelda"], "{written}");
+        }
+        s.file(settings, "playlist_directory = \"default\"\n");
+        assert_eq!(titles(&places), ["Mario"]);
+
+        // Portable: everything is next to the app, and `:` is the app itself
+        let metroid = s.file("Applications/RetroArch.app/Metroid.sfc", "x");
+        s.file("Applications/playlists/snes.lpl", &playlist(Path::new(":/Metroid.sfc"), &core.to_string_lossy().replace('\\', "\\\\")));
+        assert_eq!(titles(&places), ["Mario"]);
+        s.file("Applications/portable.txt", "");
+        assert_eq!(titles(&places), ["Metroid"]);
+        assert_eq!(Path::new(&retroarch_games(&exe_dir, &places).0[0].content), metroid);
+
+        // So is the copy Steam installs, which has no such file, and an app that says it of itself
+        let steam = Path::new("/Users/ada/Library/Application Support/Steam/steamapps/common/RetroArch/RetroArch.app/Contents/MacOS");
+        assert_eq!(playlists_dir(steam, &places), Path::new("/Users/ada/Library/Application Support/Steam/steamapps/common/RetroArch/playlists"));
+        let own = mac_bundle::testing::app(&s.dir("Other"), "RetroArch", &[("CFBundleExecutable", "RetroArch"), ("RAPortableInstall", "true")]);
+        assert_eq!(playlists_dir(&own.join("Contents/MacOS"), &places), s.root.join("Other/playlists"));
+    }
+
+    #[test]
+    fn a_mac_keeps_rpcs3_s_list_with_its_settings() {
+        let s = Scratch::new("mac-rpcs3");
+        let places = s.mac_places();
+        let exe_dir = s.dir("Applications/RPCS3.app/Contents/MacOS");
+        let list = |serial: &str, name: &str| {
+            s.file(&format!("PS3/{name}/PS3_GAME/USRDIR/EBOOT.BIN"), "x");
+            format!("{serial}: {}/\n", s.root.join("PS3").join(name).display())
+        };
+        let titles = || -> Vec<String> { rpcs3_games(&exe_dir, &places).into_iter().map(|game| game.title).collect() };
+        assert!(titles().is_empty());
+        s.file("Home/Library/Application Support/rpcs3/games.yml", &list("BLUS30443", "Demons Souls"));
+        // The folder it is in on Windows means nothing here
+        s.file("Home/Library/Application Support/rpcs3/config/games.yml", &list("BLES00000", "Wrong"));
+        assert_eq!(titles(), ["Demons Souls"]);
+        s.file("Applications/portable/games.yml", &list("BLES01807", "Journey"));
+        assert_eq!(titles(), ["Journey"], "a portable one keeps it next to the app");
     }
 }

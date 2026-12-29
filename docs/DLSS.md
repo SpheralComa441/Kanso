@@ -10,6 +10,8 @@ the Italian one.*
 
 ## In breve
 
+- **Riguarda solo Windows.** Le librerie DLSS sono file di giochi per Windows: su un Mac Kanso non ne
+  parla, non le cerca, non le scarica e non scrive nulla.
 - **Leggere le versioni non contatta nessuno e non cambia nulla.** Kanso cerca nella cartella
   del gioco tre file — `nvngx_dlss.dll` (Super Resolution), `nvngx_dlssg.dll` (Frame
   Generation), `nvngx_dlssd.dll` (Ray Reconstruction) — e ne legge la versione.
@@ -101,6 +103,8 @@ di gioco vera; un aggiornamento vero del gioco dopo una sostituzione.
 
 ## In short
 
+- **It concerns Windows only.** DLSS libraries are files of Windows games: on a Mac Kanso does not
+  mention them, look for them or download them, and writes nothing.
 - **Reading the versions contacts nobody and changes nothing.** Kanso looks in the game's
   folder for three files — `nvngx_dlss.dll` (Super Resolution), `nvngx_dlssg.dll` (Frame
   Generation), `nvngx_dlssd.dll` (Ray Reconstruction) — and reads each one's version.

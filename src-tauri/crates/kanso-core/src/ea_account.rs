@@ -11,12 +11,14 @@
 //! everything else, until the user signs out. The token is used straight away, from this PC,
 //! to ask EA for the list of games, and is never written anywhere.
 //!
-//! The addresses and the questions are the ones the EA library of Playnite uses.
+//! The addresses and the questions are the ones the EA library of Playnite uses; on a Mac also two
+//! fields that EA's own client for the Mac reads.
 
 use crate::accounts::StoreError;
 use crate::cleaner::clean_game_title;
 use crate::models::GamePlatform;
 use crate::owned::OwnedGame;
+use crate::platform::Os;
 use crate::scanner::exe_pick::slugify;
 use crate::signin::{is_sign_in_page, on_site, script_text, SignInFlow, Step, READ_ANSWER_SCRIPT};
 use serde_json::{json, Value};
@@ -175,6 +177,76 @@ const ENTITLEMENTS_QUERY: &str = "query getEntitlements($limit: Int, $next: Stri
 
 const OFFERS_QUERY: &str = "query getOffers($offerIds: [String!]!) { gameProducts(offerIds: $offerIds, locale: \"DEFAULT\") { items { id originOfferId gameSlug baseItem { title packArt { largestImage { path } } keyArt { largestImage { path } } } } } }";
 
+/// [`ENTITLEMENTS_QUERY`] on `os`: on a Mac also the products made for the Mac alone.
+fn entitlements_query(os: Os) -> String {
+    match os {
+        Os::MacOs => ENTITLEMENTS_QUERY.replace("platforms: [PC]", "platforms: [PC, MAC, MAC_PC]"),
+        Os::Windows | Os::Other => ENTITLEMENTS_QUERY.to_string(),
+    }
+}
+
+/// [`OFFERS_QUERY`] on `os`: on a Mac also which systems a product is made for, in the fields
+/// EA's own client for the Mac reads.
+fn offers_query(os: Os) -> String {
+    match os {
+        Os::MacOs => OFFERS_QUERY.replace(
+            " gameSlug ",
+            " gameSlug gamePlatformDetails { gamePlatform } processorArchitectureDetails { platform processorArchitecture } ",
+        ),
+        Os::Windows | Os::Other => OFFERS_QUERY.to_string(),
+    }
+}
+
+/// Old games whose program for the Mac is 32-bit, which macOS has not opened since 10.15, by
+/// EA's name for them. EA still says they are made for the Mac, and leaves out the rest.
+/// Checked in December 2026 on PCGamingWiki, in the notices of GOG, Steam and the Mac App Store and
+/// on EA's forum. Of some a 64-bit program came out later in another store, not in EA's.
+const MAC_32_BIT_GAMES: [&str; 20] = [
+    "batman-arkham-asylum",
+    "bejeweled-3",
+    "blackguards",
+    "bookworm",
+    "escape-rosecliff-island",
+    "lego-batman",
+    "lego-batman-dc-superheroes",
+    "lego-star-wars-3-the-clone-wars",
+    "lego-star-wars-the-complete-saga",
+    "peggle",
+    "peggle-nights",
+    "plants-vs-zombies",
+    "simcity",
+    "spore",
+    "the-bards-tale",
+    "the-book-of-unwritten-tales-2",
+    "the-sims-medieval",
+    "wasteland",
+    "wasteland-2",
+    "zumas-revenge",
+];
+
+/// Whether the product runs on the Macs Kanso runs on. EA says for each edition which systems it
+/// is made for (`PC`, `MAC`, `MAC_PC`) and, of most, which programs it has: one for each system,
+/// not always saying whether it is 32 or 64-bit. Only where it does not is [`MAC_32_BIT_GAMES`]
+/// looked at. An edition with a program for the PC and none for the Mac has nothing to install.
+fn runs_on_mac(item: &Value) -> bool {
+    let made_for_mac = item
+        .pointer("/gamePlatformDetails/gamePlatform")
+        .and_then(Value::as_str)
+        .is_some_and(|systems| systems.split('_').any(|system| system == "MAC"));
+    let programs: &[Value] = item.get("processorArchitectureDetails").and_then(Value::as_array).map_or(&[], Vec::as_slice);
+    let for_mac = programs.iter().find(|program| program.get("platform").and_then(Value::as_str) == Some("MAC"));
+    if !made_for_mac || (for_mac.is_none() && !programs.is_empty()) {
+        return false;
+    }
+    match for_mac.and_then(|program| program.get("processorArchitecture")?.as_str()) {
+        Some(bits) => bits != "ARCH_32",
+        None => {
+            let slug = item.get("gameSlug").and_then(Value::as_str).unwrap_or_default();
+            !MAC_32_BIT_GAMES.contains(&slug)
+        }
+    }
+}
+
 impl EaApi {
     pub fn new() -> Self {
         Self::with_service(GRAPHQL)
@@ -232,13 +304,20 @@ impl EaApi {
         Ok(EaPlayer { id: text("pd"), name: text("displayName") })
     }
 
-    /// The base games of the account for PC, ready to join the library as not installed.
+    /// The base games of the account made for this system, ready to join the library as not
+    /// installed.
     pub fn owned_games(&self, token: &str) -> Result<Vec<OwnedGame>, StoreError> {
+        self.owned_games_on(Os::HERE, token)
+    }
+
+    /// [`Self::owned_games`] on `os`: those for PC, or those that run on a Mac.
+    fn owned_games_on(&self, os: Os, token: &str) -> Result<Vec<OwnedGame>, StoreError> {
         // The offers the account owns, a page at a time
         let mut offers: Vec<String> = Vec::new();
         let mut next: Option<String> = None;
+        let query = entitlements_query(os);
         for _ in 0..MAX_PAGES {
-            let answer = self.ask(token, "library", ENTITLEMENTS_QUERY, json!({ "limit": PAGE, "next": next }))?;
+            let answer = self.ask(token, "library", &query, json!({ "limit": PAGE, "next": next }))?;
             let owned = answer
                 .pointer("/data/me/ownedGameProducts")
                 .ok_or_else(|| StoreError::Unexpected("library: the answer lists no games".into()))?;
@@ -257,9 +336,13 @@ impl EaApi {
 
         // Their names and art
         let mut games: Vec<OwnedGame> = Vec::new();
+        let query = offers_query(os);
         for chunk in offers.chunks(PAGE) {
-            let answer = self.ask(token, "games", OFFERS_QUERY, json!({ "offerIds": chunk }))?;
+            let answer = self.ask(token, "games", &query, json!({ "offerIds": chunk }))?;
             for item in answer.pointer("/data/gameProducts/items").and_then(Value::as_array).into_iter().flatten() {
+                if os.is_mac() && !runs_on_mac(item) {
+                    continue;
+                }
                 if let Some(game) = game_of(item) {
                     if !games.iter().any(|known| known.game.id == game.game.id) {
                         games.push(game);
@@ -276,7 +359,8 @@ fn plain_offer_id(id: &str) -> bool {
 }
 
 /// The library entry for a game EA describes. Its id is the one the scanner gives the same
-/// game once installed (from its name), so that installing it turns this entry into that one.
+/// game once installed (from its name), so that installing it turns this entry into that one. The
+/// scanner knows EA's own games only: one of another publisher stays as it is.
 fn game_of(item: &Value) -> Option<OwnedGame> {
     let offer = item.get("originOfferId").and_then(Value::as_str).filter(|id| plain_offer_id(id))?;
     let title = item.pointer("/baseItem/title").and_then(Value::as_str).map(str::trim).filter(|title| !title.is_empty())?;
@@ -416,6 +500,7 @@ pub(crate) mod tests {
                 return (200, r#"{"data":{"me":{"player":{"pd":"1000123456789","psd":"1000987654321","displayName":"PlayerOne"}}}}"#.to_string());
             }
             if query.contains("ownedGameProducts") {
+                assert_eq!(query, ENTITLEMENTS_QUERY, "a PC asks what it always has");
                 assert_eq!(variables["limit"], 100);
                 return match variables["next"].as_str() {
                     None => (200, r#"{"data":{"me":{"ownedGameProducts":{"next":"100","items":[
@@ -433,6 +518,7 @@ pub(crate) mod tests {
                 };
             }
             if query.contains("gameProducts") {
+                assert_eq!(query, OFFERS_QUERY, "a PC asks what it always has");
                 let ids: Vec<&str> = variables["offerIds"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
                 assert_eq!(ids, ["Origin.OFR.50.0002694", "DR:225064100", "Origin.OFR.50.0004444"]);
                 return (200, r#"{"data":{"gameProducts":{"items":[
@@ -452,7 +538,7 @@ pub(crate) mod tests {
 
         assert_eq!(api.player(TOKEN), Ok(EaPlayer { id: "1000123456789".into(), name: "PlayerOne".into() }));
 
-        let games = api.owned_games(TOKEN).expect("library");
+        let games = api.owned_games_on(Os::Windows, TOKEN).expect("library");
         let titles: Vec<&str> = games.iter().map(|owned| owned.game.title.as_str()).collect();
         assert_eq!(titles, ["It Takes Two", "Mass Effect\u{2122} Legendary Edition"]);
         let first = &games[0].game;
@@ -471,5 +557,92 @@ pub(crate) mod tests {
         assert!(matches!(api.player("expired-token-0123456789"), Err(StoreError::Refused(_))));
         let dead = EaApi::with_service("http://127.0.0.1:9/graphql");
         assert_eq!(dead.player(TOKEN), Err(StoreError::Unreachable));
+    }
+
+    /// What EA answered in December 2026 about some of its products: the offer, EA's name for the
+    /// game, its title, the systems it is made for, and what its program for the Mac is.
+    const PRODUCTS: [(&str, &str, &str, &str, Option<&str>); 9] = [
+        ("Origin.OFR.50.0002694", "apex-legends", "Apex Legends", "PC", None),
+        ("OFB-EAST:109552299", "the-sims-4", "The Sims\u{2122} 4\n", "MAC_PC", Some("ARCH_32_64")),
+        // An edition for the PC alone of a game that has one for both
+        ("Origin.OFR.50.0001250", "the-sims-3", "The Sims\u{2122} 3", "PC", None),
+        ("OFB-EAST:55107", "the-sims-3", "The Sims\u{2122} 3", "MAC_PC", None),
+        ("OFB-EAST:59474", "dragon-age-2", "Dragon Age 2", "MAC_PC", Some("ARCH_32")),
+        ("DR:91619200", "spore", "SPORE", "MAC_PC", None),
+        // The original is 32-bit and the Director's Cut is not: EA says it of the second only
+        ("Origin.OFR.50.0000667", "wasteland-2", "Wasteland\u{2122} 2 Classic Edition", "MAC_PC", None),
+        ("Origin.OFR.50.0001613", "mini-metro", "Mini Metro", "MAC_PC", Some("ARCH_64")),
+        ("made-up-1", "made-up", "Made Up for the Mac Alone", "MAC", None),
+    ];
+
+    fn product(offer: &str, slug: &str, title: &str, systems: &str, mac_program: Option<&str>) -> Value {
+        let mut programs = vec![json!({ "platform": "PC", "processorArchitecture": null })];
+        if systems != "PC" {
+            programs.push(json!({ "platform": "MAC", "processorArchitecture": mac_program }));
+        }
+        json!({
+            "originOfferId": offer,
+            "gameSlug": slug,
+            "gamePlatformDetails": { "gamePlatform": systems },
+            "processorArchitectureDetails": programs,
+            "baseItem": { "title": title, "packArt": null, "keyArt": null },
+        })
+    }
+
+    #[test]
+    fn on_a_mac_only_the_games_that_run_there_are_listed() {
+        let base_url = spawn(|request: &Request| {
+            let asked: Value = serde_json::from_str(&request.body).unwrap_or_default();
+            let query = asked["query"].as_str().unwrap_or_default();
+            if query.contains("ownedGameProducts") {
+                assert!(query.contains(" platforms: [PC, MAC, MAC_PC],"), "{query}");
+                let items: Vec<Value> = PRODUCTS
+                    .iter()
+                    .map(|(offer, ..)| json!({ "originOfferId": offer, "product": { "baseItem": { "gameType": "BASE_GAME" } } }))
+                    .collect();
+                return (200, json!({ "data": { "me": { "ownedGameProducts": { "next": null, "items": items } } } }).to_string());
+            }
+            assert!(query.contains(" gamePlatformDetails { gamePlatform } "), "{query}");
+            assert!(query.contains(" processorArchitectureDetails { platform processorArchitecture } "), "{query}");
+            let items: Vec<Value> = PRODUCTS.iter().map(|&(offer, slug, title, systems, program)| product(offer, slug, title, systems, program)).collect();
+            (200, json!({ "data": { "gameProducts": { "items": items } } }).to_string())
+        });
+        let games = EaApi::with_service(&base_url).owned_games_on(Os::MacOs, TOKEN).expect("library");
+        let listed: Vec<(&str, Option<&str>)> =
+            games.iter().map(|owned| (owned.game.id.as_str(), owned.game.platform_app_id.as_deref())).collect();
+        assert_eq!(
+            listed,
+            [
+                ("ea:the-sims-4", Some("OFB-EAST:109552299")),
+                ("ea:the-sims-3", Some("OFB-EAST:55107")),
+                ("ea:mini-metro", Some("Origin.OFR.50.0001613")),
+                ("ea:made-up-for-the-mac-alone", Some("made-up-1")),
+            ],
+            "each from its edition for the Mac; those of The Sims are the ids the scanner gives the installed apps"
+        );
+    }
+
+    #[test]
+    fn a_game_runs_on_a_mac_only_when_ea_says_so() {
+        let directors_cut = product("Origin.OFR.50.0001189", "wasteland-2", "Wasteland 2", "MAC_PC", Some("ARCH_64"));
+        assert!(runs_on_mac(&directors_cut), "what EA says of an edition counts more than Kanso's list");
+        // An answer without the field, or with another shape, lists nothing rather than everything
+        for said in [
+            json!({ "gameSlug": "the-sims-4" }),
+            json!({ "gameSlug": "the-sims-4", "gamePlatformDetails": null }),
+            json!({ "gameSlug": "x", "gamePlatformDetails": { "gamePlatform": "PCWIN" } }),
+            json!({ "gameSlug": "x", "gamePlatformDetails": { "gamePlatform": "MACHINE" } }),
+        ] {
+            assert!(!runs_on_mac(&said), "{said}");
+        }
+        // A program for the PC and none for the Mac, as EA answers of This War of Mine
+        assert!(!runs_on_mac(&json!({
+            "gameSlug": "this-war-of-mine",
+            "gamePlatformDetails": { "gamePlatform": "MAC_PC" },
+            "processorArchitectureDetails": [{ "platform": "PC", "processorArchitecture": null }],
+        })));
+        // The programs may be missing altogether, as they are of some editions of The Sims 4
+        assert!(runs_on_mac(&json!({ "gameSlug": "the-sims-4", "gamePlatformDetails": { "gamePlatform": "MAC_PC" }, "processorArchitectureDetails": [] })));
+        assert!(runs_on_mac(&json!({ "gameSlug": "the-sims-4", "gamePlatformDetails": { "gamePlatform": "MAC_PC" } })));
     }
 }

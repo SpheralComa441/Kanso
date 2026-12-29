@@ -646,6 +646,7 @@ export function StoreView({
                 onKeyDown={(event) => {
                   if (event.key === "Enter") searchNow();
                   if (event.key === "Escape" && typed !== "") {
+                    event.preventDefault();
                     event.stopPropagation();
                     clearSearch();
                   }

@@ -70,6 +70,15 @@ const NAMED_KEYS: Record<string, BigCommand> = {
   PageDown: { type: "jump", delta: 1 },
 };
 
+/**
+ * Keys Big Picture leaves alone: the full-screen one belongs to who opened it, the ones with Alt
+ * to the system. On a Mac so do the ones with Cmd (⌘Q, ⌘H): the menu bar gets them only when
+ * nobody here takes them. ⌘K is the search.
+ */
+export function isKeyOfOthers(press: KeyPress, mac: boolean): boolean {
+  return press.key === "F11" || press.altKey || (mac && press.metaKey && press.code !== "KeyK");
+}
+
 export function commandOfKey(press: KeyPress): BigCommand | null {
   if (press.altKey) return null;
   if (press.ctrlKey || press.metaKey) return press.code === "KeyK" && !press.repeat ? { type: "search" } : null;

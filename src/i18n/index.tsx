@@ -8,7 +8,9 @@ import {
 import { en } from "./en";
 import { es } from "./es";
 import { it, type Dictionary, type MessageKey } from "./it";
+import { MAC_TEXTS } from "./mac";
 import { ru } from "./ru";
+import { isMac } from "../lib/platform";
 
 export type { MessageKey } from "./it";
 
@@ -23,7 +25,14 @@ export const LANGUAGE_NAMES: Record<LanguageCode, string> = {
   ru: "Русский",
 };
 
-const DICTIONARIES: Record<LanguageCode, Dictionary> = { it, en, es, ru };
+const DICTIONARIES: Record<LanguageCode, Dictionary> = isMac
+  ? {
+      it: { ...it, ...MAC_TEXTS.it },
+      en: { ...en, ...MAC_TEXTS.en },
+      es: { ...es, ...MAC_TEXTS.es },
+      ru: { ...ru, ...MAC_TEXTS.ru },
+    }
+  : { it, en, es, ru };
 
 /** Plural families: `games` -> `games.one` / `.few` / `.many` / `.other`. */
 type PluralFamily = {
@@ -52,9 +61,11 @@ export function detectLanguage(): LanguageCode {
 
 /**
  * Two-letter country (for regional store prices) from the OS/browser locale, e.g. `it-IT` ->
- * `IT`. Falls back to a country that matches the interface language.
+ * `IT`. Falls back to a country that matches the interface language. A Mac says its `region`
+ * itself: the webview gives the one of the language, "en-US" on an English Mac in Italy.
  */
-export function detectCountry(lang: LanguageCode): string {
+export function detectCountry(lang: LanguageCode, region: string | null): string {
+  if (region && /^[A-Z]{2}$/.test(region)) return region;
   const preferred =
     typeof navigator === "undefined"
       ? []
@@ -101,7 +112,7 @@ export function createI18n(lang: LanguageCode): I18n {
   const dayMonth = new Intl.DateTimeFormat(lang, { day: "numeric", month: "short" });
 
   const t: I18n["t"] = (key, params) => {
-    const template = dict[key] ?? it[key] ?? key;
+    const template = dict[key] ?? DICTIONARIES.it[key] ?? key;
     if (!params) return template;
     return template.replace(/\{(\w+)\}/g, (match, name: string) =>
       name in params ? String(params[name]) : match

@@ -17,8 +17,6 @@ base64 = "0.22"
 url = "2.5"
 # Already in the dependency tree through Tauri; tells an empty logo from a drawn one
 png = "0.18"
-# Lists running processes to measure play time
-sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 # QuickJS: the sandbox community plugins run in (no file, network or UI access of their own)
 rquickjs = { version = "0.14", default-features = false, features = ["std"] }
 # Reads the game configurations (YAML) inside Ubisoft Connect's local product cache
@@ -28,6 +26,13 @@ yaml-rust2 = { version = "0.13", default-features = false }
 ring = "0.17"
 # Reads news feeds that are not written in UTF-8 (windows-1251, ISO-8859-1…)
 encoding_rs = "0.8"
+# Already in Cargo.lock through Tauri; reads what a Mac app says about itself (Info.plist).
+# On every system, so that its rules are tested everywhere
+plist = "1.10"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# Lists running processes to measure play time. A Mac is asked directly (see `playtime.rs`)
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.52"
@@ -66,6 +71,48 @@ windows = { version = "0.62", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Variant",
 ] }
+
+# All of them already in the dependency tree through Tauri, at the same versions
+[target.'cfg(target_os = "macos")'.dependencies]
+# Which program each process runs (`proc_pidpath`), and ending one
+libc = "0.2"
+# Objective-C: which app is in front, asking an app to close, which app answers to an address,
+# restarting and shutting down, and what Kanso's own window is doing
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "NSAppleEventDescriptor",
+    "NSArray",
+    "NSBundle",
+    "NSDate",
+    "NSError",
+    "NSLocale",
+    "NSNotification",
+    "NSString",
+    "NSURL",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "libc",
+    "NSApplication",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSWindow",
+    "NSWorkspace",
+] }
+# How the Mac is connected, and its power: C functions that speak Core Foundation's types
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+] }
+objc2-io-kit = { version = "0.3", default-features = false, features = ["std", "libc", "ps", "pwr_mgt"] }
+# Bringing a game to the front is the main thread's to do
+dispatch2 = "0.3"
 
 [dev-dependencies]
 tempfile = "3.14"

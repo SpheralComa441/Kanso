@@ -7,7 +7,9 @@
 //! as a session too, so the statistics have a history for every store.
 
 use crate::models::{DetectedGame, GamePlatform, PlaySession};
-use std::collections::{BTreeSet, HashMap};
+use crate::platform::Os;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
 
 /// Seconds between two looks at the running processes.
 pub const POLL_INTERVAL_SECS: u64 = 15;
@@ -23,8 +25,12 @@ pub const SOURCE_KANSO: &str = "kanso";
 pub const SOURCE_STEAM: &str = "steam";
 
 /// Form of a path used for comparisons: forward slashes, no trailing slash, and lower case on
-/// Windows, where paths are case-insensitive.
+/// Windows and on a Mac, where the letter case of a path does not matter.
 pub fn path_key(path: &str) -> String {
+    path_key_on(Os::HERE, path)
+}
+
+fn path_key_on(os: Os, path: &str) -> String {
     let unified = path.trim().replace('\\', "/");
     let has_leading = unified.starts_with('/');
     let mut collapsed = String::with_capacity(unified.len());
@@ -39,16 +45,88 @@ pub fn path_key(path: &str) -> String {
         collapsed.push_str(part);
         first = false;
     }
-    if cfg!(windows) {
-        collapsed.to_lowercase()
-    } else {
-        collapsed
+    match os {
+        Os::Windows | Os::MacOs => collapsed.to_lowercase(),
+        Os::Other => collapsed,
     }
 }
 
-/// `true` for a filesystem root (`/`, `C:`), which can never identify a single game.
-fn is_root_key(key: &str) -> bool {
-    key.is_empty() || key == "/" || (key.len() == 2 && key.ends_with(':'))
+/// [`path_key`] of where `path` really is, once the links in it are followed. A Mac tells the
+/// program of a process that way, however it was started; Windows tells it as it was started, and
+/// there the path is left alone.
+pub fn real_path_key(path: &str) -> String {
+    if Os::HERE.is_mac() {
+        path_key(&real_path(path))
+    } else {
+        path_key(path)
+    }
+}
+
+/// The paths already followed, so that the disk is asked once for each and not at every look at
+/// the running processes.
+static REAL_PATHS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Where `path` really is. One that is not there now is given back as it is, and asked again.
+fn real_path(path: &str) -> String {
+    let mut known = REAL_PATHS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(real) = known.get(path) {
+        return real.clone();
+    }
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return path.to_string();
+    };
+    let real = real.to_string_lossy().into_owned();
+    known.insert(path.to_string(), real.clone());
+    real
+}
+
+/// Has the paths of the games followed again: a scan may find that they lead elsewhere now.
+pub(crate) fn forget_real_paths() {
+    REAL_PATHS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
+}
+
+/// `true` for a folder that can never identify a single game: a filesystem root (`/`, `C:`), and
+/// on a Mac the folders everybody's apps and files are in.
+fn is_root_key(os: Os, key: &str) -> bool {
+    key.is_empty()
+        || key == "/"
+        || (key.len() == 2 && key.ends_with(':'))
+        || (os.is_mac() && is_shared_mac_folder(key))
+}
+
+/// Whether the folder with this [`path_key`] is one that a Mac shares among apps: where apps are
+/// installed, a home folder, a whole disk, where Homebrew and the like put the programs of all.
+fn is_shared_mac_folder(key: &str) -> bool {
+    let parts: Vec<&str> = key.trim_start_matches('/').split('/').collect();
+    matches!(
+        parts.as_slice(),
+        ["applications" | "users" | "volumes"]
+            | ["applications", "utilities"]
+            | ["users" | "volumes", _]
+            | ["users", _, "applications" | "desktop" | "documents" | "downloads" | ".local"]
+            | ["usr" | "opt"]
+            | ["usr", _]
+            | ["opt", "homebrew" | "local"]
+    )
+}
+
+/// Whether the folder at `path` holds more than one game's files wherever it is found, so that it
+/// must not be written down as the folder of one.
+pub(crate) fn is_shared_folder(os: Os, path: &str) -> bool {
+    is_root_key(os, &path_key_on(os, path))
+}
+
+/// The app a [`path_key`] leads to or into: `hades.app` for `/games/hades.app/contents/macos/hades`.
+fn app_name(key: &str) -> Option<&str> {
+    key.split('/').find(|part| part.ends_with(".app"))
+}
+
+/// The name of the app a process runs from when macOS runs a copy of it. An app that was
+/// downloaded and never moved is started from a folder made for the occasion,
+/// `.../AppTranslocation/<number>/d/Hades.app`, and there is no asking where it really is.
+fn translocated_app(key: &str) -> Option<&str> {
+    let (_, copy) = key.split_once("/apptranslocation/")?;
+    app_name(copy)
 }
 
 #[derive(Debug, Clone)]
@@ -60,9 +138,28 @@ struct Candidate {
     profile_exes: Vec<String>,
 }
 
+impl Candidate {
+    /// Whether `exe` is the game's own program, or one of its launch profiles'. On a Mac that can
+    /// be an app, a folder: any program inside it is the game's.
+    fn runs(&self, exe: &str) -> bool {
+        self.exe.iter().chain(&self.profile_exes).any(|own| {
+            exe == own || (own.ends_with(".app") && is_inside(exe, own))
+        })
+    }
+
+    fn is_app(&self, name: &str) -> bool {
+        self.exe.iter().chain(&self.profile_exes).chain(&self.dir).any(|own| app_name(own) == Some(name))
+    }
+}
+
+fn is_inside(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// Recognises which library games a list of running executables belongs to.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ProcessMatcher {
+    os: Os,
     candidates: Vec<Candidate>,
 }
 
@@ -86,6 +183,16 @@ impl ProcessMatcher {
     }
 
     fn of(games: &[DetectedGame], wanted: impl Fn(&DetectedGame) -> bool) -> Self {
+        Self::of_on(Os::HERE, games, wanted, real_path_key)
+    }
+
+    /// [`Self::of`] on `os`, where `key` gives the form in which paths are compared.
+    fn of_on(
+        os: Os,
+        games: &[DetectedGame],
+        wanted: impl Fn(&DetectedGame) -> bool,
+        key: impl Fn(&str) -> String,
+    ) -> Self {
         let mut candidates: Vec<Candidate> = games
             .iter()
             .filter(|game| game.platform != GamePlatform::Emulator && game.is_installed && wanted(game))
@@ -93,14 +200,14 @@ impl ProcessMatcher {
                 let primary_exe = game
                     .executable_path
                     .as_deref()
-                    .map(path_key)
+                    .map(&key)
                     .filter(|exe| !exe.is_empty());
                 let mut profile_exes = Vec::new();
                 for profile in &game.launch_profiles {
                     if let Some(key) = profile
                         .executable_path
                         .as_deref()
-                        .map(path_key)
+                        .map(&key)
                         .filter(|k| !k.is_empty())
                     {
                         if primary_exe.as_deref() != Some(key.as_str())
@@ -112,7 +219,7 @@ impl ProcessMatcher {
                 }
                 Candidate {
                     id: game.id.clone(),
-                    dir: Some(path_key(&game.install_dir)).filter(|dir| !is_root_key(dir)),
+                    dir: Some(key(&game.install_dir)).filter(|dir| !is_root_key(os, dir)),
                     exe: primary_exe,
                     profile_exes,
                 }
@@ -131,7 +238,7 @@ impl ProcessMatcher {
             }
         }
         candidates.retain(|c| c.dir.is_some() || c.exe.is_some() || !c.profile_exes.is_empty());
-        Self { candidates }
+        Self { os, candidates }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -149,25 +256,21 @@ impl ProcessMatcher {
             return running;
         }
         for executable in executables {
-            let exe = path_key(executable.as_ref());
+            let exe = path_key_on(self.os, executable.as_ref());
+            if let Some(app) = translocated_app(&exe).filter(|_| self.os.is_mac()) {
+                // All that is left of where it was is its name: enough when one game has it
+                let mut same_name = self.candidates.iter().filter(|c| c.is_app(app));
+                if let (Some(only), None) = (same_name.next(), same_name.next()) {
+                    running.insert(only.id.clone());
+                }
+                continue;
+            }
             let owner = self
                 .candidates
                 .iter()
-                .filter(|c| {
-                    c.exe.as_deref() == Some(exe.as_str())
-                        || c.profile_exes.iter().any(|p| p == exe.as_str())
-                        || c.dir.as_deref().is_some_and(|dir| {
-                            exe.len() > dir.len()
-                                && exe.starts_with(dir)
-                                && exe.as_bytes()[dir.len()] == b'/'
-                        })
-                })
+                .filter(|c| c.runs(&exe) || c.dir.as_deref().is_some_and(|dir| is_inside(&exe, dir)))
                 // Exact exe matches beat shared/fallback matches; otherwise the most specific folder wins
-                .max_by_key(|c| {
-                    let exact = c.exe.as_deref() == Some(exe.as_str())
-                        || c.profile_exes.iter().any(|p| p == exe.as_str());
-                    (exact, c.dir.as_deref().map_or(0, str::len))
-                });
+                .max_by_key(|c| (c.runs(&exe), c.dir.as_deref().map_or(0, str::len)));
             if let Some(owner) = owner {
                 running.insert(owner.id.clone());
             }
@@ -426,7 +529,11 @@ pub struct RunningProcess {
 
 /// Lists the executables of the running processes. Kept alive between polls so that paths
 /// already resolved are not asked for again.
+///
+/// On a Mac the system is asked directly: there `sysinfo` gives a program the path it was started
+/// with, which may be relative, go through a link or be spelt in another letter case.
 pub struct ProcessLister {
+    #[cfg(not(target_os = "macos"))]
     system: Option<sysinfo::System>,
 }
 
@@ -439,6 +546,7 @@ impl Default for ProcessLister {
 impl ProcessLister {
     pub fn new() -> Self {
         Self {
+            #[cfg(not(target_os = "macos"))]
             system: sysinfo::System::new().ok(),
         }
     }
@@ -450,6 +558,16 @@ impl ProcessLister {
     }
 
     /// The same processes, each with its number.
+    #[cfg(target_os = "macos")]
+    pub fn processes(&mut self) -> Vec<RunningProcess> {
+        mac::pids()
+            .into_iter()
+            .filter_map(|pid| Some(RunningProcess { pid, executable: program_of(pid)? }))
+            .collect()
+    }
+
+    /// The same processes, each with its number.
+    #[cfg(not(target_os = "macos"))]
     pub fn processes(&mut self) -> Vec<RunningProcess> {
         let Some(system) = self.system.as_mut() else {
             return Vec::new();
@@ -470,6 +588,39 @@ impl ProcessLister {
             })
             .filter(|process| !process.executable.is_empty())
             .collect()
+    }
+}
+
+/// The program process `pid` runs, where it really is on the disk. `None` when the process has
+/// ended or cannot be looked at.
+#[cfg(target_os = "macos")]
+pub fn program_of(pid: u32) -> Option<String> {
+    mac::program_of(i32::try_from(pid).ok()?)
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::os::unix::ffi::OsStringExt;
+
+    /// The numbers of all the processes there are.
+    pub(super) fn pids() -> Vec<u32> {
+        // SAFETY: without a buffer the call only counts.
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        // A few more: others may start between the two calls
+        let mut pids = vec![0 as libc::pid_t; usize::try_from(count).unwrap_or(0) + 64];
+        let bytes = libc::c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(libc::c_int::MAX);
+        // SAFETY: the buffer is valid for writing for `bytes` bytes for the whole call.
+        let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        pids.truncate(usize::try_from(count).unwrap_or(0));
+        pids.into_iter().filter_map(|pid| u32::try_from(pid).ok()).filter(|pid| *pid != 0).collect()
+    }
+
+    pub(super) fn program_of(pid: libc::pid_t) -> Option<String> {
+        let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: the buffer is valid for writing for the length given for the whole call.
+        let length = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        path.truncate(usize::try_from(length).ok().filter(|length| *length > 0)?);
+        Some(std::ffi::OsString::from_vec(path).to_string_lossy().into_owned())
     }
 }
 
@@ -542,6 +693,88 @@ mod tests {
             assert!(!matcher.knows(unknown), "{unknown} has no process of its own to look for");
         }
         assert!(!ProcessMatcher::new(&games).knows("steam:1"));
+    }
+
+    /// A matcher by the rules of `os`, for games that are not on this disk.
+    fn matcher_on(os: Os, games: &[DetectedGame]) -> ProcessMatcher {
+        ProcessMatcher::of_on(os, games, |_| true, |path| path_key_on(os, path))
+    }
+
+    #[test]
+    fn a_mac_app_is_recognised_by_any_program_inside_it() {
+        let app = "/Applications/Hades.app";
+        let mut witcher = game("gog:witcher", GamePlatform::Gog, "/Games/Witcher", Some("/Games/Witcher/Launcher.app"));
+        witcher.launch_profiles = vec![crate::models::LaunchProfile {
+            id: "mods".into(),
+            executable_path: Some("/Games/Mods/Loader.app".into()),
+            ..Default::default()
+        }];
+        let matcher = matcher_on(Os::MacOs, &[game("standalone:hades", GamePlatform::Standalone, app, Some(app)), witcher]);
+
+        for process in [
+            "/Applications/Hades.app/Contents/MacOS/Hades",
+            "/applications/HADES.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper",
+        ] {
+            assert_eq!(matcher.running_games([process]), running(&["standalone:hades"]), "{process}");
+        }
+        assert_eq!(matcher.running_games(["/Games/Mods/Loader.app/Contents/MacOS/Loader"]), running(&["gog:witcher"]));
+        assert!(matcher.running_games(["/Applications/Hades II.app/Contents/MacOS/Hades II"]).is_empty());
+        assert!(matcher.running_games(["/Applications/Hades.app.old/Contents/MacOS/Hades"]).is_empty());
+    }
+
+    #[test]
+    fn the_folders_a_mac_shares_never_stand_for_one_game() {
+        let shared = [
+            "/", "/Applications", "/Applications/Utilities/", "/Users/ada", "/Users/ada/Applications",
+            "/Users/ada/Downloads", "/Users/Shared", "/Volumes/Games", "/usr/local", "/opt/homebrew", "/Users/ada/.local",
+        ];
+        for dir in shared {
+            let games = [game("standalone:x", GamePlatform::Standalone, dir, None)];
+            let process = format!("{}/Safari.app/Contents/MacOS/Safari", dir.trim_end_matches('/'));
+            assert!(matcher_on(Os::MacOs, &games).is_empty(), "{dir}");
+            assert!(matcher_on(Os::MacOs, &games).running_games([process]).is_empty(), "{dir}");
+        }
+        for dir in ["/Applications/Celeste", "/Users/ada/Games", "/Users/Shared/Epic Games/Alba", "/Volumes/Games/Alba", "/opt/alba"] {
+            assert!(!matcher_on(Os::MacOs, &[game("epic:x", GamePlatform::Epic, dir, None)]).is_empty(), "{dir}");
+        }
+        // They are nothing special elsewhere
+        assert!(!is_root_key(Os::Other, "/applications") && !is_root_key(Os::Windows, "/users/ada"));
+        assert!(is_root_key(Os::Windows, "c:"));
+    }
+
+    #[test]
+    fn an_app_that_macos_runs_from_a_copy_is_recognised_by_its_name_when_one_game_has_it() {
+        let app = |id: &str, path: &str| game(id, GamePlatform::Standalone, path, Some(path));
+        let copy = "/private/var/folders/x/T/AppTranslocation/0F3C-11/d/Hades.app/Contents/MacOS/Hades";
+        let hades = app("standalone:hades", "/Users/ada/Downloads/Hades.app");
+        let celeste = app("standalone:celeste", "/Users/ada/Downloads/Celeste.app");
+
+        let games = [hades.clone(), celeste.clone()];
+        assert_eq!(matcher_on(Os::MacOs, &games).running_games([copy]), running(&["standalone:hades"]));
+        // Two of them: which one runs cannot be told, and no time is counted for the wrong one
+        let games = [hades, celeste, app("standalone:hades-2", "/Volumes/Games/Hades.app")];
+        assert!(matcher_on(Os::MacOs, &games).running_games([copy]).is_empty());
+    }
+
+    #[test]
+    fn letter_case_counts_only_where_the_system_says_so() {
+        let games = [game("epic:alan", GamePlatform::Epic, "/Games/Alan Wake", None)];
+        let process = ["/games/ALAN WAKE/alan"];
+        assert_eq!(matcher_on(Os::Windows, &games).running_games(process), running(&["epic:alan"]));
+        assert_eq!(matcher_on(Os::MacOs, &games).running_games(process), running(&["epic:alan"]));
+        assert!(matcher_on(Os::Other, &games).running_games(process).is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_game_reached_through_a_link_is_recognised_where_it_really_is() {
+        let disk = tempfile::tempdir().unwrap();
+        let real = std::fs::canonicalize(disk.path()).unwrap();
+        std::fs::create_dir_all(real.join("Alba")).unwrap();
+        std::os::unix::fs::symlink(real.join("Alba"), real.join("Link")).unwrap();
+        let link = real.join("Link").to_string_lossy().into_owned();
+        let matcher = ProcessMatcher::new(&[game("epic:alba", GamePlatform::Epic, &link, None)]);
+        assert_eq!(matcher.running_games([real.join("Alba/alba").to_string_lossy()]), running(&["epic:alba"]));
     }
 
     #[test]

@@ -3,14 +3,19 @@
 //! Checks GitHub Releases via [`kanso_core::updater`], caches the validated release metadata in
 //! Rust memory (so the webview never passes an executable path or download URL), streams the
 //! verified installer with progress events, and starts the Windows installer in unattended
-//! update mode before exiting Kanso cleanly.
+//! update mode before exiting Kanso cleanly. On a Mac there is no installer: Kanso puts the new
+//! version in its own place ([`kanso_core::mac_update`]) and exits to be opened again.
 
 use crate::{lock_db, resolve_app_data_dir, signin_window, AppState, TRAY_ICON_ID};
+#[cfg(target_os = "macos")]
+use kanso_core::mac_update::{cleanup_staging, BundleUpdate};
+#[cfg(not(target_os = "macos"))]
+use kanso_core::updater::launch_installer;
 use kanso_core::updater::{
-    cleanup_old_installers, launch_installer, AppVersion, CheckedRelease, InstallerKind,
-    UpdateClient, UpdateInfo, RELEASES_PAGE_URL,
+    cleanup_old_installers, AppVersion, CheckedRelease, InstallerKind, UpdateClient, UpdateInfo,
+    RELEASES_PAGE_URL,
 };
-use kanso_core::{now_timestamp_ms, T};
+use kanso_core::{now_timestamp_ms, Os, T};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,8 +81,15 @@ fn resolve_updates_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn preferred_installer() -> InstallerKind {
-    match tauri::utils::platform::bundle_type() {
-        Some(BundleType::Msi) => InstallerKind::Msi,
+    installer_for(Os::HERE, tauri::utils::platform::bundle_type())
+}
+
+/// The system decides first: whatever a build says about how it was packaged, a Mac is never
+/// offered a file for Windows, nor Windows one for the Mac.
+fn installer_for(os: Os, packaged_as: Option<BundleType>) -> InstallerKind {
+    match (os, packaged_as) {
+        (Os::MacOs, _) => InstallerKind::App,
+        (_, Some(BundleType::Msi)) => InstallerKind::Msi,
         _ => InstallerKind::Nsis,
     }
 }
@@ -85,6 +97,12 @@ fn preferred_installer() -> InstallerKind {
 /// Removes leftover installers from previous updates. Called quietly on startup.
 pub(crate) fn cleanup_on_startup(app: &AppHandle) {
     if let Ok(dir) = resolve_updates_dir(app) {
+        // An update leaves its download here. Without one nothing is next to the app either, and
+        // looking there would make macOS ask the user about a Kanso kept in Downloads
+        #[cfg(target_os = "macos")]
+        if std::fs::read_dir(&dir).is_ok_and(|mut files| files.next().is_some()) {
+            cleanup_staging();
+        }
         cleanup_old_installers(&dir);
     }
 }
@@ -137,7 +155,8 @@ pub(crate) async fn check_for_update(
 
 /// Downloads, SHA-256 verifies, and starts the installer for the checked release matching
 /// `version`. On Windows, once the installer starts cleanly, Kanso exits immediately so the
-/// installer can replace the binary and relaunch Kanso into the new version.
+/// installer can replace the binary and relaunch Kanso into the new version. On a Mac Kanso has
+/// already replaced itself when it exits, and a small helper opens the new version.
 #[tauri::command]
 pub(crate) async fn install_app_update(
     app: AppHandle,
@@ -180,6 +199,10 @@ pub(crate) async fn install_app_update(
         let _guard = InstallGuard(Arc::clone(&cache.installing));
         let cancel = Arc::clone(&cache.cancel);
 
+        // Before downloading anything: can this copy of Kanso be replaced where it is?
+        #[cfg(target_os = "macos")]
+        let mut bundle = BundleUpdate::prepare()?;
+
         let mut last_emit: Option<Instant> = None;
         let installer_path =
             UpdateClient::new().download_and_verify(&release, &updates_dir, &cancel, |progress| {
@@ -210,11 +233,20 @@ pub(crate) async fn install_app_update(
         // Give the webview a brief moment to paint the "installing" state before launching.
         std::thread::sleep(Duration::from_millis(180));
 
+        #[cfg(target_os = "macos")]
+        bundle.install(&installer_path, &app_handle.config().identifier, &release.info.version)?;
+
         // Flush active play sessions and tear down sign-in helpers before starting the installer.
         signin_window::close_all(&app_handle);
         crate::accounts::cancel_store_sign_in_browser();
         crate::playtime::flush_sessions(&app_handle);
+        #[cfg(not(target_os = "macos"))]
         launch_installer(release.info.installer_kind, &installer_path)?;
+        #[cfg(target_os = "macos")]
+        if let Err(err) = bundle.relaunch_after_exit() {
+            bundle.roll_back();
+            return Err(format!("{}: {err}", T::UpdateInstallFailed.s()));
+        }
 
         // Installer launched: remove the tray icon on the main thread, wait for any in-flight
         // config/backup/SQLite write to finish, and exit immediately so the installer can replace
@@ -261,4 +293,22 @@ pub(crate) fn open_release_page(app: AppHandle, state: State<'_, AppState>) -> R
     app.opener()
         .open_url(&url, None::<&str>)
         .map_err(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mac_updates_from_the_mac_s_file_and_windows_from_its_own() {
+        for packaged_as in [None, Some(BundleType::App), Some(BundleType::Nsis), Some(BundleType::Msi)] {
+            assert_eq!(installer_for(Os::MacOs, packaged_as), InstallerKind::App);
+        }
+        for os in [Os::Windows, Os::Other] {
+            assert_eq!(installer_for(os, Some(BundleType::Msi)), InstallerKind::Msi);
+            for packaged_as in [None, Some(BundleType::Nsis), Some(BundleType::App)] {
+                assert_eq!(installer_for(os, packaged_as), InstallerKind::Nsis);
+            }
+        }
+    }
 }

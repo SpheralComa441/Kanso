@@ -1,4 +1,7 @@
-name: Build Windows Desktop App
+name: Build
+
+# The file is still called after Windows, the only system Kanso ran on when it was written: the
+# badges in the README, and whoever links to it, know it by this name.
 
 on:
   push:
@@ -17,7 +20,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Fast feedback (a couple of minutes): everything that does not need Windows.
+  # Fast feedback (a couple of minutes): everything that does not need Windows or a Mac.
   # kanso-core has no GUI dependencies, so it builds on a stock Linux runner.
   checks:
     name: Tests, lint & frontend build (Linux)
@@ -25,10 +28,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -83,10 +86,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -112,8 +115,18 @@ jobs:
       - name: Build Tauri Windows installers (.exe & .msi)
         run: npx tauri build -- --locked
 
+      # The names the updater looks for, also in the versions already installed
+      - name: Check the names of the installers
+        shell: bash
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cd src-tauri/target/release/bundle
+          for file in "nsis/Kanso_${version}_x64-setup.exe" "msi/Kanso_${version}_x64_en-US.msi"; do
+            test -s "$file" || { echo "::error::$file is missing."; exit 1; }
+          done
+
       - name: Upload Windows (.exe / .msi) Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Kanso-Windows-x64
           if-no-files-found: error
@@ -122,3 +135,12 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/kanso.exe
+
+  # Beside the Windows job, not before or after it: neither system waits for the other.
+  build-macos:
+    name: Test & Build Kanso (macOS)
+    needs: checks
+    uses: ./.github/workflows/macos.yml
+    with:
+      artifact: Kanso-macOS-universal
+      retention-days: 30

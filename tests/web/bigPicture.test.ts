@@ -10,6 +10,7 @@ import {
   FIRST_HOME_PLACE,
   homeGames,
   homeRows,
+  isKeyOfOthers,
   jumpByLetter,
   KEYBOARD_ROWS,
   letterOf,
@@ -60,6 +61,20 @@ describe("commands", () => {
     assert.equal(commandOfKey(key("KeyF", "f", { ctrlKey: true })), null);
     assert.equal(commandOfKey(key("ArrowLeft", "ArrowLeft", { altKey: true })), null);
     assert.deepEqual(commandOfKey(key("KeyK", "k", { ctrlKey: true })), { type: "search" });
+  });
+
+  it("lets the ones of the menu bar through on a Mac, and only there", () => {
+    const quit = key("KeyQ", "q", { metaKey: true });
+    assert.equal(isKeyOfOthers(quit, true), true);
+    assert.equal(isKeyOfOthers(quit, false), false);
+    assert.equal(isKeyOfOthers(key("KeyF", "f", { metaKey: true }), true), true);
+    assert.equal(isKeyOfOthers(key("KeyK", "k", { metaKey: true }), true), false, "the search is Kanso's");
+    for (const mac of [false, true]) {
+      assert.equal(isKeyOfOthers(key("F11"), mac), true);
+      assert.equal(isKeyOfOthers(key("Tab", "Tab", { altKey: true }), mac), true);
+      assert.equal(isKeyOfOthers(key("ArrowDown"), mac), false);
+      assert.equal(isKeyOfOthers(key("KeyQ", "q"), mac), false);
+    }
   });
 
   it("moves again while a key is kept down, but confirms once", () => {

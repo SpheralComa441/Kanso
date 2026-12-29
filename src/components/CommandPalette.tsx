@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import { resolveCoverUrl } from "../lib/backend";
+import { isMac } from "../lib/platform";
 import { PLATFORM_META, platformLabel, sourceGroupLabel, sourceOf } from "../lib/platforms";
 import { BUILTIN_THEMES } from "../lib/themes";
 import type {
@@ -336,7 +337,7 @@ export function CommandPalette({
             {
               id: "action:add-exe",
               title: t("palette.actionAddExe"),
-              keywords: "exe local file add standalone gioco locale aggiungi",
+              keywords: `${isMac ? "app" : "exe"} local file add standalone gioco locale aggiungi`,
               icon: <FilePlus2 className="h-3.5 w-3.5 text-accent" />,
               onSelect: () => {
                 onClose();
@@ -667,7 +668,7 @@ export function CommandPalette({
           </div>
           <span className="inline-flex items-center gap-1 font-mono">
             <Palette className="h-3 w-3 text-accent" />
-            <span>Ctrl+K</span>
+            <span>{isMac ? "⌘K" : "Ctrl+K"}</span>
           </span>
         </div>
       </div>

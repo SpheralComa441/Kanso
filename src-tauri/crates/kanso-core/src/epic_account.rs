@@ -17,6 +17,7 @@
 //! catalog cache uses, so the rules of [`crate::scanner::epic_catalog`] decide what is a game.
 
 use crate::accounts::StoreError;
+use crate::platform::Os;
 use base64::Engine as _;
 use serde_json::Value;
 use std::time::Duration;
@@ -171,15 +172,35 @@ impl EpicApi {
         }
     }
 
-    /// Everything the account owns for Windows, as the library service lists it: games,
+    /// Everything the account owns for this system, as the library service lists it: games,
     /// add-ons and extra content alike. Unreal Engine content and private sandboxes (builds a
     /// developer has access to) are left out, as other launchers do.
     pub fn library(&self, session: &EpicSession) -> Result<Vec<EpicAsset>, StoreError> {
+        self.library_on(Os::HERE, session)
+    }
+
+    /// [`Self::library`], for `os`.
+    pub fn library_on(&self, os: Os, session: &EpicSession) -> Result<Vec<EpicAsset>, StoreError> {
+        if !os.is_mac() {
+            return self.library_pages(session, "&platform=Windows");
+        }
+        // Nobody has written down that the service knows the Mac by the name the rest of Epic
+        // gives it. If it does not, everything is asked for, as the launcher for the Mac does:
+        // the catalog, asked about each item, says which ones run there
+        match self.library_pages(session, "&platform=Mac") {
+            Ok(assets) if assets.is_empty() => self.library_pages(session, ""),
+            Err(StoreError::Unexpected(_)) => self.library_pages(session, ""),
+            answer => answer,
+        }
+    }
+
+    /// Every page of the library, with `filter` added to the address.
+    fn library_pages(&self, session: &EpicSession, filter: &str) -> Result<Vec<EpicAsset>, StoreError> {
         let mut assets: Vec<EpicAsset> = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..MAX_LIBRARY_PAGES {
             let mut url = format!(
-                "{}/library/api/public/items?includeMetadata=true&platform=Windows",
+                "{}/library/api/public/items?includeMetadata=true{filter}",
                 self.library_service
             );
             if let Some(cursor) = &cursor {
@@ -309,6 +330,12 @@ pub(crate) mod tests {
                     )
                 };
                 let authorized = authorization == format!("bearer access-{sessions}");
+                // The same games for either system
+                let library = |page: &str| {
+                    ["Windows", "Mac"].iter().any(|system| {
+                        path == format!("/library/api/public/items?includeMetadata=true&platform={system}{page}")
+                    })
+                };
                 let (status, answer): (&str, String) = if path == "/account/api/oauth/token" {
                     let launcher = authorization == "basic MzRhMDJjZjhmNDQxNGUyOWIxNTkyMTg3NmRhMzZmOWE6ZGFhZmJjY2M3Mzc3NDUwMzlkZmZlNTNkOTRmYzc2Y2Y=";
                     let good_code = body.contains("grant_type=authorization_code") && body.contains("code=goodcode1234");
@@ -329,7 +356,7 @@ pub(crate) mod tests {
                     }
                 } else if !authorized {
                     ("401 Unauthorized", r#"{"errorCode":"errors.com.epicgames.common.authentication.token_verification_failed"}"#.into())
-                } else if path == "/library/api/public/items?includeMetadata=true&platform=Windows" {
+                } else if library("") {
                     ("200 OK", r#"{"responseMetadata":{"nextCursor":"page two"},"records":[
                         {"appName":"dc9d2e595d0e4650b35d659f90d41059","namespace":"alanwake2","catalogItemId":"cat-alan","sandboxType":"PUBLIC"},
                         {"appName":"nightsprings","namespace":"alanwake2","catalogItemId":"cat-dlc","sandboxType":"PUBLIC"},
@@ -337,7 +364,7 @@ pub(crate) mod tests {
                         {"appName":"DevBuild","namespace":"studio","catalogItemId":"cat-dev","sandboxType":"PRIVATE"},
                         {"appName":"","namespace":"x","catalogItemId":"cat-empty"}
                     ]}"#.into())
-                } else if path == "/library/api/public/items?includeMetadata=true&platform=Windows&cursor=page%20two" {
+                } else if library("&cursor=page%20two") {
                     ("200 OK", r#"{"responseMetadata":{},"records":[
                         {"appName":"Sugar","namespace":"rocket","catalogItemId":"cat-rocket","sandboxType":"PUBLIC"},
                         {"appName":"Sugar","namespace":"rocket","catalogItemId":"cat-rocket","sandboxType":"PUBLIC"},
@@ -345,7 +372,7 @@ pub(crate) mod tests {
                         {"appName":"Gone","namespace":"gone","catalogItemId":"cat-gone","sandboxType":"PUBLIC"}
                     ]}"#.into())
                 } else if path.starts_with("/catalog/api/shared/namespace/alanwake2/bulk/items?id=cat-alan&") {
-                    ("200 OK", r#"{"cat-alan":{"id":"cat-alan","title":"Alan Wake 2","namespace":"alanwake2","categories":[{"path":"games"},{"path":"applications"}],"keyImages":[{"type":"DieselGameBoxTall","url":"https://cdn1.epicgames.com/alan/tall.jpg"}],"releaseInfo":[{"appId":"dc9d2e595d0e4650b35d659f90d41059","platform":["Windows"]}]}}"#.into())
+                    ("200 OK", r#"{"cat-alan":{"id":"cat-alan","title":"Alan Wake 2","namespace":"alanwake2","categories":[{"path":"games"},{"path":"applications"}],"keyImages":[{"type":"DieselGameBoxTall","url":"https://cdn1.epicgames.com/alan/tall.jpg"}],"releaseInfo":[{"appId":"dc9d2e595d0e4650b35d659f90d41059","platform":["Windows","Mac"]}]}}"#.into())
                 } else if path.starts_with("/catalog/api/shared/namespace/alanwake2/bulk/items?id=cat-dlc&") {
                     ("200 OK", r#"{"cat-dlc":{"id":"cat-dlc","title":"Night Springs","namespace":"alanwake2","categories":[{"path":"addons"},{"path":"applications"}],"mainGameItem":{"id":"cat-alan"}}}"#.into())
                 } else if path.starts_with("/catalog/api/shared/namespace/rocket/bulk/items?id=cat-rocket&") {
@@ -440,6 +467,53 @@ pub(crate) mod tests {
         stale.access_token = "access-0".into();
         assert!(matches!(api.library(&stale), Err(StoreError::Refused(_))));
         assert!(matches!(api.catalog_item(&stale, &assets[0]), Err(StoreError::Refused(_))));
+    }
+
+    #[test]
+    fn each_system_asks_for_its_own_games() {
+        let (base_url, seen) = spawn_mock_epic();
+        let api = mock_api(&base_url);
+        let session = api.exchange_code("goodcode1234").unwrap();
+        for (os, name) in [(Os::Windows, "Windows"), (Os::Other, "Windows"), (Os::MacOs, "Mac")] {
+            seen.lock().unwrap().clear();
+            assert_eq!(api.library_on(os, &session).expect("library").len(), 5);
+            let asked: Vec<String> = seen.lock().unwrap().iter().map(|(request, _, _)| request.clone()).collect();
+            assert_eq!(
+                asked,
+                [
+                    format!("GET /library/api/public/items?includeMetadata=true&platform={name}"),
+                    format!("GET /library/api/public/items?includeMetadata=true&platform={name}&cursor=page%20two"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn a_service_that_does_not_know_the_mac_is_asked_for_everything() {
+        const ALL: &str = r#"{"records":[{"appName":"Calluna","namespace":"control","catalogItemId":"cat-control"}]}"#;
+        for (status, answer) in [(400, "{}"), (200, r#"{"records":[]}"#), (200, "not json")] {
+            let base_url = crate::test_http::spawn(move |request| match request.path.as_str() {
+                "/account/api/oauth/token" => {
+                    (200, r#"{"access_token":"a","refresh_token":"r","account_id":"acc0123"}"#.to_string())
+                }
+                "/library/api/public/items?includeMetadata=true" => (200, ALL.to_string()),
+                _ => (status, answer.to_string()),
+            });
+            let api = mock_api(&base_url);
+            let session = api.exchange_code("goodcode1234").unwrap();
+            let names: Vec<String> =
+                api.library_on(Os::MacOs, &session).expect("library").into_iter().map(|asset| asset.app_name).collect();
+            assert_eq!(names, ["Calluna"], "HTTP {status}, {answer}");
+        }
+
+        // A session that is no longer good is still told as such, after one request
+        let (base_url, seen) = spawn_mock_epic();
+        let api = mock_api(&base_url);
+        let mut stale = api.exchange_code("goodcode1234").unwrap();
+        stale.access_token = "access-0".into();
+        seen.lock().unwrap().clear();
+        assert!(matches!(api.library_on(Os::MacOs, &stale), Err(StoreError::Refused(_))));
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[test]

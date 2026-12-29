@@ -1,13 +1,16 @@
 //! GOG Galaxy's local database: the GOG games of the account, installed or not.
 //!
 //! Galaxy 2.0 keeps the user's library in an SQLite file,
-//! `%PROGRAMDATA%\GOG.com\Galaxy\storage\galaxy-2.0.db`. Kanso opens it read-only and reads
+//! `%PROGRAMDATA%\GOG.com\Galaxy\storage\galaxy-2.0.db`, on a Mac
+//! `/Users/Shared/GOG.com/Galaxy/Storage/galaxy-2.0.db`. Kanso opens it read-only and reads
 //! a handful of tables, the ones the widely used "GOG Galaxy Export Script" reads:
 //! - `ProductPurchaseDates`: one row per game bought or added (`gameReleaseKey`);
 //! - `GamePieces`: for each release key, pieces of description as JSON (`title`,
 //!   `originalTitle`, `originalImages`, `dlcs`, ...), named through `GamePieceTypes`;
 //! - `UserReleaseProperties` (`isHidden`), `GameTimes` (`minutesInGame`) and
-//!   `LastPlayedDates` (`lastPlayedDate`).
+//!   `LastPlayedDates` (`lastPlayedDate`);
+//! - `InstalledBaseProducts` (`installationPath`), on a Mac, where there is no registry to say
+//!   what is installed (see [`super::gog`]).
 //!
 //! A release key is `<platform>_<id>`: only `gog_` keys are read here. Nothing else of the
 //! database is touched, and no table of it is ever written.
@@ -15,6 +18,7 @@
 use crate::cleaner::clean_game_title;
 use crate::models::GamePlatform;
 use crate::owned::OwnedGame;
+use crate::platform::Os;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -50,25 +54,82 @@ pub fn detect_gog_galaxy_db() -> Option<PathBuf> {
         path.is_file().then_some(path)
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        // One for all the users of the Mac. The capital counts on a disk that tells them apart
+        let path = PathBuf::from("/Users/Shared/GOG.com/Galaxy/Storage/galaxy-2.0.db");
+        path.is_file().then_some(path)
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         None
     }
 }
 
-/// The GOG games in the Galaxy database at `path`. A database that cannot be opened, is busy
-/// or does not look as expected simply gives no games: it is read again at the next sync.
-pub fn read_owned_gog_games(path: &Path) -> Vec<OwnedGame> {
-    read_database(path).unwrap_or_default()
-}
-
-fn read_database(path: &Path) -> rusqlite::Result<Vec<OwnedGame>> {
-    let db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+/// Opens Galaxy's database to read it, while Galaxy may be using it.
+fn open_to_read(os: Os, path: &Path) -> rusqlite::Result<Connection> {
+    let read_only = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let db = if os.is_mac() {
+        let address = address_that_leaves_no_trace(path).ok_or(rusqlite::Error::InvalidPath(path.to_path_buf()))?;
+        Connection::open_with_flags(address, read_only | OpenFlags::SQLITE_OPEN_URI)?
+    } else {
+        Connection::open_with_flags(path, read_only)?
+    };
     // Galaxy may be writing: wait a moment rather than fail, never longer
     db.busy_timeout(Duration::from_millis(1500))?;
+    Ok(db)
+}
+
+/// Galaxy keeps what it wrote last in a second file (`-wal`), with an index to it (`-shm`), and
+/// removes both when it closes. SQLite makes them again for whoever opens the database, even
+/// only to read it. On a Mac the folder is shared by all the users: files made there by Kanso
+/// would belong to one of them, and could keep Galaxy from opening its own database for another.
+/// So the two are read when they are there, and the database is read alone when they are not.
+fn address_that_leaves_no_trace(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut header = [0u8; 20];
+    std::fs::File::open(path).ok()?.read_exact(&mut header).ok()?;
+    // The two "file format" bytes of the header: 2 is for a database that has a `-wal`
+    let has_wal = header[18] == 2 || header[19] == 2;
+
+    let mut wal = path.as_os_str().to_os_string();
+    wal.push("-wal");
+    let mut address = url::Url::from_file_path(path).ok()?;
+    address.set_query(Some(if !has_wal {
+        "mode=ro"
+    } else if std::fs::metadata(wal).is_ok_and(|wal| wal.len() > 0) {
+        // Fails when there is no index to read, after Galaxy crashed: it puts that right itself
+        "mode=ro&readonly_shm=1"
+    } else {
+        "mode=ro&immutable=1"
+    }));
+    Some(address.to_string())
+}
+
+/// The games Galaxy has installed: GOG's number for each, and where it is. Add-ons are not in
+/// this table. Like [`read_owned_gog_games`], anything unexpected gives no games.
+pub fn read_installed_gog_games(os: Os, path: &Path) -> Vec<(u64, PathBuf)> {
+    let read = || -> rusqlite::Result<Vec<(u64, PathBuf)>> {
+        // The other columns change with the version of Galaxy
+        Ok(open_to_read(os, path)?
+            .prepare("SELECT productId, installationPath FROM InstalledBaseProducts ORDER BY productId")?
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+            .filter_map(Result::ok)
+            .filter_map(|(id, folder)| Some((u64::try_from(id).ok()?, PathBuf::from(folder))))
+            .collect())
+    };
+    read().unwrap_or_default()
+}
+
+/// The GOG games for `os` in the Galaxy database at `path`. A database that cannot be opened,
+/// is busy or does not look as expected simply gives no games: it is read again at the next sync.
+pub fn read_owned_gog_games(os: Os, path: &Path) -> Vec<OwnedGame> {
+    read_database(os, path).unwrap_or_default()
+}
+
+fn read_database(os: Os, path: &Path) -> rusqlite::Result<Vec<OwnedGame>> {
+    let db = open_to_read(os, path)?;
 
     let piece_types: HashMap<i64, String> = db
         .prepare("SELECT id, type FROM GamePieceTypes")?
@@ -147,6 +208,13 @@ fn read_database(path: &Path) -> rusqlite::Result<Vec<OwnedGame>> {
         if dlc_keys.contains(key.as_str()) || hidden.contains(key) {
             continue;
         }
+        if os.is_mac() {
+            // What does not say which systems it runs on is listed, as on Windows
+            let systems = ["osCompatibility", "storeOsCompatibility"].map(|kind| runs_on_a_mac(piece(key, kind)));
+            if systems.contains(&Some(false)) && !systems.contains(&Some(true)) {
+                continue;
+            }
+        }
         // "title" is what the user may have renamed the game to, "originalTitle" GOG's own
         let Some(title) = ["title", "originalTitle"].into_iter().find_map(|kind| {
             let title = piece(key, kind)?.get("title")?.as_str()?.trim();
@@ -176,6 +244,16 @@ fn read_database(path: &Path) -> rusqlite::Result<Vec<OwnedGame>> {
         games.push(owned);
     }
     Ok(games)
+}
+
+/// Whether a list of systems (`{"supported":[{"slug":"osx","name":"macOS"}, ...]}`) has the Mac
+/// in it. `None`: there is no list, or it is empty.
+fn runs_on_a_mac(systems: Option<&Value>) -> Option<bool> {
+    let supported = systems?.get("supported")?.as_array().filter(|list| !list.is_empty())?;
+    let is_mac = |name: &str| ["macos", "osx", "mac"].iter().any(|mac| name.trim().eq_ignore_ascii_case(mac));
+    Some(supported.iter().any(|system| {
+        system.as_object().is_some_and(|system| system.values().filter_map(Value::as_str).any(is_mac))
+    }))
 }
 
 /// The rows of a two-column query as (text, JSON value); nothing when the table or one of
@@ -295,7 +373,7 @@ pub(crate) mod tests {
         let path = dir.path().join("galaxy-2.0.db");
         sample_galaxy_db(&path);
 
-        let games = read_owned_gog_games(&path);
+        let games = read_owned_gog_games(Os::Windows, &path);
         let titles: Vec<&str> = games.iter().map(|owned| owned.game.title.as_str()).collect();
         assert_eq!(
             titles,
@@ -333,16 +411,16 @@ pub(crate) mod tests {
     #[test]
     fn a_database_that_is_missing_or_something_else_gives_no_games() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(read_owned_gog_games(&dir.path().join("nothing-here.db")).is_empty());
+        assert!(read_owned_gog_games(Os::Windows, &dir.path().join("nothing-here.db")).is_empty());
 
         let not_a_database = dir.path().join("text.db");
         std::fs::write(&not_a_database, "hello").unwrap();
-        assert!(read_owned_gog_games(&not_a_database).is_empty());
+        assert!(read_owned_gog_games(Os::Windows, &not_a_database).is_empty());
 
         // Another program's database: none of Galaxy's tables
         let other = dir.path().join("other.db");
         Connection::open(&other).unwrap().execute_batch("CREATE TABLE notes (text TEXT);").unwrap();
-        assert!(read_owned_gog_games(&other).is_empty());
+        assert!(read_owned_gog_games(Os::Windows, &other).is_empty());
 
         // A Galaxy without the optional tables still gives its games
         let bare = dir.path().join("bare.db");
@@ -357,7 +435,7 @@ pub(crate) mod tests {
                    INSERT INTO GamePieces VALUES ('gog_42', 1, '{"title":"Beneath a Steel Sky"}');"#,
             )
             .unwrap();
-        let games = read_owned_gog_games(&bare);
+        let games = read_owned_gog_games(Os::Windows, &bare);
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].game.id, "gog:42");
     }
@@ -368,8 +446,155 @@ pub(crate) mod tests {
         let path = dir.path().join("galaxy-2.0.db");
         sample_galaxy_db(&path);
         let before = std::fs::read(&path).unwrap();
-        read_owned_gog_games(&path);
+        read_owned_gog_games(Os::Windows, &path);
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn a_mac_leaves_out_the_games_that_only_run_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("galaxy-2.0.db");
+        sample_galaxy_db(&path);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                r#"INSERT INTO GamePieceTypes (id, type) VALUES (18, 'osCompatibility'), (19, 'storeOsCompatibility');
+                   INSERT INTO GamePieces (releaseKey, gamePieceTypeId, userId, value) VALUES
+                    ('gog_1207664643', 18, 1, '{"supported":[{"slug":"windows","name":"Windows"}]}'),
+                    ('gog_1207664643', 19, 1, '{"supported":[]}'),
+                    ('gog_1495134320', 18, 1, '{"supported":[{"slug":"windows","name":"Windows"},{"slug":"osx","name":"macOS"}]}'),
+                    ('gog_2093619782', 18, 1, '{"supported":null}');"#,
+            )
+            .unwrap();
+        let titles = |os: Os| -> Vec<String> {
+            read_owned_gog_games(os, &path).into_iter().map(|owned| owned.game.title).collect()
+        };
+        assert_eq!(titles(Os::MacOs), ["Witcher 3 (my copy)", "Cyberpunk 2077"], "the last says nothing about it");
+        assert_eq!(titles(Os::Windows).len(), 3);
+    }
+
+    #[test]
+    fn galaxy_says_what_it_installed_and_where() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("galaxy-2.0.db");
+        sample_galaxy_db(&path);
+        for os in [Os::MacOs, Os::Windows] {
+            assert!(read_installed_gog_games(os, &path).is_empty(), "a Galaxy without the table");
+        }
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE InstalledBaseProducts (productId INTEGER, generation INTEGER, installationPath TEXT);
+                 INSERT INTO InstalledBaseProducts VALUES
+                    (1423049311, 2, '/Applications/Cyberpunk 2077.app'), (7, 2, NULL), (-1, 2, '/Applications/Odd.app'),
+                    (1207658930, 2, '/Applications/The Witcher.app');",
+            )
+            .unwrap();
+        for os in [Os::MacOs, Os::Windows] {
+            assert_eq!(
+                read_installed_gog_games(os, &path),
+                [
+                    (1207658930, PathBuf::from("/Applications/The Witcher.app")),
+                    (1423049311, PathBuf::from("/Applications/Cyberpunk 2077.app")),
+                ]
+            );
+        }
+        assert!(read_installed_gog_games(Os::MacOs, &dir.path().join("nothing-here.db")).is_empty());
+        assert!(!dir.path().join("nothing-here.db").exists());
+    }
+
+    /// The names and the contents of the files in a folder. The index of a database that is open
+    /// is only named: in a test, Galaxy and Kanso are one program, and SQLite shares it.
+    #[cfg(unix)]
+    fn files_in(folder: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let contents = if name.ends_with("-shm") { Vec::new() } else { std::fs::read(entry.path()).unwrap() };
+                (name, contents)
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mac_reads_the_database_of_a_running_galaxy_and_leaves_no_file_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        // Characters that mean something in an address
+        let folder = dir.path().join("100% GOG? #1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("galaxy-2.0.db");
+        sample_galaxy_db(&path);
+        let installed = |path: &Path| read_installed_gog_games(Os::MacOs, path).len();
+
+        // Galaxy is open, and what it has just written is not in the database file yet
+        let galaxy = Connection::open(&path).unwrap();
+        galaxy.pragma_update(None, "journal_mode", "WAL").unwrap();
+        galaxy
+            .execute_batch(
+                "CREATE TABLE InstalledBaseProducts (productId INTEGER, installationPath TEXT);
+                 INSERT INTO InstalledBaseProducts VALUES (42, '/Applications/Sky.app');",
+            )
+            .unwrap();
+        let names = |files: &[(String, Vec<u8>)]| files.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+        let before = files_in(&folder);
+        assert_eq!(names(&before), ["galaxy-2.0.db", "galaxy-2.0.db-shm", "galaxy-2.0.db-wal"]);
+        assert_eq!(installed(&path), 1);
+        assert_eq!(read_owned_gog_games(Os::MacOs, &path).len(), 3);
+        assert!(files_in(&folder) == before, "read, not touched");
+
+        // Galaxy crashed and somebody tidied up: the rest of what it wrote cannot be read
+        // without making a file, so nothing is said
+        let crashed = dir.path().join("crashed");
+        std::fs::create_dir_all(&crashed).unwrap();
+        for name in ["galaxy-2.0.db", "galaxy-2.0.db-wal"] {
+            std::fs::copy(folder.join(name), crashed.join(name)).unwrap();
+        }
+        let left = files_in(&crashed);
+        assert_eq!(installed(&crashed.join("galaxy-2.0.db")), 0);
+        assert!(files_in(&crashed) == left);
+        // With the index still there it can
+        std::fs::copy(folder.join("galaxy-2.0.db-shm"), crashed.join("galaxy-2.0.db-shm")).unwrap();
+        let left = files_in(&crashed);
+        assert_eq!(installed(&crashed.join("galaxy-2.0.db")), 1);
+        assert!(files_in(&crashed) == left);
+
+        // Galaxy goes on writing, then closes
+        galaxy.execute_batch("INSERT INTO InstalledBaseProducts VALUES (43, '/Applications/Ice.app');").unwrap();
+        assert_eq!(installed(&path), 2);
+        drop(galaxy);
+        let before = files_in(&folder);
+        assert_eq!(names(&before), ["galaxy-2.0.db"]);
+        assert_eq!(installed(&path), 2);
+        assert!(files_in(&folder) == before, "no file made beside it");
+
+        // A journal of the older kind, left there by who knows what, changes nothing
+        std::fs::write(folder.join("galaxy-2.0.db-journal"), b"").unwrap();
+        let before = files_in(&folder);
+        assert_eq!(installed(&path), 2);
+        assert!(files_in(&folder) == before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mac_reads_a_galaxy_that_keeps_a_journal_instead() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("galaxy-2.0.db");
+        sample_galaxy_db(&path);
+        let galaxy = Connection::open(&path).unwrap();
+        // In the middle of writing: what is not finished is not seen
+        galaxy.execute_batch("BEGIN IMMEDIATE; DELETE FROM ProductPurchaseDates;").unwrap();
+        let before = files_in(dir.path());
+        assert_eq!(before.len(), 2, "the database and its journal");
+        assert_eq!(read_owned_gog_games(Os::MacOs, &path).len(), 3);
+        assert!(files_in(dir.path()) == before);
+        galaxy.execute_batch("COMMIT;").unwrap();
+        assert!(read_owned_gog_games(Os::MacOs, &path).is_empty());
+        assert_eq!(files_in(dir.path()).len(), 1);
     }
 
     #[test]
@@ -389,7 +614,7 @@ pub(crate) mod tests {
         let Some(path) = std::env::var_os(GOG_GALAXY_DB_OVERRIDE_ENV) else {
             return;
         };
-        let games = read_database(Path::new(&path)).expect("a real database reads");
+        let games = read_database(Os::HERE, Path::new(&path)).expect("a real database reads");
         println!("{} GOG games", games.len());
         for owned in games.iter().take(12) {
             let game = &owned.game;

@@ -1,6 +1,7 @@
 // What the connected controllers say, read frame by frame and turned into events: no React and
 // no page here, so that it can be tested as it is. The desktop view (useGamepadNavigation) and
 // Big Picture (components/bigpicture/useBigInput) act on the same events.
+import { isMac } from "./platform.ts";
 
 export type Direction = "up" | "down" | "left" | "right";
 
@@ -134,8 +135,9 @@ export type PadKind = "xbox" | "playstation" | "nintendo";
 export function padKind(id: string): PadKind {
   // Through XInput every controller calls itself an Xbox one, and Steam Input's always does
   if (/xinput|xbox/i.test(id)) return "xbox";
-  if (/054c|playstation|dualshock|dualsense/i.test(id)) return "playstation";
-  if (/057e|nintendo|joy-?con|switch|^pro controller/i.test(id)) return "nintendo";
+  // On a Mac the numbers of the maker, where they are, start the name and lose their zeros
+  if (/^54c-|054c|playstation|dualshock|dualsense/i.test(id)) return "playstation";
+  if (/^57e-|057e|nintendo|joy-?con|switch|^pro controller/i.test(id)) return "nintendo";
   return "xbox";
 }
 
@@ -145,6 +147,14 @@ export const PAD_LABELS: Record<PadKind, Record<PadButton, string>> = {
   playstation: { a: "✕", b: "○", x: "□", y: "△", lb: "L1", rb: "R1", lt: "L2", rt: "R2", view: "Create", menu: "Options" },
   nintendo: { a: "B", b: "A", x: "Y", y: "X", lb: "L", rb: "R", lt: "ZL", rt: "ZR", view: "−", menu: "+" },
 };
+
+/**
+ * The sign of a button on the controller in hand. macOS tells the first four of a Nintendo
+ * controller by the letter on them, not by their place: what comes as A is the one marked A.
+ */
+export function padLabel(kind: PadKind, button: PadButton, mac = isMac): string {
+  return PAD_LABELS[mac && kind === "nintendo" && /^[abxy]$/.test(button) ? "xbox" : kind][button];
+}
 
 /** How long after a command the same one from another source is an echo of it. */
 export const ECHO_MS = 130;

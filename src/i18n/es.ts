@@ -66,7 +66,7 @@ export const es: Dictionary = {
   "emulators.folders": "Carpetas de juegos",
   "emulators.fromEmulator": "de los ajustes del emulador",
   "emulators.launchError": "No se pudo iniciar {name}.",
-  "emulators.launchPreview": "El inicio está disponible en la app de Windows ({name}).",
+  "emulators.launchPreview": "El inicio está disponible en la app de escritorio ({name}).",
   "detail.emulator": "Emulador",
   "detail.gameFile": "Archivo del juego",
   "settings.emulators": "Emuladores",
@@ -84,7 +84,7 @@ export const es: Dictionary = {
   "settings.emulatorRemove": "Quitar {name}",
   "settings.emulatorNoFolders": "Ninguna carpeta añadida.",
   "settings.emulatorsNone": "Ningún emulador encontrado o añadido.",
-  "settings.emulatorsDesktopOnly": "Añadir emuladores está disponible en la app de Windows.",
+  "settings.emulatorsDesktopOnly": "Añadir emuladores está disponible en la app de escritorio.",
   "settings.emulatorsRescan": "Los cambios se aplican al guardar.",
 
   "filters.remove": "Quitar filtro: {label}",
@@ -199,10 +199,10 @@ export const es: Dictionary = {
   "banner.dismiss": "Ocultar aviso",
 
   "app.previewNotice":
-    "Vista previa en el navegador: los datos mostrados son de ejemplo. En la aplicación de Windows Kanso detecta los juegos realmente instalados.",
+    "Vista previa en el navegador: los datos mostrados son de ejemplo. En la aplicación de escritorio Kanso detecta los juegos realmente instalados.",
   "app.scanError": "Error inesperado al buscar los juegos.",
   "app.launchError": "No se pudo iniciar {title}.",
-  "app.launchPreview": "Iniciar juegos solo está disponible en la aplicación de Windows.",
+  "app.launchPreview": "Iniciar juegos solo está disponible en la aplicación de escritorio.",
   "app.favError": "No se pudieron actualizar los favoritos. Inténtalo de nuevo.",
   "app.hideError": "No se pudo actualizar la visibilidad del juego. Inténtalo de nuevo.",
 
@@ -240,7 +240,7 @@ export const es: Dictionary = {
   "theme.deleteNamed": "Eliminar el tema {name}",
   "theme.error": "La operación con el tema ha fallado.",
   "theme.previewOnly":
-    "Importar y exportar archivos está disponible en la aplicación de Windows.",
+    "Importar y exportar archivos está disponible en la aplicación de escritorio.",
   "theme.editorTitle": "Personalizar tema",
   "theme.editorHint": "Los cambios se ven al instante en la aplicación, detrás de esta ventana.",
   "theme.name": "Nombre",
@@ -319,7 +319,7 @@ export const es: Dictionary = {
   "plugins.revealAll": "Descubrir todas",
   "a11y.reduceMotion": "Reducir animaciones",
   "a11y.reduceMotionHelp":
-    "Sin transiciones ni zoom de las portadas. Ya se sigue el ajuste de Windows.",
+    "Sin transiciones ni zoom de las portadas. Ya se sigue el ajuste del sistema.",
   "a11y.scrollbars": "Barras de desplazamiento siempre visibles",
   "a11y.scrollbarsHelp": "En lugar de solo al pasar el ratón.",
   "a11y.strongFocus": "Resaltar el foco del teclado",
@@ -402,7 +402,10 @@ export const es: Dictionary = {
   "ambience.at": "{what} en {place}",
   "detail.uninstallInClient": "Abre {client} para desinstalar el juego",
   "detail.uninstallInWindows": "Abre las aplicaciones instaladas en la Configuración de Windows, desde donde puedes desinstalar el juego",
+  "detail.uninstallGogOnMac": "Abre GOG Galaxy o, si no está, muestra el juego en el Finder: trasládalo a la Papelera",
   "app.uninstallOpened": "{client} abierto: desinstala el juego desde allí. La biblioteca se actualiza en el próximo escaneo.",
+  "app.uninstallGogOnMac":
+    "Desinstala el juego desde GOG Galaxy; si se ha abierto el Finder, traslada el juego a la Papelera. La biblioteca se actualiza en el próximo escaneo.",
   "detail.uninstall": "Desinstalar",
   "detail.uninstallHelp": "Pide a {client} que desinstale el juego: lo confirmas allí",
   "app.uninstallSent": "Solicitud enviada a {client}: confírmala allí. La biblioteca se actualiza en el próximo escaneo.",
@@ -482,7 +485,7 @@ export const es: Dictionary = {
   "plugins.removeNamed": "Quitar {name}",
   "plugins.byAuthor": "v{version} · {author}",
   "plugins.installHint": "Selecciona el archivo plugin.json del plugin (guía en docs/PLUGINS.md).",
-  "plugins.desktopOnly": "La instalación de plugins está disponible en la app de Windows.",
+  "plugins.desktopOnly": "La instalación de plugins está disponible en la app de escritorio.",
   "plugins.confirmTitle": "¿Instalar «{name}»?",
   "plugins.confirmHosts": "Solo podrá contactar con estos sitios:",
   "plugins.confirmNoHosts": "No puede usar la red.",
@@ -530,7 +533,7 @@ export const es: Dictionary = {
   "detail.installManually": "No instalado: instálalo desde el cliente de {client}",
   "detail.installLocal": "Ya no está en su carpeta",
   "app.installError": "No se pudo iniciar la instalación de «{title}».",
-  "app.installPreview": "La instalación está disponible en la app de Windows.",
+  "app.installPreview": "La instalación está disponible en la app de escritorio.",
 
   "sidebar.installedOnly": "Solo instalados",
   "sidebar.installedOnlyHint": "Muestra solo los juegos instalados en colecciones, géneros y etiquetas",
@@ -759,7 +762,7 @@ export const es: Dictionary = {
   "update.installing": "Iniciando el instalador…",
   "update.restartingHint": "Kanso se cerrará y volverá a abrirse automáticamente con la nueva versión.",
   "update.verifiedNote": "Descargado desde las releases oficiales y verificado con SHA-256.",
-  "update.previewOnly": "La instalación de actualizaciones solo está disponible en la aplicación de Windows.",
+  "update.previewOnly": "La instalación de actualizaciones solo está disponible en la aplicación de escritorio.",
   "update.failed": "No se pudo completar la actualización.",
   "settings.updatesTitle": "Actualizaciones",
   "settings.updatesAuto": "Buscar actualizaciones automáticamente",

@@ -24,10 +24,13 @@ source file where you can check it. The English version follows the Italian one.
 - **«Esci» cancella tutto** ciò che riguarda quell'account: la voce in `accounts.json` e, per
   gli store con finestra di accesso, il profilo del browser di quella finestra. I giochi già in
   libreria restano.
+- **Su un Mac** valgono le stesse regole; cambiano gli store, i posti e chi custodisce la chiave:
+  vedi [Su Mac](#su-mac).
 
 ## Store per store
 
-Tutti i file stanno nella cartella dati di Kanso, `%LOCALAPPDATA%\com.kanso.launcher`.
+Tutti i file stanno nella cartella dati di Kanso, `%LOCALAPPDATA%\com.kanso.launcher` (per il Mac
+vedi [Su Mac](#su-mac)).
 
 | Store | Dove accedi | Che cosa resta sul PC | Dove | A chi viene inviato |
 |---|---|---|---|---|
@@ -40,7 +43,8 @@ Tutti i file stanno nella cartella dati di Kanso, `%LOCALAPPDATA%\com.kanso.laun
 
 - **Cifrato** significa protetto con la *Data Protection API* di Windows per il tuo utente: il
   file non serve a nulla su un altro PC o a un altro utente dello stesso PC
-  ([`secrets.rs`](../src-tauri/crates/kanso-core/src/secrets.rs)).
+  ([`secrets.rs`](../src-tauri/crates/kanso-core/src/secrets.rs)). Su un Mac la chiave sta nel tuo
+  portachiavi.
 - In `accounts.json` ci sono anche, in chiaro, il nome dell'account (per mostrare «Collegato
   come ...»), il suo identificativo presso lo store e il momento dell'accesso.
 - Per EA e Battle.net, al posto del token il file contiene solo l'annotazione che qualcuno ha
@@ -72,9 +76,9 @@ Tutti i file stanno nella cartella dati di Kanso, `%LOCALAPPDATA%\com.kanso.laun
 copertina dove lo store la dà. Per Ubisoft anche le piattaforme su cui possiedi ogni gioco: un
 gioco entra in libreria solo se lo possiedi per PC, e quelli che hai soltanto su console
 (PlayStation, Xbox, Switch) restano fuori. Più i giochi dell'abbonamento Ubisoft+ che hai in
-libreria. Sotto ogni account collegato le Impostazioni dicono quanti giochi sono stati letti,
-quanti vengono da un abbonamento e quanti sono stati lasciati fuori. Nient'altro viene chiesto:
-né amici, né acquisti, né dati di pagamento.
+libreria. Sotto ogni account collegato le Impostazioni dicono quanti giochi sono stati letti; per
+Ubisoft anche quanti vengono da un abbonamento e quanti sono stati lasciati fuori. Nient'altro viene
+chiesto: né amici, né acquisti, né dati di pagamento.
 
 ## Che cosa Kanso legge dai client installati, senza alcun accesso
 
@@ -196,6 +200,45 @@ sulla pagina dello store spunti l'opzione per restare collegato; il ticket di Ub
 rinnova solo con «Remember me». Senza, i giochi già importati restano in libreria, ma per
 vedere i nuovi acquisti dovrai accedere di nuovo.
 
+## Su Mac
+
+Quello che questa pagina dice vale anche su un Mac, con queste differenze.
+
+- **Gli account sono quattro**: Epic Games, GOG, EA e Battle.net. Ubisoft Connect e l'app Xbox non
+  esistono per Mac: i loro account, il catalogo Game Pass e la spunta per Battle.net lì non
+  compaiono, e nessuna delle richieste descritte sopra per loro viene fatta.
+- **Che cosa entra in libreria.** Di Epic, di GOG e di EA solo i giochi che lo store dice fatti per
+  Mac; di Battle.net quelli che lo sono secondo un elenco incluso in Kanso, e quelli che Kanso non
+  conosce. EA dice fatti per Mac anche vecchi giochi a 32 bit, come *Spore* e *SimCity*, che macOS non
+  apre più dalla versione 10.15: Kanso li lascia fuori, e dove EA non dice che sono a 32 bit usa un
+  elenco incluso in Kanso. A EA chiede le stesse cose che su Windows e, per ogni gioco, per quali
+  sistemi è fatto e se il suo programma è a 32 o a 64 bit. Un gioco che EA vende ma che ha fatto
+  qualcun altro può restare tra i *Non installati* anche dopo averlo installato: tra le app installate
+  Kanso riconosce solo i giochi di EA. Il numero nelle Impostazioni è quello dei giochi che entrano
+  in libreria.
+- **La cartella dati** è `~/Library/Application Support/com.kanso.launcher`.
+- **I token in `accounts.json` sono cifrati** (AES-256-GCM) con una chiave casuale, creata al primo
+  accesso e custodita nel portachiavi *login* del tuo utente, alla voce *Kanso*. Kanso la mette e la
+  legge con il programma di Apple `/usr/bin/security`
+  ([`secrets.rs`](../src-tauri/crates/kanso-core/src/secrets.rs)). Il file copiato altrove, o letto
+  da un altro utente del Mac, non serve a nulla. **Non è una difesa dagli altri programmi che avvii
+  tu**: possono chiedere quella chiave come fa Kanso. È così anche su Windows.
+- **Se il portachiavi è bloccato** macOS può chiederti la password, e Kanso aspetta fino a un
+  minuto. Se resta chiuso nessun account viene scollegato: le Impostazioni lo dicono, e Kanso ci
+  riprova dopo dieci minuti, o subito quando accedi a uno store.
+- **I cookie di EA e Battle.net li tiene WebKit**, il motore delle pagine di macOS, in
+  `~/Library/WebKit/com.kanso.launcher/WebsiteDataStore/`, in una cartella che cambia a ogni accesso.
+  In `signin/<store>/` c'è solo il suo identificativo (`web-data-id`). *Esci* cancella l'una e
+  l'altro.
+- **La finestra di accesso** apre solo indirizzi `https` anche qui, più quelli con cui una pagina
+  riempie da sé i propri riquadri (`about:`, `blob:`, `data:`), come fanno i captcha: WebKit chiede
+  il permesso anche per quelli. Le finestrelle aperte dalla pagina dello store hanno per titolo il
+  sito che mostrano, e si chiudono con l'accesso
+  ([`signin_window.rs`](../src-tauri/src/signin_window.rs)).
+
+Il portachiavi vero e le pagine vere degli store non sono ancora stati provati su un Mac: che cosa
+resta da vedere è nelle [prove manuali](MANUAL-TESTS.md#su-mac).
+
 ## Con che identità Kanso parla agli store
 
 Nessuno di questi store offre un'API pubblica per la libreria di un utente. Come gli altri
@@ -221,7 +264,10 @@ tenta altre strade.
 
 - **Un account:** Impostazioni → *Account degli store* → **Esci**.
 - **Tutto a mano:** chiudi Kanso e cancella `accounts.json` e la cartella `signin` in
-  `%LOCALAPPDATA%\com.kanso.launcher`.
+  `%LOCALAPPDATA%\com.kanso.launcher`. Su un Mac sono in
+  `~/Library/Application Support/com.kanso.launcher`; cancella anche
+  `~/Library/WebKit/com.kanso.launcher/WebsiteDataStore` e, in *Accesso Portachiavi*, la voce
+  *Kanso*.
 - **Dal lato dello store:** ogni store ha una pagina in cui vedere e revocare le sessioni
   attive; revocarle lì rende inutile qualunque cosa sia rimasta sul PC.
 
@@ -259,10 +305,13 @@ ne sono altri.
 - **"Sign out" deletes everything** about that account: its entry in `accounts.json` and, for
   the stores with a sign-in window, that window's browser profile. Games already in the library
   stay.
+- **On a Mac** the same rules hold; what changes is which stores there are, where things are and
+  who keeps the key: see [On a Mac](#on-a-mac).
 
 ## Store by store
 
-All files are in Kanso's data folder, `%LOCALAPPDATA%\com.kanso.launcher`.
+All files are in Kanso's data folder, `%LOCALAPPDATA%\com.kanso.launcher` (for the Mac see
+[On a Mac](#on-a-mac)).
 
 | Store | Where you sign in | What stays on the PC | Where | Whom it is sent to |
 |---|---|---|---|---|
@@ -274,7 +323,8 @@ All files are in Kanso's data folder, `%LOCALAPPDATA%\com.kanso.launcher`.
 | **Xbox** | In your browser, on Microsoft's page; at the end Microsoft sends the browser back to Kanso, on this PC | The refresh token of the Microsoft session | `accounts.json`, encrypted | Microsoft only (`login.live.com` for the session; `user.auth.xboxlive.com` and `xsts.auth.xboxlive.com` to sign in to Xbox Live; `titlehub.xboxlive.com` for the list of games) |
 
 - **Encrypted** means protected with the Windows *Data Protection API* for your user: the file
-  is useless on another PC or to another user of the same PC (`secrets.rs`).
+  is useless on another PC or to another user of the same PC (`secrets.rs`). On a Mac the key is in
+  your keychain.
 - `accounts.json` also holds, in clear, the account's name (to show "Connected as ..."), its
   identifier at the store and the time of the sign-in.
 - For EA and Battle.net, in place of a token the file only notes that someone signed in: these
@@ -305,8 +355,8 @@ All files are in Kanso's data folder, `%LOCALAPPDATA%\com.kanso.launcher`.
 where the store gives one. For Ubisoft also the platforms you have each game on: a game joins
 the library only if you own it for PC, and the ones you have on a console only (PlayStation,
 Xbox, Switch) are left out. Plus the games of the Ubisoft+ subscription that are in your
-library. Under each signed-in account, Settings say how many games were read, how many come
-from a subscription and how many were left out. Nothing else is asked for: no friends, no
+library. Under each signed-in account, Settings say how many games were read; for Ubisoft also how
+many come from a subscription and how many were left out. Nothing else is asked for: no friends, no
 purchases, no payment data.
 
 ## What Kanso reads from the installed clients, with no sign-in at all
@@ -424,6 +474,42 @@ option to stay signed in on the store's page; Ubisoft's ticket renews only with 
 Without it, the games already imported stay in the library, but to see new purchases you will
 have to sign in again.
 
+## On a Mac
+
+What this page says holds on a Mac too, with these differences.
+
+- **There are four accounts**: Epic Games, GOG, EA and Battle.net. Ubisoft Connect and the Xbox app
+  do not exist for the Mac: their accounts, the Game Pass catalog and the tick for Battle.net are not
+  shown there, and none of the requests described above for them is made.
+- **What joins the library.** Of Epic, of GOG and of EA only the games the store says are made for the
+  Mac; of Battle.net those that are by a list that ships with Kanso, and those Kanso does not know. EA
+  also says it of old 32-bit games, such as *Spore* and *SimCity*, which macOS has not opened since
+  10.15: Kanso leaves them out, by a list that ships with it where EA does not say that they are
+  32-bit. It asks EA what it asks on Windows and, for each game, which systems it is made for and
+  whether its program is 32 or 64-bit. A game that EA sells and somebody else made may stay among the
+  *Not installed* even once installed: of the installed apps Kanso recognises only EA's own games. The
+  number in Settings is that of the games that join the library.
+- **The data folder** is `~/Library/Application Support/com.kanso.launcher`.
+- **The tokens in `accounts.json` are encrypted** (AES-256-GCM) with a random key, made at the first
+  sign-in and kept in your user's *login* keychain, as the item *Kanso*. Kanso puts it there and
+  reads it with Apple's own program, `/usr/bin/security`
+  ([`secrets.rs`](../src-tauri/crates/kanso-core/src/secrets.rs)). The file copied elsewhere, or read
+  by another user of the Mac, is useless. **It is no defence from the other programs you start**:
+  they can ask for that key as Kanso does. It is so on Windows too.
+- **If the keychain is locked** macOS may ask you for its password, and Kanso waits up to a minute.
+  If it stays closed no account is signed out: Settings say so, and Kanso tries again after ten
+  minutes, or at once when you sign in to a store.
+- **The cookies of EA and Battle.net are kept by WebKit**, which draws the pages on macOS, in
+  `~/Library/WebKit/com.kanso.launcher/WebsiteDataStore/`, in a folder that changes at every sign-in.
+  In `signin/<store>/` there is only its identifier (`web-data-id`). *Sign out* deletes both.
+- **The sign-in window** opens `https` addresses only here too, plus those a page fills its own
+  frames with (`about:`, `blob:`, `data:`), as captchas do: WebKit asks about those as well. The
+  small windows the store's page opens have the site they show for a title, and close with the
+  sign-in ([`signin_window.rs`](../src-tauri/src/signin_window.rs)).
+
+The real keychain and the stores' real pages have not been tried on a Mac yet: what is still to be
+seen is in the [manual tests](MANUAL-TESTS.md#su-mac) (in Italian).
+
 ## The identity Kanso uses with the stores
 
 None of these stores offers a public API for a user's library. Like the other free launchers
@@ -447,6 +533,9 @@ stopped on, never showing codes or tokens) and tries nothing else.
 
 - **One account:** Settings → *Store accounts* → **Sign out**.
 - **By hand:** close Kanso and delete `accounts.json` and the `signin` folder in
-  `%LOCALAPPDATA%\com.kanso.launcher`.
+  `%LOCALAPPDATA%\com.kanso.launcher`. On a Mac they are in
+  `~/Library/Application Support/com.kanso.launcher`; delete also
+  `~/Library/WebKit/com.kanso.launcher/WebsiteDataStore` and, in *Keychain Access*, the item
+  *Kanso*.
 - **On the store's side:** every store has a page to see and revoke active sessions; revoking
   them there makes whatever is left on the PC useless.

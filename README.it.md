@@ -7,7 +7,7 @@
 <h3 align="center">Il launcher che ti trova anche le offerte e ti aggiorna i DLSS.</h3>
 
 <p align="center">
-  Tutti i tuoi giochi PC da 11 store in un'unica libreria.<br>
+  Tutti i tuoi giochi PC da 11 store in un'unica libreria, e quelli per Mac da 6.<br>
   Nessun account Kanso, nessuna telemetria e plugin isolati in una sandbox.
 </p>
 
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><b>Scarica per Windows</b></a> ·
+  <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><b>Scarica per Windows e Mac</b></a> ·
   <a href="#che-cosa-fa">Che cosa fa</a> ·
   <a href="#big-picture">Big Picture</a> ·
   <a href="#temi-e-plugin">Temi e plugin</a> ·
@@ -44,7 +44,7 @@ Tutti gli sconti del momento di Steam, Epic Games, GOG e Microsoft Store in una 
 
 ![La pagina DLSS delle impostazioni di Kanso: i giochi che contengono DLSS con le versioni che hanno, un pulsante per aggiornare quelli indietro e uno per ripristinare l'originale di quelli già aggiornati](docs/screenshots/dlss.webp)
 
-Kanso vede quale versione di DLSS contiene ogni gioco e, quando glielo chiedi, ne mette una più recente: da un altro tuo gioco, da un file o, se lo accendi, da NVIDIA. Solo librerie firmate da NVIDIA, e l'originale è sempre conservato.
+Kanso vede quale versione di DLSS contiene ogni gioco e, quando glielo chiedi, ne mette una più recente: da un altro tuo gioco, da un file o, se lo accendi, da NVIDIA. Solo librerie firmate da NVIDIA, e l'originale è sempre conservato. Solo su Windows.
 
 </td>
 </tr>
@@ -82,6 +82,7 @@ La libreria, le offerte e le statistiche dal divano, con il controller e nel tem
   e HoYoPlay (con ogni scanner attivabile o disattivabile nelle impostazioni), più le cartelle
   e i singoli eseguibili (`.exe`) di giochi sfusi che gli indichi. Elenca anche quelli che
   possiedi ma non hai installato, e quando vuoi installarne uno lo passa al client del suo store.
+  Su Mac fa lo stesso con gli store che lì hanno un client: vedi [Su Mac](#su-mac).
 - **Nessuna registrazione.** Quasi tutto quello che Kanso sa lo legge dai file che i client degli
   store tengono già sul PC. Accedere a uno store è facoltativo e avviene sulla pagina dello store
   stesso.
@@ -108,8 +109,8 @@ Le schermate sono in inglese; l'interfaccia è anche in italiano, spagnolo e rus
 ![La Home della Big Picture: il gioco scelto riempie lo schermo con la sua immagine larga e il suo logo, sotto ci sono le ore e gli obiettivi, e in basso una fila con gli ultimi giochi avviati](docs/screenshots/big-picture.webp)
 
 Una vista a schermo intero per controller e TV, nel tema in uso, qualunque sia. Si apre con
-`F11`, con il pulsante nella barra in alto o tenendo premuto **☰** sul controller, e Kanso può
-anche avviarsi direttamente così.
+`F11` (`⇧⌘F` su Mac), con il pulsante nella barra in alto o tenendo premuto **☰** sul
+controller, e Kanso può anche avviarsi direttamente così.
 
 - **Il gioco scelto riempie lo schermo** con la sua immagine larga e il suo logo, e si vede una
   fila di giochi alla volta: ultimi avviati, prossimi, preferiti, più giocati, sconti per te. La
@@ -122,7 +123,7 @@ anche avviarsi direttamente così.
   in basso mostra i simboli del controller che hai in mano: Xbox, PlayStation o Nintendo.
 - **Si fa da parte per il gioco** e torna davanti quando si chiude. Se ci vai prima, ti chiede:
   torni al gioco o lo chiudi? Con un controller Xbox, il suo tasto può portarti avanti e indietro
-  (sperimentale, spento finché non lo accendi).
+  (sperimentale, spento finché non lo accendi; solo su Windows).
 - **Il PC, dal divano**: volume, rete, batteria, sospensione, riavvio e spegnimento. Ha suoni e
   salvaschermo, che si possono spegnere.
 
@@ -152,10 +153,10 @@ Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
   supporta appunti personali in Markdown, copia rapida della scheda in Markdown, fino a 8
   profili di avvio personalizzati, aggiunta rapida di singoli file `.exe` oltre alle cartelle
   personalizzate ed esportazione del catalogo.
-- **Palette rapida e supporto controller**: premi `Ctrl+K` ovunque per cercare e avviare
-  giochi o profili di avvio, aggiungere un gioco locale (`.exe`), aprire collezioni, cambiare
-  pagina o tema ed eseguire azioni rapide e comandi dei plugin, oppure muoviti nello spazio con
-  un controller / gamepad collegato.
+- **Palette rapida e supporto controller**: premi `Ctrl+K` (`⌘K` su Mac) ovunque per cercare e
+  avviare giochi o profili di avvio, aggiungere un gioco locale (`.exe`), aprire collezioni,
+  cambiare pagina o tema ed eseguire azioni rapide e comandi dei plugin, oppure muoviti nello
+  spazio con un controller / gamepad collegato.
 - **[Big Picture](#big-picture)**: Home, Libreria, ricerca, Store, Notizie e Statistiche sulla
   TV, con il controller. Vedi [docs/BIG-PICTURE.md](docs/BIG-PICTURE.md) (in inglese).
 - **Backup locale portabile**: esporta e importa impostazioni, collezioni, preferiti, stati,
@@ -181,9 +182,9 @@ Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
 - **Emulatori**: ne riconosce una ventina (RetroArch, Dolphin, PCSX2, DuckStation, RPCS3,
   PPSSPP e altri), ciascuno con i giochi delle cartelle elencate nelle sue impostazioni. Kanso
   avvia l'emulatore con il gioco e non scarica nulla. Vedi [docs/EMULATORS.md](docs/EMULATORS.md).
-- **DLSS**: la scheda di un gioco mostra le versioni di DLSS che contiene. Su richiesta Kanso
-  le aggiorna, conservando gli originali e accettando solo librerie firmate da NVIDIA.
-  Vedi [docs/DLSS.md](docs/DLSS.md).
+- **DLSS** (su Windows): la scheda di un gioco mostra le versioni di DLSS che contiene. Su
+  richiesta Kanso le aggiorna, conservando gli originali e accettando solo librerie firmate da
+  NVIDIA. Vedi [docs/DLSS.md](docs/DLSS.md).
 - **Aggiornamenti in app**: controlla automaticamente le release su GitHub all'avvio (o su
   richiesta in *Impostazioni → Generale*) e propone le nuove versioni in una finestra
   coordinata con il tema attivo, con download diretto e verifica SHA-256.
@@ -193,6 +194,8 @@ Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
   e la rimozione dei doppioni per generi e categorie personalizzate al cambio lingua.
 
 ## Scaricare
+
+### Su Windows
 
 L'installer è nella [pagina delle Release](https://github.com/SpheralComa441/Kanso/releases/latest)
 (`Kanso_…_x64-setup.exe`). Windows 10 o 11, 64 bit.
@@ -206,6 +209,44 @@ dice di non riconoscere l'app: scegli *Ulteriori informazioni*, poi *Esegui comu
 release elenca le somme SHA-256 dei suoi file, per controllare che quello che hai scaricato
 sia quello costruito qui. La firma è in arrivo: vedi la
 [politica di firma del codice](#politica-di-firma-del-codice).
+
+### Su Mac
+
+Scarica `Kanso_…_universal.dmg` dalla
+[pagina delle Release](https://github.com/SpheralComa441/Kanso/releases), dalla più recente che lo
+contiene: un solo file per Apple Silicon e Intel, da macOS 14 in poi. Aprilo e trascina Kanso nella cartella *Applicazioni*;
+da lì può anche aggiornarsi da solo.
+
+**La prima volta macOS non lo apre.** Dice che non ha potuto controllare se Kanso contiene
+malware, non che ne ha trovato. Apple controlla (*autentica*) le app di chi paga il suo programma
+per sviluppatori, 99 dollari americani l'anno, e Kanso per ora non ne fa parte. Se ti fidi di
+quello che è costruito qui:
+
+1. Apri Kanso e chiudi il messaggio con cui macOS lo ferma, senza spostarlo nel Cestino.
+2. Apri *Impostazioni di Sistema > Privacy e sicurezza*, scorri fino a *Sicurezza* e scegli
+   *Apri comunque* accanto al nome di Kanso. Il pulsante resta lì per circa un'ora dopo il punto 1.
+3. macOS ti chiede conferma, e la tua password. Da quel momento Kanso si apre come ogni altra app.
+
+Apple [sconsiglia di farlo](https://support.apple.com/it-it/guide/mac-help/mh40617/mac) con un'app
+di cui non hai motivo di fidarti, e ha ragione. Prima puoi controllare che il file sia quello
+costruito qui: `shasum -a 256` seguito dal suo nome, nel Terminale, dà la somma che la release
+elenca in `SHA256SUMS.txt`.
+
+Quello che questa pagina dice del PC vale anche per il Mac, tranne questo:
+
+| | Su Mac |
+|---|---|
+| **Store** | Steam, Epic Games, GOG, EA app, Battle.net e Riot Client. Ubisoft Connect, l'app Xbox con il Game Pass, Amazon Games, Rockstar Games Launcher e HoYoPlay non hanno un client per Mac, quindi lì Kanso non li propone |
+| **Non ancora installati** | Dei giochi che possiedi su Epic Games, GOG, EA e Battle.net, quelli fatti per Mac, e i pochi di cui non si sa. Quello che Kanso legge di Steam non dice quali sono, quindi i suoi ci sono tutti, anche quelli fatti solo per Windows |
+| **Giochi sfusi** | Le app (`.app`), o le cartelle in cui sono, al posto dei file `.exe` |
+| **Emulatori** | Quelli fatti anche per Mac |
+| **Non ci sono** | Il DLSS, i cui file sono di giochi per Windows, e il ritorno a Kanso con il tasto Xbox |
+
+La versione per Mac è nuova. I suoi test automatici passano su un Mac, ma nessuno l'ha ancora
+vista con i veri client degli store, un controller o una TV:
+[raccontaci](https://github.com/SpheralComa441/Kanso/issues) come va sul tuo.
+
+### Aggiornamenti
 
 Una volta installato, Kanso controlla automaticamente le nuove versioni su GitHub all'avvio
 (disattivabile in *Impostazioni → Generale*) e propone di scaricare, verificare tramite
@@ -246,14 +287,14 @@ nell'elenco. Domande, idee e «guardate che cosa ho fatto» vanno nelle [Discuss
 - **Nessun server, nessuna telemetria.** Le richieste partono dal tuo PC e vanno direttamente
   agli store e ai servizi che Kanso legge, e a niente di nostro. Ogni richiesta, a chi va,
   quando e che cosa porta con sé: [PRIVACY.md](PRIVACY.md) (in inglese).
-- **La tua password non passa mai da Kanso.** Accedere a uno store è facoltativo e avviene
-  sempre sulla pagina dello store (nel tuo browser, o in una finestra separata che mostra la
-  pagina dello store): Kanso non legge, non salva e non invia la password né i codici a due
-  fattori. Sul PC resta solo la sessione rilasciata dallo store, cifrata per il tuo utente
-  Windows oppure come cookie dello store in un profilo usato solo da quella finestra; è usata
-  con quello store e con nient'altro, ed *Esci* la cancella. Che cosa viene conservato e dove,
-  store per store, con i file da leggere per verificare ogni affermazione:
-  [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
+- **La tua password non passa mai da Kanso.** Accedere a uno store è facoltativo e avviene sempre
+  sulla pagina dello store (nel tuo browser, o in una finestra separata che mostra la pagina
+  dello store): Kanso non legge, non salva e non invia la password né i codici a due fattori. Sul
+  PC resta solo la sessione rilasciata dallo store, cifrata per il tuo utente Windows (su Mac,
+  con una chiave custodita nel tuo portachiavi) oppure come cookie dello store in un profilo
+  usato solo da quella finestra; è usata con quello store e con nient'altro, ed *Esci* la
+  cancella. Che cosa viene conservato e dove, store per store, con i file da leggere per
+  verificare ogni affermazione: [docs/ACCOUNTS.md](docs/ACCOUNTS.md).
 - **Un tema non può contenere codice**, e **un plugin non può raggiungere i tuoi file, le tue
   impostazioni o l'interfaccia**: restituisce dati, e li disegna Kanso.
 
@@ -262,19 +303,20 @@ Il quadro completo, e come segnalare un problema in privato: [SECURITY.md](SECUR
 ## Stato
 
 Kanso è giovane ed è in sviluppo attivo (0.7.x); è stato costruito da pochissime persone e
-provato su pochissimi PC. Oltre 500 test automatici coprono i lettori degli store, il database
-SQLite locale e i backup portabili in JSON, le collezioni dinamiche, l'updater in-app, il
-validatore dei temi e ogni plugin ufficiale, e gli installer Windows vengono compilati e
-testati automaticamente ad ogni release — ma molto di ciò che parla con un vero client o con
-un vero servizio web è stato provato soprattutto su dati registrati o costruiti. Quello che
-nessuno ha ancora visto funzionare è elencato, riga per riga, in
-[docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md). Se qualcosa non funziona sul tuo PC,
-[apri una segnalazione](https://github.com/SpheralComa441/Kanso/issues): è la cosa più utile
-che puoi fare per il progetto.
+provato su pochissimi PC, e su ancora meno Mac. Oltre 500 test automatici coprono i lettori degli
+store, il database SQLite locale e i backup portabili in JSON, le collezioni dinamiche, l'updater
+in-app, il validatore dei temi e ogni plugin ufficiale, e gli installer per Windows e l'app per
+Mac vengono compilati e testati automaticamente ad ogni release — ma molto di ciò che parla con
+un vero client o con un vero servizio web è stato provato soprattutto su dati registrati o
+costruiti. Quello che nessuno ha ancora visto funzionare è elencato, riga per riga, in
+[docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md). Se qualcosa non funziona sul tuo PC o Mac, [apri
+una segnalazione](https://github.com/SpheralComa441/Kanso/issues): è la cosa più utile che puoi
+fare per il progetto.
 
 ## Compilare dai sorgenti
 
-Servono Node.js 22 e una toolchain Rust stabile, su Windows 10 o 11.
+Servono Node.js 22 e una toolchain Rust stabile, su Windows 10 o 11, oppure su un Mac con
+macOS 14 o successivo e gli strumenti a riga di comando di Apple (`xcode-select --install`).
 
 ```bash
 npm install
@@ -301,6 +343,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 - **Che cosa viene firmato**: solo il programma e gli installer costruiti dai sorgenti di
   questo repository dal [workflow Release](.github/workflows/release.yml), sulle macchine di
   GitHub. Niente di costruito sul PC di qualcuno viene firmato.
+- **L'app per Mac** è fuori da questa politica: ha una firma *ad hoc*, che dimostra che l'app è
+  integra e non chi l'ha fatta (vedi [Su Mac](#su-mac)).
 - **Chi può modificare il codice e chi lo rivede** (*Committers and reviewers*):
   [SpheralComa441](https://github.com/SpheralComa441)
 - **Chi approva una firma** (*Approvers*): [SpheralComa441](https://github.com/SpheralComa441)

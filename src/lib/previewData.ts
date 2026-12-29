@@ -474,6 +474,19 @@ export const PREVIEW_MOCK_EMULATED_GAMES: DetectedGame[] = [
   }),
 ];
 
+/** The samples as a Mac would have them: with its own paths in place of drive letters and `.exe`. */
+export function withMacPaths<T>(samples: T): T {
+  return JSON.parse(JSON.stringify(samples), (_key, value: unknown) =>
+    typeof value === "string" && /^[A-Z]:\\/.test(value)
+      ? value
+          .replace(/^C:\\Program Files( \(x86\))?/, "/Applications")
+          .replace(/^[A-Z]:/, "/Volumes/Games")
+          .replace(/\\/g, "/")
+          .replace(/\.exe$/i, ".app")
+      : value
+  ) as T;
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function previewBanner(title: string, from: string, to: string): string {

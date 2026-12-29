@@ -1,4 +1,5 @@
 use crate::i18n::{Lang, T};
+use crate::platform::Os;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -319,6 +320,10 @@ pub struct EmulatorSetting {
 
 impl EmulatorSetting {
     fn sanitized(self) -> Option<Self> {
+        self.sanitized_on(Os::HERE)
+    }
+
+    fn sanitized_on(self, os: Os) -> Option<Self> {
         let id = self.id.trim().to_ascii_lowercase();
         if !is_valid_plugin_id(&id) {
             return None;
@@ -357,12 +362,25 @@ impl EmulatorSetting {
         } else {
             String::new()
         };
+        // An app picked on a Mac: the program inside it is what is kept
+        let app = Some(Path::new(&exe_path)).filter(|path| os.is_mac() && crate::mac_bundle::is_app_path(path));
+        let exe_path = match app.and_then(crate::emulators::bundle::program_in) {
+            Some(program) => program.to_string_lossy().into_owned(),
+            None => exe_path,
+        };
         // An emulator added as one Kanso did not know, which it has learnt since: it becomes
-        // the known one, with that emulator's own name, files and way of finding games
-        let learnt = Some(&id)
-            .filter(|id| id.starts_with("custom-"))
-            .and_then(|_| exe_path.rsplit(['\\', '/']).next())
-            .and_then(crate::emulators::identify_name);
+        // the known one, with that emulator's own name, files and way of finding games. Its name
+        // on Windows is known everywhere: settings travel in a backup. The one on a Mac says less,
+        // and counts only for a program that is there
+        let learnt = Some(&id).filter(|id| id.starts_with("custom-")).and_then(|_| {
+            let name = exe_path.rsplit(['\\', '/']).next()?;
+            let program = Path::new(&exe_path);
+            crate::emulators::identify_name(name).or_else(|| {
+                Some(program)
+                    .filter(|program| os.is_mac() && program.is_file())
+                    .and_then(|program| crate::emulators::identify_on(os, program))
+            })
+        });
         if let Some(def) = learnt {
             return Some(Self {
                 id: def.id.to_string(),
@@ -1287,6 +1305,7 @@ fn normalize_folder_key(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use tempfile::tempdir;
 
     #[test]
@@ -1760,4 +1779,37 @@ mod tests {
         assert_eq!(cfg.custom_executables[1], r"E:\Lib\Game0\game0.exe");
     }
 
+    #[test]
+    fn an_emulator_picked_on_a_mac_is_kept_as_the_program_inside_its_app() {
+        use crate::mac_bundle::testing;
+        let folder = tempfile::tempdir().unwrap();
+        let app = |name: &str, program: &str| testing::app(folder.path(), name, &[("CFBundleExecutable", program)]);
+        let saved = |id: &str, exe: &Path, os: Os| {
+            let setting = EmulatorSetting {
+                id: id.to_string(),
+                name: "Mine".to_string(),
+                exe_path: exe.to_string_lossy().into_owned(),
+                ..EmulatorSetting::default()
+            };
+            let kept = setting.sanitized_on(os).unwrap();
+            (kept.id, kept.name, PathBuf::from(kept.exe_path))
+        };
+        let (dolphin, openbor) = (app("Dolphin", "Dolphin"), app("OpenBOR", "engine"));
+        let program = dolphin.join("Contents/MacOS/Dolphin");
+        assert_eq!(saved("dolphin", &dolphin, Os::MacOs).2, program);
+        // Known since it was added by hand, by its app or by its program
+        for picked in [&dolphin, &program] {
+            assert_eq!(saved("custom-dolphin", picked, Os::MacOs), ("dolphin".to_string(), String::new(), program.clone()));
+        }
+        assert_eq!(
+            saved("custom-openbor", &openbor, Os::MacOs),
+            ("custom-openbor".to_string(), "Mine".to_string(), openbor.join("Contents/MacOS/engine"))
+        );
+        // A name is not enough on a Mac: the program has to be there
+        let gone = folder.path().join("Gone.app/Contents/MacOS/Dolphin");
+        assert_eq!(saved("custom-gone", &gone, Os::MacOs).0, "custom-gone");
+        // Windows takes a path as it is written, and its names are known on a Mac too
+        assert_eq!(saved("custom-dolphin", &dolphin, Os::Windows), ("custom-dolphin".to_string(), "Mine".to_string(), dolphin.clone()));
+        assert_eq!(saved("custom-shadps4", Path::new(r"D:\shadPS4\shadPS4.exe"), Os::MacOs).0, "shadps4");
+    }
 }

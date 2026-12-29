@@ -3,12 +3,10 @@ import { FilePlus2, FolderOpen, Sparkles, X } from "lucide-react";
 import { useI18n } from "../i18n";
 import {
   addCustomExecutable,
-  isAbsoluteLocalPath,
   isRunningInTauri,
-  isUncPath,
   pickExecutableFile,
-  suggestTitleFromExePath,
 } from "../lib/backend";
+import { isProgramPath, isUncPath, suggestTitle } from "../lib/programPaths";
 import type { AddCustomExecutableResult } from "../types/game";
 
 export interface AddLocalGameModalProps {
@@ -16,15 +14,6 @@ export interface AddLocalGameModalProps {
   onAdded: (result: AddCustomExecutableResult) => void;
   isTopmost?: boolean;
   zIndex?: number;
-}
-
-function isValidLocalExeInput(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 520 || !isAbsoluteLocalPath(trimmed)) {
-    return false;
-  }
-  const fileName = trimmed.split(/[\\/]/).pop() ?? "";
-  return /\.exe$/i.test(fileName) && fileName.slice(0, -4).trim().length > 0;
 }
 
 export function AddLocalGameModal({
@@ -61,7 +50,7 @@ export function AddLocalGameModal({
     setExePath(raw);
     setErrorMsg(null);
     if (!titleTouched) {
-      setTitleInput(suggestTitleFromExePath(raw));
+      setTitleInput(suggestTitle(raw));
     }
   };
 
@@ -90,7 +79,7 @@ export function AddLocalGameModal({
       setErrorMsg(t("addExe.uncError"));
       return;
     }
-    if (!isValidLocalExeInput(trimmed)) {
+    if (!isProgramPath(trimmed)) {
       setErrorMsg(t("addExe.invalidPath"));
       return;
     }

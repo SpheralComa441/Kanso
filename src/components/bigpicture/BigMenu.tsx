@@ -16,6 +16,7 @@ import {
 import { useI18n, type MessageKey } from "../../i18n";
 import { getPowerActions } from "../../lib/backend";
 import { SCREENSAVER_CHOICES, stepVolume } from "../../lib/bigPicture";
+import { useFeatures } from "../../lib/features";
 import type { AppUpdateInfo, BigPictureConfig, DetectedGame, PcVolume, PowerAction } from "../../types/game";
 import type { PluginCommandEntry } from "../Header";
 import { VolumeIcon } from "./BigParts";
@@ -152,6 +153,7 @@ export function BigMenu(props: BigMenuProps) {
   const { t } = useI18n();
   const { config, confirm, pick } = useBigPicture();
   const { volume, setVolume } = usePcStatus();
+  const { guideButton } = useFeatures();
   const [list, setList] = useState<List>("menu");
   const [powerActions, setPowerActions] = useState<PowerAction[]>([]);
   const listRef = useRef<HTMLDivElement>(null);
@@ -218,12 +220,14 @@ export function BigMenu(props: BigMenuProps) {
               isOn={settings.compactLibrary}
               onClick={() => onChange({ compactLibrary: !settings.compactLibrary })}
             />
-            <Item
-              label={t("big.guideButton")}
-              note={t("big.guideButtonNote")}
-              isOn={settings.guideButton}
-              onClick={() => onChange({ guideButton: !settings.guideButton })}
-            />
+            {guideButton && (
+              <Item
+                label={t("big.guideButton")}
+                note={t("big.guideButtonNote")}
+                isOn={settings.guideButton}
+                onClick={() => onChange({ guideButton: !settings.guideButton })}
+              />
+            )}
             <Item
               label={t("big.screensaver")}
               note={t("big.screensaverNote")}

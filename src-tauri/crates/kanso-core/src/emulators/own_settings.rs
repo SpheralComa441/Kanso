@@ -5,12 +5,22 @@
 //! never writes to an emulator's files. File names, sections and keys were checked against
 //! each emulator's source code; see `docs/EMULATORS.md` for the table.
 
+use super::bundle;
+use crate::mac_bundle;
+use crate::platform::Os;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The folders of the user's profile that emulators keep their settings in.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Places {
+    /// The system these are the folders of: it decides what emulators are called there and where
+    /// each keeps its settings.
+    pub os: Os,
+    /// The user's own folder, on a Mac: most of what follows from it is always in the same place.
+    pub home: Option<PathBuf>,
+    /// `$XDG_CONFIG_HOME` or `~/.config`, on a Mac: where emulators born on Linux keep settings.
+    pub config_home: Option<PathBuf>,
     /// `%APPDATA%` (Roaming).
     pub appdata: Option<PathBuf>,
     /// `%LOCALAPPDATA%`.
@@ -18,6 +28,7 @@ pub struct Places {
     /// The user's Documents folder; more than one where OneDrive may have moved it.
     pub documents: Vec<PathBuf>,
     /// `Program Files`, `Program Files (x86)`, per-user programs: where installers put things.
+    /// On a Mac the two Applications folders.
     pub program_dirs: Vec<PathBuf>,
     /// The user's Desktop, Documents and Downloads: where unpacked programs often stay.
     pub profile_dirs: Vec<PathBuf>,
@@ -27,6 +38,9 @@ impl Places {
     /// Those of the user running Kanso, from the environment.
     pub fn of_this_pc() -> Self {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
+        if Os::HERE.is_mac() {
+            return Self::on_a_mac(var("HOME"), var("XDG_CONFIG_HOME"));
+        }
         let profile = var("USERPROFILE");
         let local_appdata = var("LOCALAPPDATA");
         let mut documents = Vec::new();
@@ -51,12 +65,35 @@ impl Places {
         }
         program_dirs.dedup();
         Self {
+            os: Os::HERE,
+            home: None,
+            config_home: None,
             appdata: var("APPDATA"),
             local_appdata,
             documents,
             program_dirs,
             profile_dirs,
         }
+    }
+
+    /// Those of a Mac, from the user's folder and `$XDG_CONFIG_HOME`, which few have.
+    fn on_a_mac(home: Option<PathBuf>, config_home: Option<PathBuf>) -> Self {
+        let in_home = |folder: &str| home.iter().map(|home| home.join(folder)).collect::<Vec<PathBuf>>();
+        Self {
+            os: Os::MacOs,
+            config_home: config_home.filter(|dir| dir.is_absolute()).or_else(|| in_home(".config").pop()),
+            appdata: None,
+            local_appdata: None,
+            documents: in_home("Documents"),
+            program_dirs: [vec![PathBuf::from("/Applications")], in_home("Applications")].concat(),
+            profile_dirs: ["Desktop", "Documents", "Downloads"].into_iter().flat_map(in_home).collect(),
+            home,
+        }
+    }
+
+    /// `~/Library/Application Support/<folder>`, on a Mac.
+    pub(super) fn app_support(&self, folder: &str) -> Option<PathBuf> {
+        Some(self.home.as_ref()?.join("Library/Application Support").join(folder))
     }
 
     fn first_documents(&self, folder: &str) -> Option<PathBuf> {
@@ -133,6 +170,70 @@ fn qt_config(exe_dir: &Path, places: &Places, appdata_names: &[&str]) -> Option<
         roots.extend(appdata_names.iter().map(|name| appdata.join(name)));
     }
     first_file(roots.into_iter().map(|root| root.join("config").join("qt-config.ini")))
+}
+
+/// On a Mac, the folder the emulator `id` has its settings in, its program being in `program_dir`:
+/// next to the app when it is portable, else where its source code says. `None` for an emulator
+/// with no list of games folders (Snes9x and Mesen have none on a Mac).
+fn mac_settings_dir(id: &str, program_dir: &Path, places: &Places) -> Option<PathBuf> {
+    let beside = bundle::folder_of(places.os, program_dir);
+    let beside_has = |names: &[&str]| names.iter().any(|name| beside.join(name).is_file());
+    let portable = |folder: &str| Some(beside.join(folder)).filter(|dir| dir.is_dir());
+    let config = |folder: &str| Some(places.config_home.as_ref()?.join(folder));
+    match id {
+        "dolphin" if beside_has(&["portable.txt"]) => Some(beside.join("User")),
+        "dolphin" => places.app_support("Dolphin"),
+        "pcsx2" if beside_has(&["portable.ini", "portable.txt"]) => Some(beside),
+        "pcsx2" => places.app_support("PCSX2"),
+        // The one that looks next to its program, inside the app
+        "duckstation" if ["portable.txt", "settings.ini"].iter().any(|name| program_dir.join(name).is_file()) => {
+            Some(program_dir.to_path_buf())
+        }
+        "duckstation" => places.app_support("DuckStation"),
+        // Its memory stick, which the user can move: where to is among PPSSPP's own preferences
+        "ppsspp" => mac_bundle::read_info(&places.home.as_ref()?.join("Library/Preferences/org.ppsspp.ppsspp.plist"))
+            .and_then(|own| Some(PathBuf::from(own.get("UserPreferredMemoryStickDirectoryPath")?.as_string()?)))
+            .or_else(|| Some(places.home.as_ref()?.join(".config/ppsspp"))),
+        "cemu" => portable("portable").or_else(|| places.app_support("Cemu")),
+        "ryujinx" => [Some(program_dir.join("portable")), Some(program_dir.to_path_buf()), portable("portable"), places.app_support("Ryujinx")]
+            .into_iter()
+            .flatten()
+            .find(|dir| dir.join("Config.json").is_file()),
+        "shadps4" => portable("user").or_else(|| places.app_support("shadPS4")),
+        "yuzu" | "suyu" | "eden" | "citron" | "sudachi" => portable("user").map(|user| user.join("config")).or_else(|| config(id)),
+        "azahar" | "lime3ds" | "citra" => {
+            // The folders of a Linux setup first, as they do, then the Mac's; and like on Windows
+            // what the emulator each comes from left behind
+            let names: &[(&str, &str)] = &[("azahar-emu", "Azahar"), ("lime3ds-emu", "Lime3DS"), ("citra-emu", "Citra")];
+            let own = names.iter().skip(match id {
+                "azahar" => 0,
+                "lime3ds" => 1,
+                _ => 2,
+            });
+            portable("user").map(|user| user.join("config")).or_else(|| {
+                own.flat_map(|(linux, mac)| [config(linux), places.app_support(mac).map(|dir| dir.join("config"))])
+                    .flatten()
+                    .find(|dir| dir.join("qt-config.ini").is_file())
+            })
+        }
+        "xemu" if beside_has(&["xemu.toml"]) => Some(beside),
+        "xemu" => places.app_support("xemu/xemu"),
+        "melonds" => portable("portable").or_else(|| Some(places.home.as_ref()?.join("Library/Preferences/melonDS"))),
+        "mgba" if beside_has(&["portable.ini"]) => Some(beside),
+        "mgba" => config("mgba"),
+        "flycast" => Some(places.home.as_ref()?.join(".flycast")).filter(|dir| dir.is_dir()).or_else(|| places.app_support("Flycast")),
+        _ => None,
+    }
+}
+
+/// Whether a folder is too wide to be one of games: a whole drive is where someone last browsed.
+/// On a Mac so is the user's own folder, or one that holds it: PPSSPP starts browsing from there.
+/// Reading all of it would also have macOS ask about folder after folder.
+fn is_too_wide(folder: &Path, places: &Places) -> bool {
+    folder.parent().is_none()
+        || places.os.is_mac()
+            && (places.home.as_ref().is_some_and(|home| home.starts_with(folder))
+                || folder.starts_with("/Volumes") && folder.components().count() <= 3)
 }
 
 /// Game folders from a Qt settings file: `[UI]`, `Paths\gamedirs\<n>\path`. The first entries
@@ -241,14 +342,20 @@ fn closed_array(body: &str) -> bool {
     false
 }
 
-/// The folders the emulator `id`, installed in `exe_dir`, lists as holding its games.
+/// The folders the emulator `id`, whose program is in `exe_dir`, lists as holding its games.
 /// Only folders that exist are returned, each once; a path relative to the emulator is
 /// resolved against its folder. An emulator without such a list gives none.
 pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
+    // A Mac has the same files, under the same names, in other folders
+    let mac = places.os.is_mac();
+    let mac_dir = if mac { mac_settings_dir(id, exe_dir, places) } else { None };
+    let mac_file = |name: &str| mac_dir.as_ref().map(|dir| dir.join(name));
     let raw: Vec<String> = match id {
         "dolphin" => {
             // portable.txt next to the executable, an old Documents folder, or %APPDATA%
-            let user_dir = if exe_dir.join("portable.txt").is_file() {
+            let user_dir = if mac {
+                mac_dir
+            } else if exe_dir.join("portable.txt").is_file() {
                 Some(exe_dir.join("User"))
             } else {
                 places
@@ -267,7 +374,9 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
             .collect()
         }
         "pcsx2" | "duckstation" => {
-            let config = if id == "pcsx2" {
+            let config = if mac {
+                mac_file(if id == "pcsx2" { "inis/PCSX2.ini" } else { "settings.ini" })
+            } else if id == "pcsx2" {
                 let portable = exe_dir.join("portable.ini").is_file() || exe_dir.join("portable.txt").is_file();
                 let root = if portable { Some(exe_dir.to_path_buf()) } else { places.first_documents("PCSX2") };
                 root.map(|root| root.join("inis").join("PCSX2.ini"))
@@ -293,7 +402,9 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
             // Without installed.txt the memory stick is next to the executable; with it, it is
             // where that file says, or in Documents
             let marker = exe_dir.join("installed.txt");
-            let memstick = if marker.is_file() {
+            let memstick = if mac {
+                mac_dir
+            } else if marker.is_file() {
                 let written = fs::read_to_string(&marker).unwrap_or_default();
                 let written = written.trim_start_matches('\u{feff}').trim();
                 if written.is_empty() {
@@ -313,7 +424,9 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
         }
         "cemu" => {
             let portable = exe_dir.join("portable");
-            let config = if portable.is_dir() {
+            let config = if mac {
+                mac_file("settings.xml")
+            } else if portable.is_dir() {
                 Some(portable.join("settings.xml"))
             } else {
                 first_file(
@@ -341,6 +454,7 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
             let portable = exe_dir.join("portable");
             let config = first_file(
                 [
+                    mac_file("Config.json"),
                     portable.is_dir().then(|| portable.join("Config.json")),
                     Some(exe_dir.join("Config.json")),
                     places.appdata.as_ref().map(|appdata| appdata.join("Ryujinx").join("Config.json")),
@@ -360,9 +474,11 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
         "shadps4" => {
             // A `user` folder where the emulator (or its launcher) is started, else %APPDATA%;
             // config.json since version 0.16, config.toml before
-            let user_dir = Some(exe_dir.join("user"))
-                .filter(|dir| dir.is_dir())
-                .or_else(|| places.appdata.as_ref().map(|appdata| appdata.join("shadPS4")));
+            let user_dir = mac_dir.or_else(|| {
+                Some(exe_dir.join("user"))
+                    .filter(|dir| dir.is_dir())
+                    .or_else(|| places.appdata.as_ref().map(|appdata| appdata.join("shadPS4")))
+            });
             let from_json = user_dir.as_ref().and_then(|dir| {
                 let text = fs::read_to_string(dir.join("config.json")).ok()?;
                 let json = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok()?;
@@ -383,6 +499,9 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
                     .unwrap_or_default()
             })
         }
+        "yuzu" | "suyu" | "eden" | "citron" | "sudachi" | "azahar" | "lime3ds" | "citra" if mac => {
+            mac_file("qt-config.ini").map(|config| qt_game_dirs(&config)).unwrap_or_default()
+        }
         "yuzu" | "suyu" | "eden" | "citron" | "sudachi" => qt_config(exe_dir, places, &[id])
             .map(|config| qt_game_dirs(&config))
             .unwrap_or_default(),
@@ -396,7 +515,7 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
         }
         "xemu" => {
             let config = first_file(
-                [Some(exe_dir.join("xemu.toml")), places.appdata.as_ref().map(|a| a.join("xemu").join("xemu").join("xemu.toml"))]
+                [mac_file("xemu.toml"), Some(exe_dir.join("xemu.toml")), places.appdata.as_ref().map(|a| a.join("xemu").join("xemu").join("xemu.toml"))]
                     .into_iter()
                     .flatten(),
             );
@@ -412,7 +531,9 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
         // No list of folders of their own: where the user last opened a game from
         "melonds" => {
             let portable = exe_dir.join("portable");
-            let roots: Vec<PathBuf> = if portable.is_dir() {
+            let roots: Vec<PathBuf> = if mac {
+                mac_dir.into_iter().collect()
+            } else if portable.is_dir() {
                 vec![portable]
             } else {
                 [Some(exe_dir.to_path_buf()), places.appdata.as_ref().map(|a| a.join("melonDS"))]
@@ -433,7 +554,9 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
                 .collect()
         }
         "mgba" => {
-            let root = if exe_dir.join("portable.ini").is_file() {
+            let root = if mac {
+                mac_dir
+            } else if exe_dir.join("portable.ini").is_file() {
                 Some(exe_dir.to_path_buf())
             } else {
                 places.appdata.as_ref().map(|appdata| appdata.join("mGBA"))
@@ -446,7 +569,7 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
         }
         "flycast" => {
             let config = first_file(
-                [Some(exe_dir.join("emu.cfg")), places.appdata.as_ref().map(|a| a.join("Flycast").join("emu.cfg"))]
+                [mac_file("emu.cfg"), Some(exe_dir.join("emu.cfg")), places.appdata.as_ref().map(|a| a.join("Flycast").join("emu.cfg"))]
                     .into_iter()
                     .flatten(),
             );
@@ -459,6 +582,7 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
         _ => Vec::new(),
     };
 
+    let base = bundle::folder_of(places.os, exe_dir);
     let mut folders: Vec<PathBuf> = Vec::new();
     for text in raw {
         let text = text.trim();
@@ -466,9 +590,8 @@ pub fn game_folders(id: &str, exe_dir: &Path, places: &Places) -> Vec<PathBuf> {
             continue;
         }
         let path = PathBuf::from(text);
-        let path = if path.is_relative() { exe_dir.join(path) } else { path };
-        // A whole drive is where someone last browsed, not a games folder
-        if path.parent().is_none() || !path.is_dir() {
+        let path = if path.is_relative() { base.join(path) } else { path };
+        if is_too_wide(&path, places) || !path.is_dir() {
             continue;
         }
         if !folders.contains(&path) {
@@ -492,17 +615,30 @@ pub(crate) mod tests {
             let root = std::env::temp_dir().join(format!("kanso-emu-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).unwrap();
+            // The temporary folder of a Mac is reached through a link, and there Kanso keeps real paths
+            #[cfg(unix)]
+            let root = fs::canonicalize(root).unwrap();
             Self { root }
         }
 
         pub(crate) fn places(&self) -> Places {
             Places {
+                os: Os::Windows,
+                home: None,
+                config_home: None,
                 appdata: Some(self.root.join("AppData").join("Roaming")),
                 local_appdata: Some(self.root.join("AppData").join("Local")),
                 documents: vec![self.root.join("Documents")],
                 program_dirs: vec![self.root.join("Program Files")],
                 profile_dirs: Vec::new(),
             }
+        }
+
+        /// The same for a Mac: a user's folder, and an Applications folder of its own.
+        pub(crate) fn mac_places(&self) -> Places {
+            let mut places = Places::on_a_mac(Some(self.root.join("Home")), None);
+            places.program_dirs[0] = self.root.join("Applications");
+            places
         }
 
         pub(crate) fn dir(&self, relative: &str) -> PathBuf {
@@ -661,5 +797,159 @@ pub(crate) mod tests {
         let root = if cfg!(windows) { "C:\\" } else { "/" };
         s.file("Emu/Flycast/emu.cfg", &format!("[config]\nDreamcast.ContentPath = {root}\n"));
         assert!(game_folders("flycast", &s.root.join("Emu/Flycast"), &s.places()).is_empty());
+    }
+
+    #[test]
+    fn a_mac_keeps_the_same_settings_in_its_own_folders() {
+        let s = Scratch::new("mac-settings");
+        let places = s.mac_places();
+        for folder in ["GC", "PS2", "PSX", "PSP", "Wii U & more", "Switch", "Eden", "3DS", "Xbox", "DC", "Naomi", "NDS", "GBA", "PS4"] {
+            s.dir(&format!("Roms/{folder}"));
+        }
+        let at = |name: &str| s.root.join("Roms").join(name).to_string_lossy().to_string();
+        let list = |id: &str, app: &str| names(&game_folders(id, &s.root.join("Applications").join(app).join("Contents/MacOS"), &places), &s.root.join("Roms"));
+        let support = "Home/Library/Application Support";
+
+        s.file(&format!("{support}/Dolphin/Config/Dolphin.ini"), &format!("[General]\nISOPaths = 1\nISOPath0 = {}\n", at("GC")));
+        assert_eq!(list("dolphin", "Dolphin.app"), ["GC"]);
+        s.file(&format!("{support}/PCSX2/inis/PCSX2.ini"), &format!("[GameList]\nRecursivePaths = {}\n", at("PS2")));
+        assert_eq!(list("pcsx2", "PCSX2-v2.8.2.app"), ["PS2"]);
+        s.file(&format!("{support}/DuckStation/settings.ini"), &format!("[GameList]\nRecursivePaths = {}\n", at("PSX")));
+        assert_eq!(list("duckstation", "DuckStation.app"), ["PSX"]);
+        s.file(&format!("{support}/Cemu/settings.xml"), &format!("<content><GamePaths><Entry>{}</Entry></GamePaths></content>", at("Wii U &amp; more")));
+        assert_eq!(list("cemu", "Cemu.app"), ["Wii U & more"]);
+        s.file(&format!("{support}/Ryujinx/Config.json"), &serde_json::json!({"game_dirs": [at("Switch")]}).to_string());
+        assert_eq!(list("ryujinx", "Ryujinx.app"), ["Switch"]);
+        s.file(&format!("{support}/shadPS4/config.json"), &serde_json::json!({"General": {"install_dirs": [{"path": at("PS4"), "enabled": true}]}}).to_string());
+        assert_eq!(list("shadps4", "shadPS4QtLauncher.app"), ["PS4"]);
+        assert_eq!(names(&game_folders("shadps4", &s.dir("Applications/shadPS4"), &places), &s.root.join("Roms")), ["PS4"], "the emulator proper, with no app around it");
+        s.file(&format!("{support}/xemu/xemu/xemu.toml"), &format!("[general]\ngames_dir = '{}'\n", at("Xbox")));
+        assert_eq!(list("xemu", "xemu.app"), ["Xbox"]);
+        s.file("Home/Library/Preferences/melonDS/melonDS.toml", &format!("LastROMFolder = \"{}\"\n", at("NDS").replace('\\', "\\\\")));
+        assert_eq!(list("melonds", "melonDS.app"), ["NDS"]);
+
+        // The ones born on Linux keep to `~/.config`, with no `config` folder in it
+        let qt = |folder: &str| format!("[UI]\nPaths\\gamedirs\\1\\path=SDMC\nPaths\\gamedirs\\2\\path={}\n", at(folder).replace('\\', "\\\\"));
+        s.file("Home/.config/eden/qt-config.ini", &qt("Eden"));
+        s.file("Home/.config/mgba/qt.ini", &format!("[mru]\n0={}/Golden Sun.gba\n", at("GBA")));
+        assert_eq!(list("eden", "eden.app"), ["Eden"]);
+        assert!(list("yuzu", "yuzu.app").is_empty(), "each fork has its own folder");
+        assert_eq!(list("mgba", "mGBA.app"), ["GBA"]);
+
+        // Azahar has two places, and reads the one of Linux when it is there
+        s.file(&format!("{support}/Citra/config/qt-config.ini"), &qt("GC"));
+        assert_eq!(list("azahar", "Azahar.app"), ["GC"], "what Citra left behind");
+        s.file(&format!("{support}/Azahar/config/qt-config.ini"), &qt("3DS"));
+        assert_eq!(list("azahar", "Azahar.app"), ["3DS"]);
+        s.file("Home/.config/azahar-emu/qt-config.ini", &qt("NDS"));
+        assert_eq!(list("azahar", "Azahar.app"), ["NDS"]);
+        assert_eq!(list("citra", "citra-qt.app"), ["GC"], "Citra knows nothing of who came after it");
+
+        // Flycast's older folder wins while it exists
+        s.file(&format!("{support}/Flycast/emu.cfg"), &format!("[config]\nDreamcast.ContentPath = {}\n", at("DC")));
+        assert_eq!(list("flycast", "Flycast.app"), ["DC"]);
+        s.file("Home/.flycast/emu.cfg", &format!("[config]\nDreamcast.ContentPath = {};{}\n", at("Naomi"), at("DC")));
+        assert_eq!(list("flycast", "Flycast.app"), ["Naomi", "DC"]);
+
+        // Neither keeps a list there
+        assert!(list("snes9x", "Snes9x.app").is_empty() && list("mesen", "Mesen.app").is_empty());
+    }
+
+    #[test]
+    fn a_portable_mac_emulator_keeps_its_settings_next_to_the_app() {
+        let s = Scratch::new("mac-portable");
+        let places = s.mac_places();
+        let theirs = s.dir("Roms/Theirs").to_string_lossy().to_string();
+        let own = s.dir("Roms/Own").to_string_lossy().to_string();
+        let list = |id: &str| names(&game_folders(id, &s.root.join(format!("Applications/{id}/{id}.app/Contents/MacOS")), &places), &s.root.join("Roms"));
+        let support = "Home/Library/Application Support";
+        let ini = |folder: &str| format!("[GameList]\nPaths = {folder}\n");
+        let dolphin = |folder: &str| format!("[General]\nISOPath0 = {folder}\n");
+        let cemu = |folder: &str| format!("<GamePaths><Entry>{folder}</Entry></GamePaths>");
+        let ryujinx = |folder: &str| serde_json::json!({"game_dirs": [folder]}).to_string();
+        let shad = |folder: &str| serde_json::json!({"General": {"install_dirs": [folder]}}).to_string();
+        let qt = |folder: &str| format!("[UI]\nPaths\\gamedirs\\1\\path={}\n", folder.replace('\\', "\\\\"));
+        let melon = |folder: &str| format!("LastROMFolder = '{}'\n", folder.replace('\\', "\\\\"));
+        let mgba = |folder: &str| format!("[mru]\n0={folder}/x.gba\n");
+        let xemu = |folder: &str| format!("[general]\ngames_dir = '{folder}'\n");
+
+        // Where each keeps its settings for the user, and where when it is portable
+        type Settings<'a> = &'a dyn Fn(&str) -> String;
+        let cases: [(&str, &str, &str, Settings); 10] = [
+            ("dolphin", "Dolphin/Config/Dolphin.ini", "User/Config/Dolphin.ini", &dolphin),
+            ("pcsx2", "PCSX2/inis/PCSX2.ini", "inis/PCSX2.ini", &ini),
+            ("duckstation", "DuckStation/settings.ini", "duckstation.app/Contents/MacOS/settings.ini", &ini),
+            ("cemu", "Cemu/settings.xml", "portable/settings.xml", &cemu),
+            ("ryujinx", "Ryujinx/Config.json", "portable/Config.json", &ryujinx),
+            ("shadps4", "shadPS4/config.json", "user/config.json", &shad),
+            ("eden", "../../.config/eden/qt-config.ini", "user/config/qt-config.ini", &qt),
+            ("azahar", "Azahar/config/qt-config.ini", "user/config/qt-config.ini", &qt),
+            ("melonds", "../Preferences/melonDS/melonDS.toml", "portable/melonDS.toml", &melon),
+            ("xemu", "xemu/xemu/xemu.toml", "xemu.toml", &xemu),
+        ];
+        s.dir(support);
+        for (id, usual, portable, settings) in cases {
+            s.dir(&format!("Applications/{id}/{id}.app/Contents/MacOS"));
+            s.file(&format!("{support}/{usual}"), &settings(&theirs));
+            assert_eq!(list(id), ["Theirs"], "{id}");
+            s.file(&format!("Applications/{id}/{portable}"), &settings(&own));
+            if ["dolphin", "pcsx2"].contains(&id) {
+                assert_eq!(list(id), ["Theirs"], "{id}: a file must say that it is portable");
+                s.file(&format!("Applications/{id}/portable.txt"), "");
+            }
+            assert_eq!(list(id), ["Own"], "{id}");
+        }
+        s.file("Home/.config/mgba/qt.ini", &mgba(&theirs));
+        s.file("Applications/mgba/qt.ini", &mgba(&own));
+        assert_eq!(list("mgba"), ["Theirs"]);
+        s.file("Applications/mgba/portable.ini", "");
+        assert_eq!(list("mgba"), ["Own"]);
+        // Ryujinx looks inside the app first
+        s.file("Applications/ryujinx/ryujinx.app/Contents/MacOS/portable/Config.json", &ryujinx(&theirs));
+        assert_eq!(list("ryujinx"), ["Theirs"]);
+    }
+
+    #[test]
+    fn the_folder_ppsspp_starts_browsing_from_is_not_a_games_folder() {
+        let s = Scratch::new("mac-psp");
+        let places = s.mac_places();
+        let psp = s.dir("Home/Documents/PSP");
+        let program_dir = s.dir("Applications/PPSSPPSDL.app/Contents/MacOS");
+        let settings = |current: &Path| format!("[General]\nCurrentDirectory = {}\n[PinnedPaths]\nPath0 = {}\n", current.display(), psp.display());
+        for wide in [s.root.join("Home"), s.root.clone(), PathBuf::from("/")] {
+            s.file("Home/.config/ppsspp/PSP/SYSTEM/ppsspp.ini", &settings(&wide));
+            assert_eq!(game_folders("ppsspp", &program_dir, &places), std::slice::from_ref(&psp), "{}", wide.display());
+        }
+        assert!(is_too_wide(Path::new("/Volumes/Games"), &places) && is_too_wide(Path::new("/Volumes"), &places), "a whole disk");
+        assert!(!is_too_wide(Path::new("/Volumes/Games/PSP"), &places));
+        assert!(!is_too_wide(Path::new("/Volumes/Games"), &s.places()), "the disks of a Mac only");
+
+        // The memory stick moved elsewhere, as PPSSPP's preferences say
+        let moved = s.dir("Roms/Moved");
+        s.file("Stick/PSP/SYSTEM/ppsspp.ini", &settings(&moved));
+        let mut preferences = plist::Dictionary::new();
+        preferences.insert("UserPreferredMemoryStickDirectoryPath".into(), s.root.join("Stick").to_string_lossy().into_owned().into());
+        s.dir("Home/Library/Preferences");
+        plist::Value::Dictionary(preferences).to_file_binary(s.root.join("Home/Library/Preferences/org.ppsspp.ppsspp.plist")).unwrap();
+        assert_eq!(game_folders("ppsspp", &program_dir, &places), [psp, moved]);
+    }
+
+    #[test]
+    fn the_folders_of_a_mac_follow_from_the_user_s_own() {
+        let places = Places::on_a_mac(Some("/Users/ada".into()), None);
+        assert_eq!(places.os, Os::MacOs);
+        assert_eq!(places.program_dirs, [Path::new("/Applications"), Path::new("/Users/ada/Applications")]);
+        assert_eq!(places.profile_dirs, ["Desktop", "Documents", "Downloads"].map(|folder| Path::new("/Users/ada").join(folder)));
+        assert_eq!(places.documents, [Path::new("/Users/ada/Documents")]);
+        assert_eq!(places.config_home.as_deref(), Some(Path::new("/Users/ada/.config")));
+        // Without the user's folder only the shared ones are left
+        let nobody = Places::on_a_mac(None, None);
+        assert_eq!(nobody.program_dirs, [Path::new("/Applications")]);
+        assert!(nobody.profile_dirs.is_empty() && nobody.config_home.is_none() && nobody.app_support("Dolphin").is_none());
+        #[cfg(unix)]
+        for (given, used) in [("/cfg", "/cfg"), ("relative", "/Users/ada/.config")] {
+            let places = Places::on_a_mac(Some("/Users/ada".into()), Some(given.into()));
+            assert_eq!(places.config_home.as_deref(), Some(Path::new(used)));
+        }
     }
 }

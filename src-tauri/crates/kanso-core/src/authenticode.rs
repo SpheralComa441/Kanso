@@ -3,8 +3,8 @@
 //! Before a DLSS library takes the place of a game's own, Kanso asks Windows whether the file
 //! carries a valid signature and whose it is: only a file signed by NVIDIA goes in. The check
 //! is Windows' own (`WinVerifyTrust`, the one behind a file's "Digital Signatures" tab), with
-//! no window shown and no revocation list fetched. Outside Windows there is nothing to ask,
-//! and nothing to replace either.
+//! no window shown and no revocation list fetched. Outside Windows there is nobody to ask, and
+//! no file goes in.
 
 use std::path::Path;
 
@@ -23,13 +23,12 @@ pub enum Signature {
 }
 
 impl Signature {
-    /// Whether the file may stand in for an NVIDIA library: signed by NVIDIA, or, where
-    /// signatures cannot be checked at all, not refused on that ground.
+    /// Whether the file may stand in for an NVIDIA library: signed by NVIDIA, as somebody who
+    /// can tell says. Where nobody can, it may not.
     pub fn is_nvidias(&self) -> bool {
         match self {
             Signature::Valid(signer) => signer == NVIDIA_SIGNER,
-            Signature::Invalid => false,
-            Signature::Unknown => true,
+            Signature::Invalid | Signature::Unknown => false,
         }
     }
 }
@@ -119,8 +118,7 @@ mod tests {
         assert!(!Signature::Valid("NVIDIA Corporation Ltd".into()).is_nvidias());
         assert!(!Signature::Valid("Somebody Else".into()).is_nvidias());
         assert!(!Signature::Invalid.is_nvidias());
-        // Where there is no Windows to ask, the question is not what stops a test
-        assert!(Signature::Unknown.is_nvidias());
+        assert!(!Signature::Unknown.is_nvidias(), "a signature nobody checked is nobody's");
         #[cfg(not(target_os = "windows"))]
         assert_eq!(signature_of(Path::new("anything.dll")), Signature::Unknown);
     }

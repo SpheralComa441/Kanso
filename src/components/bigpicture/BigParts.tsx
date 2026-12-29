@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useI18n, type MessageKey } from "../../i18n";
 import type { BigCommand } from "../../lib/bigPicture";
-import { PAD_LABELS, type PadButton } from "../../lib/gamepad";
+import { PAD_LABELS, padLabel, type PadButton } from "../../lib/gamepad";
 import { useBrokenCovers } from "../../lib/useBrokenCovers";
 import type { DetectedGame, PcNetwork, PcVolume } from "../../types/game";
 import { Cover } from "../Cover";
@@ -246,7 +246,7 @@ export interface Hint {
 export function BigGlyph({ name, keys }: { name: HintName; keys?: string }) {
   const { device } = useBigInput();
   const hint = HINTS[name];
-  const signs = device === "keyboard" ? [keys ?? hint.keys] : hint.buttons.map((button) => PAD_LABELS[device][button]);
+  const signs = device === "keyboard" ? [keys ?? hint.keys] : hint.buttons.map((button) => padLabel(device, button));
   return (
     <>
       {signs.filter(Boolean).map((sign) => (
@@ -311,7 +311,10 @@ interface BatteryState extends EventTarget {
   level: number;
 }
 
-/** The battery of a laptop or of a handheld PC; `null` where there is none to speak of. */
+/**
+ * The battery of a laptop or of a handheld PC; `null` where there is none to speak of, and on a
+ * Mac, whose webview does not tell.
+ */
 function useBattery(): { charging: boolean; percent: number } | null {
   const [battery, setBattery] = useState<{ charging: boolean; percent: number } | null>(null);
   useEffect(() => {
@@ -380,8 +383,8 @@ const NETWORKS: Record<PcNetwork, { icon: typeof Wifi; label: MessageKey }> = {
 export function BigStatus({ search, onVolume }: { search: string; onVolume: () => void }) {
   const { t } = useI18n();
   const { perform } = useBigInput();
-  const { volume, network } = usePcStatus();
-  const battery = useBattery();
+  const { volume, network, battery: batteryOfMac } = usePcStatus();
+  const battery = useBattery() ?? batteryOfMac;
   const clock = useClock();
   const Icon = battery?.charging
     ? BatteryCharging

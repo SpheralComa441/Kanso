@@ -611,7 +611,7 @@ pub(crate) mod tests {
         assert_eq!(halo.platform, GamePlatform::Xbox);
         assert!(!halo.is_installed);
         assert_eq!(halo.platform_app_id.as_deref(), Some("Microsoft.624F8B84B80_8wekyb3d8bbwe"));
-        assert_eq!(halo.install_uri().as_deref(), Some("ms-windows-store://pdp/?PFN=Microsoft.624F8B84B80_8wekyb3d8bbwe"));
+        assert_eq!(halo.install_uri_on(crate::Os::Windows).as_deref(), Some("ms-windows-store://pdp/?PFN=Microsoft.624F8B84B80_8wekyb3d8bbwe"));
         assert_eq!(halo.cover_path.as_deref(), Some("https://store-images.s-microsoft.com/image/apps.21536.jpg"));
         assert_eq!(halo.last_played_at, parse_iso8601_ms("2026-10-02T18:22:11Z"));
         assert_eq!(games[1].game.cover_path, None, "only secure addresses become covers");

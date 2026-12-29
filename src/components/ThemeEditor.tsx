@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, ChevronDown, RotateCcw, Upload, X } from "lucide-react";
 import { useI18n, type MessageKey } from "../i18n";
 import { exportThemeToFile } from "../lib/backend";
+import { isMac } from "../lib/platform";
 import {
   BUNDLED_FONTS,
   THEME_COLOR_TOKENS,
@@ -85,7 +86,10 @@ function FontPicker({ id, label, value, defaultLabel, themeFonts, onChange }: Fo
 
   return (
     <div
-      className="space-y-1"
+      className="space-y-1 focus:outline-none"
+      // On a Mac a clicked button does not take the focus: it goes to this, or Escape, meant
+      // for the open list, would close the whole editor
+      tabIndex={isMac ? -1 : undefined}
       onKeyDown={(e) => {
         if (isOpen && e.key === "Escape") {
           e.preventDefault();
@@ -285,7 +289,9 @@ export function ThemeEditor({
   useEffect(() => {
     if (!baseId || !isTopmost) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) onClose();
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

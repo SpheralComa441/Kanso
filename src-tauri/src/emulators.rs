@@ -2,15 +2,18 @@
 //! starting one, and starting a game with its emulator.
 
 use crate::{load_config, resolve_app_data_dir, AppState};
-use kanso_core::emulators::{self, Emulator, EmulatorIdentity, EmulatorInfo, LaunchCommand};
+use kanso_core::emulators::own_settings::Places;
+use kanso_core::emulators::{self, bundle, Emulator, EmulatorIdentity, EmulatorInfo, LaunchCommand};
+use kanso_core::mac_bundle::enclosing_app;
 use kanso_core::playtime::path_key;
 use kanso_core::{
     find_emulators, is_allowed_profile_env_key, is_unc_path_str, now_timestamp_ms, DetectedGame,
-    LaunchProfile, T,
+    LaunchProfile, Os, T,
 };
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, State};
 
@@ -73,22 +76,45 @@ pub(crate) async fn list_emulators(
     .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
 }
 
-/// What Kanso knows the executable as; `null` for a program it does not know.
+/// What Kanso knows the executable as; `null` for a program it does not know. On a Mac an app
+/// can be asked about too, and the answer names the program inside it.
 #[tauri::command]
 pub(crate) fn identify_emulator(exe_path: String) -> Option<EmulatorIdentity> {
-    emulators::identify(Path::new(exe_path.trim())).map(EmulatorIdentity::of)
+    EmulatorIdentity::of(Path::new(exe_path.trim()))
 }
 
-fn spawn(command: &LaunchCommand, profile: Option<&LaunchProfile>) -> Result<(), String> {
+/// How long `open` is waited for before a start is taken as good: it answers in a tenth of a
+/// second, unless macOS is checking an app it has never opened.
+const OPEN_ANSWER: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// `bad CPU type in executable`: on a Mac with Apple silicon, a program for Intel without Rosetta.
+const BAD_CPU_TYPE: i32 = 86;
+
+/// The process to start for `command`, and whether it is macOS's `open` in place of the emulator.
+fn prepare(command: &LaunchCommand, profile: Option<&LaunchProfile>) -> Result<(Command, bool), String> {
     if is_unc_path_str(&command.program.to_string_lossy()) || !command.program.is_file() {
         return Err(format!("{}: {}", T::ExeNotFound.s(), command.program.display()));
     }
-    let mut process = Command::new(&command.program);
-    process.args(&command.args);
     let profile_dir = profile
         .and_then(|p| p.working_dir.as_deref())
         .map(str::trim)
         .filter(|d| !d.is_empty());
+    // `open` cannot be told the folder to start in: when the profile names one, the emulator is
+    // started directly, whatever it has to say about that
+    let app = command.app.as_ref().filter(|_| profile_dir.is_none());
+    let mut process = match app {
+        Some(app) => {
+            let mut open = Command::new("/usr/bin/open");
+            // A new copy: one already open would not be told about the game
+            open.arg("-n").arg("-a").arg(app);
+            if !command.args.is_empty() {
+                open.arg("--args");
+            }
+            open
+        }
+        None => Command::new(&command.program),
+    };
+    process.args(&command.args);
     let working_dir = if let Some(raw_dir) = profile_dir {
         let candidate = Path::new(raw_dir);
         if is_unc_path_str(raw_dir) || !candidate.is_dir() {
@@ -110,27 +136,67 @@ fn spawn(command: &LaunchCommand, profile: Option<&LaunchProfile>) -> Result<(),
             }
         }
     }
-    process
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("{} \"{}\": {e}", T::LaunchFailed.s(), command.program.display()))
+    Ok((process, app.is_some()))
 }
 
-/// Opens the emulator itself, with no game.
-#[tauri::command]
+fn spawn(command: &LaunchCommand, profile: Option<&LaunchProfile>) -> Result<(), String> {
+    let (mut process, through_open) = prepare(command, profile)?;
+    if through_open {
+        run_open(process)
+    } else {
+        process.spawn().map(wait_for)
+    }
+    .map_err(|e| not_started(Os::HERE, &command.program, &e))
+}
+
+/// Why `program` did not start. On a Mac it is named by its app, the name people know.
+fn not_started(os: Os, program: &Path, error: &io::Error) -> String {
+    let app = if os.is_mac() { enclosing_app(program) } else { None };
+    let named = format!("{} \"{}\"", T::LaunchFailed.s(), app.as_deref().unwrap_or(program).display());
+    match error.raw_os_error() {
+        Some(BAD_CPU_TYPE) if os.is_mac() => format!("{named}: {}", T::NeedsRosetta.s()),
+        _ => format!("{named}: {error}"),
+    }
+}
+
+/// Lets an emulator that was started go its own way. Outside Windows, one that has ended stays in
+/// the list of processes until whoever started it asks how it went.
+fn wait_for(child: Child) {
+    #[cfg(unix)]
+    std::thread::spawn(move || {
+        let mut child = child;
+        let _ = child.wait();
+    });
+    #[cfg(not(unix))]
+    drop(child);
+}
+
+/// Runs macOS's `open` and gives back what it complains about, if it does so at once.
+fn run_open(mut open: Command) -> io::Result<()> {
+    open.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = answer.send(open.output());
+    });
+    match answered.recv_timeout(OPEN_ANSWER) {
+        Ok(Err(e)) => Err(e),
+        Ok(Ok(done)) if !done.status.success() => {
+            let said = String::from_utf8_lossy(&done.stderr);
+            Err(io::Error::other(said.lines().next().unwrap_or_default().trim().to_string()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Opens the emulator itself, with no game. On a Mac off the main thread, as `launch_game`.
+#[cfg_attr(target_os = "macos", tauri::command(async))]
+#[cfg_attr(not(target_os = "macos"), tauri::command)]
 pub(crate) fn launch_emulator(app: AppHandle, state: State<'_, AppState>, emulator_id: String) -> Result<(), String> {
     let emulator = known_emulators(&app, &state)
         .into_iter()
         .find(|emulator| emulator.id == emulator_id)
         .ok_or_else(|| T::EmulatorNotFound.s().to_string())?;
-    spawn(
-        &LaunchCommand {
-            working_dir: emulator.exe_path.parent().map(Path::to_path_buf).unwrap_or_default(),
-            program: emulator.exe_path,
-            args: Vec::new(),
-        },
-        None,
-    )
+    spawn(&emulators::start_command(Os::HERE, &emulator.id, &emulator.exe_path, Vec::new()), None)
 }
 
 /// Starts an emulated game: its emulator, with the game file as an argument. Which emulator
@@ -161,21 +227,21 @@ pub(crate) fn launch_emulated_game(
     if !Path::new(disk_path).exists() {
         return Err(format!("{}: {disk_path}", T::ExeNotFound.s()));
     }
-    let mut cmd = emulators::launch_command(&emulator, file)?;
+    let mut cmd = emulators::launch_command(&emulator, file, &Places::of_this_pc())?;
     if let Some(profile_exe) = profile
         .and_then(|p| p.executable_path.as_deref())
         .map(str::trim)
         .filter(|p| !p.is_empty())
     {
-        let override_path = PathBuf::from(profile_exe);
+        let override_path = bundle::program_to_start(Os::HERE, Path::new(profile_exe));
         if is_unc_path_str(profile_exe) || !override_path.is_file() {
             return Err(format!("{}: {profile_exe}", T::ExeNotFound.s()));
         }
-        cmd.program = override_path;
-        if let Some(parent) = cmd.program.parent() {
-            if !parent.as_os_str().is_empty() {
-                cmd.working_dir = parent.to_path_buf();
-            }
+        let own = emulators::start_command(Os::HERE, &emulator.id, &override_path, Vec::new());
+        cmd.program = own.program;
+        cmd.app = own.app;
+        if !own.working_dir.as_os_str().is_empty() {
+            cmd.working_dir = own.working_dir;
         }
     }
     let raw_args = profile
@@ -222,4 +288,104 @@ pub(crate) fn launch_emulated_game(
         );
     }
     Ok(program)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(process: &Command) -> Vec<String> {
+        std::iter::once(process.get_program())
+            .chain(process.get_args())
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// A folder of its own for a test, with a program in it.
+    fn program(name: &str) -> (PathBuf, PathBuf) {
+        let folder = std::env::temp_dir().join(format!("kanso-shell-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("azahar");
+        std::fs::write(&program, "x").unwrap();
+        (folder, program)
+    }
+
+    #[test]
+    fn an_emulator_macos_has_to_open_goes_through_open() {
+        let (folder, program) = program("open");
+        let game = "/Roms/A & B \"special\" (USA).3ds".to_string();
+        let direct = LaunchCommand {
+            program: program.clone(),
+            app: None,
+            args: vec![game.clone()],
+            working_dir: folder.clone(),
+        };
+        let through_open = LaunchCommand { app: Some("/Applications/Azahar.app".into()), ..direct.clone() };
+        let program = program.to_string_lossy().into_owned();
+        let profile = |working_dir: Option<&Path>| LaunchProfile {
+            working_dir: working_dir.map(|dir| dir.to_string_lossy().into_owned()),
+            env: [("MTL_HUD_ENABLED".to_string(), "1".to_string()), ("PATH".to_string(), "/evil".to_string())].into(),
+            ..LaunchProfile::default()
+        };
+
+        let (process, opened) = prepare(&direct, None).unwrap();
+        assert_eq!((words(&process), opened), (vec![program.clone(), game.clone()], false));
+        assert_eq!(process.get_current_dir(), Some(folder.as_path()));
+
+        // The variables of the profile are given to `open`, which hands them on
+        let (process, opened) = prepare(&through_open, Some(&profile(None))).unwrap();
+        assert!(opened);
+        assert_eq!(words(&process), ["/usr/bin/open", "-n", "-a", "/Applications/Azahar.app", "--args", &game]);
+        let env: Vec<_> = process.get_envs().collect();
+        assert_eq!(env, [("MTL_HUD_ENABLED".as_ref(), Some("1".as_ref()))]);
+        let (process, _) = prepare(&LaunchCommand { args: Vec::new(), ..through_open.clone() }, None).unwrap();
+        assert_eq!(words(&process), ["/usr/bin/open", "-n", "-a", "/Applications/Azahar.app"]);
+
+        // A folder to start in is something `open` cannot be told
+        let elsewhere = folder.join("Elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let (process, opened) = prepare(&through_open, Some(&profile(Some(&elsewhere)))).unwrap();
+        assert_eq!((words(&process), opened), (vec![program, game], false));
+        assert_eq!(process.get_current_dir(), Some(elsewhere.as_path()));
+
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(prepare(&through_open, None).unwrap_err().starts_with(T::ExeNotFound.s()));
+    }
+
+    #[test]
+    fn a_missing_rosetta_is_explained_on_a_mac() {
+        let program = Path::new("/Applications/PCSX2.app/Contents/MacOS/PCSX2");
+        let intel_only = io::Error::from_raw_os_error(BAD_CPU_TYPE);
+        let told = not_started(Os::MacOs, program, &intel_only);
+        assert!(told.ends_with(T::NeedsRosetta.s()) && told.contains("\"/Applications/PCSX2.app\""), "{told}");
+        // To Windows the same number is another error, and a program has no app around it
+        let told = not_started(Os::Windows, program, &intel_only);
+        assert_eq!(told, format!("{} \"{}\": {intel_only}", T::LaunchFailed.s(), program.display()));
+        let gone = io::Error::from(io::ErrorKind::NotFound);
+        assert!(not_started(Os::MacOs, program, &gone).ends_with(&gone.to_string()));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_open_complains_about_is_told() {
+        let mut open = Command::new("/usr/bin/open");
+        open.arg("-n").arg("-a").arg("/nowhere/Azahar.app");
+        let told = run_open(open).unwrap_err().to_string();
+        assert!(told.contains("/nowhere/Azahar.app") && !told.contains('\n'), "{told}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_emulator_that_ended_does_not_stay_among_the_processes() {
+        let child = Command::new("/bin/sh").args(["-c", "exit 0"]).spawn().unwrap();
+        let id = child.id().to_string();
+        wait_for(child);
+        let listed = || !Command::new("ps").args(["-o", "stat=", "-p", &id]).output().unwrap().stdout.is_empty();
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            !listed()
+        });
+        assert!(gone);
+    }
 }

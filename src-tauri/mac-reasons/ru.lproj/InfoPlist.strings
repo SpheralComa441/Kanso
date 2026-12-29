@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The reasons of Info.plist, in this language. -->
+<plist version="1.0">
+<dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Kanso просит macOS перезагрузить или выключить Mac, когда вы выбираете это в Big Picture.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Сам Kanso не использует камеру: её запрашивает эмулятор, который вы запустили из Kanso.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Kanso ищет здесь игры и эмуляторы; то же может делать эмулятор, запущенный из Kanso.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Kanso ищет здесь игры и эмуляторы, а эмулятор, запущенный из Kanso, может хранить здесь свои файлы.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Kanso ищет здесь игры и эмуляторы; то же может делать эмулятор, запущенный из Kanso.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Сам Kanso не использует микрофон: его запрашивает эмулятор, который вы запустили из Kanso.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Kanso ищет на этом диске игры и эмуляторы; то же может делать эмулятор, запущенный из Kanso.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Kanso ищет на этом диске игры и эмуляторы; то же может делать эмулятор, запущенный из Kanso.</string>
+</dict>
+</plist>

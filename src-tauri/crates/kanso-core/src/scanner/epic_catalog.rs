@@ -2,8 +2,8 @@
 //! or not.
 //!
 //! The launcher keeps what its library shows in
-//! `%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Catalog\catcache.bin`: base64 text of a JSON
-//! array of catalog items, each with a title, artwork (`keyImages`), categories, the
+//! `%PROGRAMDATA%\Epic\EpicGamesLauncher\Data\Catalog\catcache.bin` (on a Mac the same, below
+//! `~/Library/Application Support`): base64 text of a JSON array of catalog items, each with a title, artwork (`keyImages`), categories, the
 //! namespace and the releases (`releaseInfo`, whose `appId` is the "app name" the launcher
 //! starts and installs a game by). Reading it needs no sign-in.
 //!
@@ -15,6 +15,7 @@ use super::epic::build_epic_launch_uri;
 use crate::cleaner::clean_game_title;
 use crate::models::GamePlatform;
 use crate::owned::OwnedGame;
+use crate::platform::Os;
 use base64::Engine as _;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -39,40 +40,27 @@ pub fn detect_epic_catalog_cache() -> Option<PathBuf> {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        let program_data =
-            std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
-        let path = PathBuf::from(program_data)
-            .join("Epic")
-            .join("EpicGamesLauncher")
-            .join("Data")
-            .join("Catalog")
-            .join("catcache.bin");
-        path.is_file().then_some(path)
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        None
-    }
+    super::epic::epic_data_dirs()
+        .into_iter()
+        .map(|data| data.join("Catalog").join("catcache.bin"))
+        .find(|path| path.is_file())
 }
 
-/// The games listed in the cache file at `path`. A missing, oversized or unreadable file
-/// simply gives no games.
-pub fn read_owned_epic_games(path: &Path) -> Vec<OwnedGame> {
+/// The games for `os` listed in the cache file at `path`. A missing, oversized or unreadable
+/// file simply gives no games.
+pub fn read_owned_epic_games(os: Os, path: &Path) -> Vec<OwnedGame> {
     let small_enough = std::fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_CACHE_BYTES);
     if !small_enough {
         return Vec::new();
     }
     std::fs::read(path)
         .ok()
-        .and_then(|bytes| parse_epic_catalog_cache(&bytes))
+        .and_then(|bytes| parse_epic_catalog_cache(os, &bytes))
         .unwrap_or_default()
 }
 
-/// The games in the bytes of a cache file. `None`: the bytes are not a cache file.
-pub fn parse_epic_catalog_cache(bytes: &[u8]) -> Option<Vec<OwnedGame>> {
+/// The games for `os` in the bytes of a cache file. `None`: the bytes are not a cache file.
+pub fn parse_epic_catalog_cache(os: Os, bytes: &[u8]) -> Option<Vec<OwnedGame>> {
     // Base64 text, possibly with a byte-order mark or line breaks around it
     let text: Vec<u8> = bytes
         .strip_prefix(b"\xef\xbb\xbf")
@@ -87,7 +75,7 @@ pub fn parse_epic_catalog_cache(bytes: &[u8]) -> Option<Vec<OwnedGame>> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut games = Vec::new();
     for item in &items {
-        if let Some(owned) = game_of(item, None) {
+        if let Some(owned) = game_of_on(os, item, None) {
             if seen.insert(owned.game.id.clone()) {
                 games.push(owned);
             }
@@ -96,12 +84,32 @@ pub fn parse_epic_catalog_cache(bytes: &[u8]) -> Option<Vec<OwnedGame>> {
     Some(games)
 }
 
-/// The library entry for a catalog item, if the item is a game for Windows.
+/// The library entry for a catalog item, if the item is a game for this system.
 ///
 /// `app_name` is the name the launcher starts and installs the game by, when the caller
-/// already knows it (the account's library names it for each item it lists for Windows);
-/// otherwise it is read off the item's own Windows release.
+/// already knows it (the account's library names it for each item it lists for the system);
+/// otherwise it is read off the item's own release for the system.
 pub fn game_of(item: &Value, app_name: Option<&str>) -> Option<OwnedGame> {
+    game_of_on(Os::HERE, item, app_name)
+}
+
+/// Whether a release of an item runs on `os`. One that names no system is taken for one for
+/// Windows, where nearly all of them run, and never for one for the Mac.
+fn is_release_for(os: Os, release: &Value) -> bool {
+    let platforms = release.get("platform").and_then(Value::as_array);
+    let named = |wanted: &str| {
+        platforms.is_some_and(|platforms| {
+            platforms.iter().filter_map(Value::as_str).any(|platform| platform.eq_ignore_ascii_case(wanted))
+        })
+    };
+    match os {
+        Os::MacOs => named("Mac"),
+        Os::Windows | Os::Other => platforms.is_none_or(Vec::is_empty) || named("Windows"),
+    }
+}
+
+/// [`game_of`], by the rules of `os`.
+pub fn game_of_on(os: Os, item: &Value, app_name: Option<&str>) -> Option<OwnedGame> {
     let text = |key: &str| item.get(key).and_then(Value::as_str).map(str::trim).unwrap_or_default();
     let categories: Vec<&str> = item
         .get("categories")
@@ -137,25 +145,24 @@ pub fn game_of(item: &Value, app_name: Option<&str>) -> Option<OwnedGame> {
         return None;
     }
 
-    // The release for Windows carries the name the launcher knows the game by
+    // The release for the system carries the name the launcher knows the game by
+    let releases = item.get("releaseInfo").and_then(Value::as_array);
     let app_name = match app_name.map(str::trim) {
-        Some(known) => Some(known).filter(|app| is_plain_id(app))?,
-        None => item
-            .get("releaseInfo")
-            .and_then(Value::as_array)?
+        Some(known) => {
+            // On a Mac the account may list what only runs on Windows, or the name a game has
+            // there when its release for the Mac has another: the catalog has the last word
+            let is_its_release = |release: &Value| {
+                is_release_for(os, release)
+                    && release.get("appId").and_then(Value::as_str).is_some_and(|app| app.trim().eq_ignore_ascii_case(known))
+            };
+            if os.is_mac() && releases.is_some_and(|all| !all.is_empty() && !all.iter().any(is_its_release)) {
+                return None;
+            }
+            Some(known).filter(|app| is_plain_id(app))?
+        }
+        None => releases?
             .iter()
-            .filter(|release| {
-                release
-                    .get("platform")
-                    .and_then(Value::as_array)
-                    .is_none_or(|platforms| {
-                        platforms.is_empty()
-                            || platforms
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .any(|platform| platform.eq_ignore_ascii_case("Windows"))
-                    })
-            })
+            .filter(|release| is_release_for(os, release))
             .filter_map(|release| release.get("appId")?.as_str())
             .map(str::trim)
             .find(|app| is_plain_id(app))?,
@@ -301,7 +308,7 @@ pub(crate) mod tests {
 
     #[test]
     fn lists_the_games_of_the_catalog_cache_and_nothing_else() {
-        let games = parse_epic_catalog_cache(&sample_catalog_cache()).expect("a cache");
+        let games = parse_epic_catalog_cache(Os::Windows, &sample_catalog_cache()).expect("a cache");
         let titles: Vec<&str> = games.iter().map(|owned| owned.game.title.as_str()).collect();
         assert_eq!(titles, ["Alan Wake 2", "Rocket League®", "Standalone Expansion", "Odd Ids"]);
 
@@ -342,12 +349,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_mac_lists_the_games_with_a_release_for_the_mac_and_nothing_else() {
+        let games = parse_epic_catalog_cache(Os::MacOs, &sample_catalog_cache()).expect("a cache");
+        let ids: Vec<&str> = games.iter().map(|owned| owned.game.id.as_str()).collect();
+        assert_eq!(ids, ["epic:SugarMac"], "known by the name of its release for the Mac");
+
+        // A release for both systems, as most are written
+        let item = |releases: Value| {
+            serde_json::json!({
+                "id": "c9", "title": "Hades", "namespace": "min",
+                "categories": [{"path": "games"}, {"path": "applications"}],
+                "releaseInfo": releases
+            })
+        };
+        let both = item(serde_json::json!([{"appId": "Min", "platform": ["Windows", "Mac"]}]));
+        for os in [Os::Windows, Os::MacOs] {
+            assert_eq!(game_of_on(os, &both, None).unwrap().game.id, "epic:Min");
+            assert_eq!(game_of_on(os, &both, Some("Min")).unwrap().game.id, "epic:Min");
+        }
+
+        // The account lists it, the catalog says that it is only for Windows
+        let windows = item(serde_json::json!([{"appId": "Min", "platform": ["Windows"]}]));
+        assert!(game_of_on(Os::Windows, &windows, Some("Min")).is_some());
+        assert!(game_of_on(Os::MacOs, &windows, Some("Min")).is_none());
+        // Known by another name on the Mac: the one it has on Windows would install nothing
+        let apart = item(serde_json::json!([
+            {"appId": "Min", "platform": ["Windows"]}, {"appId": "MinMac", "platform": ["Mac"]}
+        ]));
+        assert!(game_of_on(Os::MacOs, &apart, Some("Min")).is_none());
+        assert_eq!(game_of_on(Os::MacOs, &apart, Some("MinMac")).unwrap().game.id, "epic:MinMac");
+        // The catalog lists no release at all: the account's word stands
+        assert!(game_of_on(Os::MacOs, &item(serde_json::json!([])), Some("Min")).is_some());
+    }
+
+    #[test]
     fn refuses_what_is_not_a_catalog_cache() {
-        assert!(parse_epic_catalog_cache(b"").is_none());
-        assert!(parse_epic_catalog_cache(b"{\"plain\": \"json\"}").is_none());
-        assert!(parse_epic_catalog_cache(b"bm90IGpzb24=").is_none(), "base64 of something else");
+        assert!(parse_epic_catalog_cache(Os::Windows, b"").is_none());
+        assert!(parse_epic_catalog_cache(Os::Windows, b"{\"plain\": \"json\"}").is_none());
+        assert!(parse_epic_catalog_cache(Os::Windows, b"bm90IGpzb24=").is_none(), "base64 of something else");
         let object = base64::engine::general_purpose::STANDARD.encode("{\"an\":\"object\"}");
-        assert!(parse_epic_catalog_cache(object.as_bytes()).is_none());
+        assert!(parse_epic_catalog_cache(Os::Windows, object.as_bytes()).is_none());
 
         // A byte-order mark and line breaks around the text are fine
         let mut wrapped = b"\xef\xbb\xbf".to_vec();
@@ -355,16 +396,16 @@ pub(crate) mod tests {
             wrapped.extend_from_slice(chunk);
             wrapped.extend_from_slice(b"\r\n");
         }
-        assert_eq!(parse_epic_catalog_cache(&wrapped).map(|games| games.len()), Some(4));
+        assert_eq!(parse_epic_catalog_cache(Os::Windows, &wrapped).map(|games| games.len()), Some(4));
     }
 
     #[test]
     fn reads_the_cache_file_from_disk_and_shrugs_at_a_missing_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("catcache.bin");
-        assert!(read_owned_epic_games(&path).is_empty());
+        assert!(read_owned_epic_games(Os::Windows, &path).is_empty());
         std::fs::write(&path, sample_catalog_cache()).unwrap();
-        assert_eq!(read_owned_epic_games(&path).len(), 4);
+        assert_eq!(read_owned_epic_games(Os::Windows, &path).len(), 4);
     }
 
     /// Run by hand against a real cache file:
@@ -375,7 +416,7 @@ pub(crate) mod tests {
             return;
         };
         let bytes = std::fs::read(path).unwrap();
-        let games = parse_epic_catalog_cache(&bytes).expect("a real file parses");
+        let games = parse_epic_catalog_cache(Os::HERE, &bytes).expect("a real file parses");
         println!("{} games", games.len());
         for owned in &games {
             println!("  {} | {} | {:?}", owned.game.id, owned.game.title, owned.game.cover_path);

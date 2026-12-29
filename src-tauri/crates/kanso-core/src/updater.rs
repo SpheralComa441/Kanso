@@ -2,13 +2,17 @@
 //!
 //! Kanso has no update server of its own: it reads GitHub's public Releases API for this
 //! repository (`SpheralComa441/Kanso`), without an account or token, and compares the latest
-//! stable release with the running build's version.
+//! stable release with the running build's version. When that one is for the other system alone, it
+//! reads the list of the last ones too.
 //!
 //! When the user chooses to install an update, the installer (NSIS `-setup.exe` or WiX `.msi`,
 //! matching how this copy of Kanso was installed) is streamed over HTTPS only from GitHub's own
 //! hosts into the app's local `updates/` folder, checked against the published SHA-256 sum
 //! (`SHA256SUMS.txt` and GitHub's asset digest), verified to be a real Windows installer header,
 //! and then handed to Windows in unattended update mode so Kanso restarts into the new version.
+//!
+//! On a Mac what is downloaded is the app itself, in a `.app.tar.gz`, and there is no installer
+//! to hand it to: `mac_update` puts it in the place of the running one.
 
 use crate::i18n::T;
 use ring::digest::{Context as Sha256Context, SHA256};
@@ -33,7 +37,7 @@ const ALLOWED_DOWNLOAD_PREFIX: &str =
 const ALLOWED_RELEASE_URL_PREFIX: &str = "https://github.com/SpheralComa441/Kanso/releases/";
 const CHECKSUMS_ASSET_NAME: &str = "SHA256SUMS.txt";
 
-/// Largest installer accepted from GitHub: Kanso's are around 7–12 MB.
+/// Largest installer accepted from GitHub: Kanso's are around 7–12 MB, the Mac's about 21.
 const MAX_INSTALLER_BYTES: u64 = 150 * 1024 * 1024;
 /// Largest `SHA256SUMS.txt` accepted: a release lists a handful of files.
 const MAX_CHECKSUMS_BYTES: u64 = 64 * 1024;
@@ -94,12 +98,14 @@ impl fmt::Display for AppVersion {
     }
 }
 
-/// Which Windows installer format a release asset is, matching how Kanso was installed.
+/// Which kind of file of a release this copy of Kanso updates from, matching how it was installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum InstallerKind {
     Nsis,
     Msi,
+    /// The Mac's: the app itself, compressed. The `.dmg` next to it is for people.
+    App,
 }
 
 impl InstallerKind {
@@ -108,7 +114,13 @@ impl InstallerKind {
         match self {
             Self::Nsis => lower.ends_with("-setup.exe"),
             Self::Msi => lower.ends_with(".msi"),
+            Self::App => lower.ends_with("_universal.app.tar.gz"),
         }
+    }
+
+    /// The kind of the file called `name`, whatever the system it is for.
+    fn of(name: &str) -> Option<Self> {
+        [Self::Nsis, Self::Msi, Self::App].into_iter().find(|kind| kind.matches_asset_name(name))
     }
 }
 
@@ -271,6 +283,8 @@ pub fn is_valid_installer_header(kind: InstallerKind, header: &[u8]) -> bool {
         InstallerKind::Msi => {
             header.len() >= 8 && header[..8] == [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]
         }
+        // gzip
+        InstallerKind::App => header.starts_with(&[0x1F, 0x8B]),
     }
 }
 
@@ -301,6 +315,13 @@ struct GitHubRelease {
     html_url: Option<String>,
     #[serde(default)]
     assets: Vec<GitHubAsset>,
+}
+
+impl GitHubRelease {
+    /// Its version, unless it is a draft, a pre-release or something else than a version.
+    fn stable_version(&self) -> Option<AppVersion> {
+        (!self.draft && !self.prerelease).then(|| AppVersion::parse(&self.tag_name)).flatten()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -426,14 +447,9 @@ impl UpdateClient {
         ))))
     }
 
-    /// Checks whether a newer stable release than `current` is published on GitHub.
-    /// Returns `Ok(None)` when already up to date (or when no stable release is published yet).
-    pub fn check(
-        &self,
-        current: AppVersion,
-        preferred: InstallerKind,
-    ) -> Result<Option<CheckedRelease>, String> {
-        let response = match self.get_validated(&self.api_url, "application/vnd.github+json") {
+    /// What GitHub's API answers at `url`. `None` when there is nothing there.
+    fn ask<A: serde::de::DeserializeOwned>(&self, url: &str) -> Result<Option<A>, String> {
+        let response = match self.get_validated(url, "application/vnd.github+json") {
             Ok(resp) => resp,
             Err(err) => match *err {
                 ureq::Error::Status(404, _) => return Ok(None),
@@ -452,19 +468,51 @@ impl UpdateClient {
             .take(MAX_RELEASE_JSON_BYTES)
             .read_to_end(&mut raw)
             .map_err(|e| format!("{}: {e}", T::UpdateCheckFailed.s()))?;
-        let release: GitHubRelease = serde_json::from_slice(&raw)
-            .map_err(|e| format!("{}: {e}", T::UpdateCheckFailed.s()))?;
+        serde_json::from_slice(&raw).map(Some).map_err(|e| format!("{}: {e}", T::UpdateCheckFailed.s()))
+    }
 
-        if release.draft || release.prerelease {
-            return Ok(None);
-        }
-        let Some(remote_version) = AppVersion::parse(&release.tag_name) else {
+    /// The newest release between `current` and `latest`, which came out for the other system
+    /// alone, that has a file for this one. Not a newer one than `latest`: it was taken back.
+    fn newest_for_this_system(
+        &self,
+        current: AppVersion,
+        latest: AppVersion,
+        preferred: InstallerKind,
+    ) -> Result<Option<GitHubRelease>, String> {
+        let list = format!("{}?per_page=20", self.api_url.trim_end_matches("/latest"));
+        let releases: Vec<GitHubRelease> = self.ask(&list)?.unwrap_or_default();
+        Ok(releases
+            .into_iter()
+            .filter(|release| select_installer_asset(&release.assets, preferred).is_some())
+            .filter_map(|release| Some((release.stable_version()?, release)))
+            .filter(|(version, _)| current < *version && *version < latest)
+            .max_by_key(|(version, _)| *version)
+            .map(|(_, release)| release))
+    }
+
+    /// Checks whether a newer stable release than `current` is published on GitHub.
+    /// Returns `Ok(None)` when already up to date (or when no stable release is published yet).
+    pub fn check(
+        &self,
+        current: AppVersion,
+        preferred: InstallerKind,
+    ) -> Result<Option<CheckedRelease>, String> {
+        let Some(mut release) = self.ask::<GitHubRelease>(&self.api_url)? else {
             return Ok(None);
         };
-        if remote_version <= current {
+        let Some(latest) = release.stable_version().filter(|version| *version > current) else {
             return Ok(None);
+        };
+        let has_file_for = |release: &GitHubRelease| select_installer_asset(&release.assets, preferred).is_some();
+        if !has_file_for(&release) && release.assets.iter().any(|asset| InstallerKind::of(&asset.name).is_some()) {
+            let Some(older) = self.newest_for_this_system(current, latest, preferred)? else {
+                return Ok(None);
+            };
+            release = older;
         }
-
+        let Some(remote_version) = release.stable_version() else {
+            return Ok(None);
+        };
         let (installer_kind, asset) = select_installer_asset(&release.assets, preferred)
             .ok_or_else(|| T::UpdateNoInstaller.s().to_string())?;
         if !self.check_initial_download_url(&asset.browser_download_url) {
@@ -675,11 +723,13 @@ fn select_installer_asset(
     assets: &[GitHubAsset],
     preferred: InstallerKind,
 ) -> Option<(InstallerKind, &GitHubAsset)> {
-    let fallback = match preferred {
-        InstallerKind::Nsis => InstallerKind::Msi,
-        InstallerKind::Msi => InstallerKind::Nsis,
+    // The two Windows installers can stand in for each other; nothing can for the Mac's file
+    let kinds: &[InstallerKind] = match preferred {
+        InstallerKind::Nsis => &[InstallerKind::Nsis, InstallerKind::Msi],
+        InstallerKind::Msi => &[InstallerKind::Msi, InstallerKind::Nsis],
+        InstallerKind::App => &[InstallerKind::App],
     };
-    for kind in [preferred, fallback] {
+    for &kind in kinds {
         if let Some(asset) = assets
             .iter()
             .find(|a| is_safe_asset_name(&a.name) && kind.matches_asset_name(&a.name))
@@ -705,8 +755,10 @@ pub fn cleanup_old_installers(updates_dir: &Path) {
 
 /// Returns `(program, parameters)` used to launch a verified Windows installer in passive
 /// update mode with automatic relaunch once finished (matching Tauri's own NSIS and WiX scripts).
-pub fn installer_launch_spec(kind: InstallerKind, installer_path: &Path) -> (OsString, OsString) {
-    match kind {
+/// `None` for the Mac's file, which is not a program.
+pub fn installer_launch_spec(kind: InstallerKind, installer_path: &Path) -> Option<(OsString, OsString)> {
+    Some(match kind {
+        InstallerKind::App => return None,
         InstallerKind::Nsis => (
             installer_path.as_os_str().to_os_string(),
             OsString::from("/P /UPDATE /R"),
@@ -726,7 +778,7 @@ pub fn installer_launch_spec(kind: InstallerKind, installer_path: &Path) -> (OsS
             params.push("\" /passive /promptrestart AUTOLAUNCHAPP=True");
             (msiexec, params)
         }
-    }
+    })
 }
 
 /// Starts a verified installer on Windows using `ShellExecuteW`, which properly requests UAC
@@ -742,7 +794,8 @@ pub fn launch_installer(kind: InstallerKind, installer_path: &Path) -> Result<()
     if !installer_path.is_file() {
         return Err(format!("{}: {}", T::UpdateInstallFailed.s(), installer_path.display()));
     }
-    let (program, params) = installer_launch_spec(kind, installer_path);
+    let (program, params) = installer_launch_spec(kind, installer_path)
+        .ok_or_else(|| T::UpdateNoInstaller.s().to_string())?;
     let verb: Vec<u16> = "open\0".encode_utf16().collect();
     let file: Vec<u16> = program.encode_wide().chain(Some(0)).collect();
     let parameters: Vec<u16> = params.encode_wide().chain(Some(0)).collect();
@@ -881,17 +934,99 @@ mod tests {
     #[test]
     fn builds_passive_relaunch_commands_for_nsis_and_msi() {
         let exe = Path::new(r"C:\Users\Alex\AppData\Local\com.kanso.launcher\updates\Kanso_0.3.0_x64-setup.exe");
-        let (prog, params) = installer_launch_spec(InstallerKind::Nsis, exe);
+        let (prog, params) = installer_launch_spec(InstallerKind::Nsis, exe).unwrap();
         assert_eq!(prog, exe.as_os_str());
         assert_eq!(params, "/P /UPDATE /R");
 
         let msi = Path::new(r"C:\Users\Alex\AppData\Local\com.kanso.launcher\updates\Kanso_0.3.0_x64_en-US.msi");
-        let (prog, params) = installer_launch_spec(InstallerKind::Msi, msi);
+        let (prog, params) = installer_launch_spec(InstallerKind::Msi, msi).unwrap();
         assert!(prog.to_string_lossy().to_ascii_lowercase().ends_with("msiexec.exe"));
         assert_eq!(
             params.to_string_lossy(),
             format!("/i \"{}\" /passive /promptrestart AUTOLAUNCHAPP=True", msi.display())
         );
+
+        assert_eq!(installer_launch_spec(InstallerKind::App, Path::new("/x/Kanso.app.tar.gz")), None);
+    }
+
+    /// The files `.github/workflows/release.yml` attaches to a release.
+    fn release_files() -> Vec<GitHubAsset> {
+        [
+            "Kanso_0.8.0_universal.app.tar.gz",
+            "Kanso_0.8.0_universal.dmg",
+            "Kanso_0.8.0_x64-setup.exe",
+            "Kanso_0.8.0_x64_en-US.msi",
+            "SHA256SUMS.txt",
+        ]
+        .map(asset)
+        .into()
+    }
+
+    fn asset(name: &str) -> GitHubAsset {
+        GitHubAsset { name: name.into(), browser_download_url: String::new(), size: 1, digest: None }
+    }
+
+    #[test]
+    fn each_system_updates_from_its_own_file() {
+        let mut files = release_files();
+        // Whatever the order GitHub lists them in
+        for _ in 0..2 {
+            for (kind, name) in [
+                (InstallerKind::Nsis, "Kanso_0.8.0_x64-setup.exe"),
+                (InstallerKind::Msi, "Kanso_0.8.0_x64_en-US.msi"),
+                (InstallerKind::App, "Kanso_0.8.0_universal.app.tar.gz"),
+            ] {
+                let (found, file) = select_installer_asset(&files, kind).unwrap();
+                assert_eq!((found, file.name.as_str()), (kind, name));
+            }
+            files.reverse();
+        }
+    }
+
+    #[test]
+    fn a_file_for_the_other_system_never_stands_in() {
+        let only = |names: &[&str]| -> Vec<GitHubAsset> { names.iter().map(|name| asset(name)).collect() };
+        let windows = only(&["Kanso_0.7.1_x64-setup.exe", "Kanso_0.7.1_x64_en-US.msi", "SHA256SUMS.txt"]);
+        assert!(select_installer_asset(&windows, InstallerKind::App).is_none());
+        let mac = only(&["Kanso_0.8.0_universal.app.tar.gz", "Kanso_0.8.0_universal.dmg", "SHA256SUMS.txt"]);
+        assert!(select_installer_asset(&mac, InstallerKind::Nsis).is_none());
+        assert!(select_installer_asset(&mac, InstallerKind::Msi).is_none());
+        // On Windows one installer still stands in for the other
+        let msi = only(&["Kanso_0.7.1_x64_en-US.msi"]);
+        assert_eq!(select_installer_asset(&msi, InstallerKind::Nsis).unwrap().0, InstallerKind::Msi);
+        // And what was downloaded is checked to be of the kind that was asked for
+        assert!(is_valid_installer_header(InstallerKind::App, &[0x1F, 0x8B, 0x08]));
+        assert!(!is_valid_installer_header(InstallerKind::App, b"MZ"));
+        assert!(!is_valid_installer_header(InstallerKind::Nsis, &[0x1F, 0x8B, 0x08]));
+    }
+
+    /// Kanso 0.7.1 and older are already installed and cannot be changed: this is how they choose
+    /// their installer, word for word, and a release that also holds the Mac's files must keep
+    /// suiting them.
+    #[test]
+    fn older_versions_on_windows_still_find_their_installer() {
+        let as_0_7_1_does = |assets: &[GitHubAsset], preferred: &str, fallback: &str| {
+            [preferred, fallback].into_iter().find_map(|ending| {
+                assets
+                    .iter()
+                    .find(|a| is_safe_asset_name(&a.name) && a.name.to_ascii_lowercase().ends_with(ending))
+                    .map(|a| a.name.clone())
+            })
+        };
+        let mut files = release_files();
+        for _ in 0..2 {
+            assert_eq!(as_0_7_1_does(&files, "-setup.exe", ".msi").unwrap(), "Kanso_0.8.0_x64-setup.exe");
+            assert_eq!(as_0_7_1_does(&files, ".msi", "-setup.exe").unwrap(), "Kanso_0.8.0_x64_en-US.msi");
+            files.reverse();
+        }
+        // They look the sum up by the file's whole name
+        let sums: String = files
+            .iter()
+            .zip(["a", "b", "c", "d", "e"])
+            .map(|(file, digit)| format!("{}  {}\n", digit.repeat(64), file.name))
+            .collect();
+        assert_eq!(parse_sha256_sums(&sums, "Kanso_0.8.0_x64-setup.exe"), Some("c".repeat(64)));
+        assert_eq!(parse_sha256_sums(&sums, "Kanso_0.8.0_x64_en-US.msi"), Some("d".repeat(64)));
     }
 
     #[test]
@@ -953,6 +1088,81 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    /// GitHub with these releases, the latest first: the version and the files of each.
+    fn github_with(releases: &[(&str, &[&str])]) -> UpdateClient {
+        let releases: Vec<serde_json::Value> = releases
+            .iter()
+            .map(|(version, files)| {
+                let assets: Vec<_> = files
+                    .iter()
+                    .map(|name| {
+                        let url = format!("https://github.com/SpheralComa441/Kanso/releases/download/v{version}/{name}");
+                        serde_json::json!({ "name": name, "browser_download_url": url, "size": 1 })
+                    })
+                    .collect();
+                serde_json::json!({ "tag_name": format!("v{version}"), "prerelease": version.starts_with("9."), "assets": assets })
+            })
+            .collect();
+        let base = test_http::spawn(move |request| match request.path.as_str() {
+            "/releases/latest" => (200, releases[0].to_string()),
+            "/releases?per_page=20" => (200, serde_json::Value::from(releases.clone()).to_string()),
+            _ => (500, "{}".to_string()),
+        });
+        UpdateClient::for_tests(&format!("{base}/releases/latest"))
+    }
+
+    const WINDOWS_FILES: &[&str] = &["Kanso_x64-setup.exe", "Kanso_x64_en-US.msi", "SHA256SUMS.txt"];
+    const MAC_FILES: &[&str] = &["Kanso_universal.app.tar.gz", "Kanso_universal.dmg", "SHA256SUMS.txt"];
+
+    #[test]
+    fn a_version_for_the_other_system_alone_is_no_update() {
+        let current = AppVersion { major: 0, minor: 8, patch: 0 };
+        let found = |client: &UpdateClient, kind| client.check(current, kind).unwrap().map(|update| update.info.version);
+
+        let windows_only = github_with(&[("0.9.0", WINDOWS_FILES), ("0.8.0", MAC_FILES)]);
+        assert_eq!(found(&windows_only, InstallerKind::App), None);
+        assert_eq!(found(&windows_only, InstallerKind::Nsis).as_deref(), Some("0.9.0"));
+        assert_eq!(found(&windows_only, InstallerKind::Msi).as_deref(), Some("0.9.0"));
+
+        let mac_only = github_with(&[("0.9.0", MAC_FILES), ("0.8.0", WINDOWS_FILES)]);
+        assert_eq!(found(&mac_only, InstallerKind::Nsis), None);
+        assert_eq!(found(&mac_only, InstallerKind::Msi), None);
+        assert_eq!(found(&mac_only, InstallerKind::App).as_deref(), Some("0.9.0"));
+
+        // One without a file for anybody is a release gone wrong, and it is said
+        let nobody = github_with(&[("0.9.0", &["SHA256SUMS.txt"]), ("0.8.1", WINDOWS_FILES), ("0.8.2", MAC_FILES)]);
+        for kind in [InstallerKind::Nsis, InstallerKind::Msi, InstallerKind::App] {
+            assert_eq!(nobody.check(current, kind), Err(T::UpdateNoInstaller.s().to_string()));
+        }
+    }
+
+    #[test]
+    fn a_version_missed_before_one_for_the_other_system_is_still_found() {
+        let client = github_with(&[
+            ("0.8.3", WINDOWS_FILES),
+            ("9.0.0", MAC_FILES), // a pre-release
+            ("0.8.1", MAC_FILES),
+            ("0.8.2", MAC_FILES),
+            ("0.8.0", MAC_FILES),
+        ]);
+        let version = |minor, patch| AppVersion { major: 0, minor, patch };
+        let update = client.check(version(8, 0), InstallerKind::App).unwrap().expect("0.8.2 is for the Mac");
+        assert_eq!(update.info.version, "0.8.2");
+        assert!(update.download_url.ends_with("/v0.8.2/Kanso_universal.app.tar.gz"), "{}", update.download_url);
+        assert!(update.checksums_url.unwrap().ends_with("/v0.8.2/SHA256SUMS.txt"));
+        // Nothing is ever taken back to an older version
+        assert_eq!(client.check(version(8, 2), InstallerKind::App), Ok(None));
+        // Nor offered one that is newer than the latest, because it was withdrawn
+        let withdrawn = github_with(&[("0.8.5", WINDOWS_FILES), ("0.9.0", MAC_FILES), ("0.8.4", MAC_FILES)]);
+        assert_eq!(withdrawn.check(version(8, 4), InstallerKind::App), Ok(None));
+
+        // Without the list it cannot be told: that is not "up to date"
+        let latest = serde_json::json!({ "tag_name": "v0.8.3", "assets": [{ "name": "Kanso_x64-setup.exe", "browser_download_url": "https://github.com/x" }] });
+        let base = test_http::spawn(move |request| if request.path.ends_with("/latest") { (200, latest.to_string()) } else { (500, "{}".to_string()) });
+        let client = UpdateClient::for_tests(&format!("{base}/releases/latest"));
+        assert!(client.check(version(8, 0), InstallerKind::App).is_err());
     }
 
     #[test]

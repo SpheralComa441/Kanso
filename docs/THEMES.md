@@ -71,7 +71,9 @@ predefinita di Kanso, come Arcade, Aurora e i sei temi inclusi nati dal logo.
 - *Apri cartella temi* e copia lì il file `.json`: comparirà nell'elenco alla riapertura delle
   Impostazioni.
 
-I temi installati stanno in `%LOCALAPPDATA%\com.kanso.launcher\themes\`.
+I temi installati stanno in `%LOCALAPPDATA%\com.kanso.launcher\themes\`; su un Mac in
+`~/Library/Application Support/com.kanso.launcher/themes/`. I file nascosti, il cui nome comincia con
+un punto, non vengono letti.
 
 ## Condividere un tema / Sharing a theme
 
@@ -285,7 +287,8 @@ Un nome può indicare:
    Playfair Display, JetBrains Mono, Pixelify Sans; più due font per la leggibilità, solo per
    alfabeti latini: Atkinson Hyperlegible e OpenDyslexic;
 2. **un font incorporato nel tema** con `fontFiles` (vedi sotto);
-3. **un font installato sul PC** — attenzione: chi non lo ha vedrà il font predefinito.
+3. **un font installato sul PC** — attenzione: chi non lo ha vedrà il font predefinito, e un Mac e
+   un PC non hanno gli stessi font.
 
 | `typography` | Intervallo / Range | Significato / Meaning |
 | --- | --- | --- |
@@ -546,7 +549,7 @@ Ordine predefinito dei giochi e visibilità del selettore di ordinamento nella b
 | `defaultSort` | `title`, `recent`, `playtime`, `launches`, `achievements` | Ordine iniziale della libreria: alfabetico (`title`), giocati di recente (`recent`), ore giocate (`playtime`), numero di avvii (`launches`) o obiettivi sbloccati (`achievements`) |
 | `showSort` | `true` / `false` | Mostra o nasconde il selettore di ordinamento nell'intestazione della libreria |
 | `showExport` | `true` / `false` | Mostra o nasconde il pulsante rapido per esportare il catalogo nell'intestazione della libreria |
-| `showAddGame` | `true` / `false` | Mostra o nasconde il pulsante rapido per aggiungere un singolo gioco (`.exe`) nell'intestazione della libreria |
+| `showAddGame` | `true` / `false` | Mostra o nasconde il pulsante rapido per aggiungere un singolo gioco (`.exe`, o `.app` su un Mac) nell'intestazione della libreria |
 
 ### `stats` — La pagina Statistiche
 

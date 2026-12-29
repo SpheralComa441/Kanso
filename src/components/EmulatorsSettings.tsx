@@ -8,6 +8,7 @@ import {
   pickCustomFolder,
   pickEmulatorExecutable,
 } from "../lib/backend";
+import { programName } from "../lib/programPaths";
 import type { EmulatorInfo, EmulatorSetting } from "../types/game";
 
 interface EmulatorsSettingsProps {
@@ -21,8 +22,7 @@ const EMPTY: Omit<EmulatorSetting, "id"> = { name: "", exePath: "", folders: [],
 
 /** An id for an emulator Kanso does not know, from the name of its executable. */
 function customId(exePath: string, taken: string[]): string {
-  const stem = exePath.replace(/\\/g, "/").split("/").pop()?.replace(/\.exe$/i, "") ?? "";
-  const slug = stem.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "emulator";
+  const slug = programName(exePath).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "emulator";
   let id = `custom-${slug}`;
   for (let n = 2; taken.includes(id); n += 1) id = `custom-${slug}-${n}`;
   return id;
@@ -83,11 +83,9 @@ export function EmulatorsSettings({ settings, onChange, onError }: EmulatorsSett
     ...settings
       .filter((setting) => setting.exePath && !found.some((emulator) => emulator.id === setting.id))
       .map((setting) => {
-        const exeStem =
-          setting.exePath.replace(/\\/g, "/").split("/").pop()?.replace(/\.exe$/i, "") || "";
         return {
           id: setting.id,
-          name: picked[setting.id]?.name ?? (setting.name || exeStem || setting.id),
+          name: picked[setting.id]?.name ?? (setting.name || programName(setting.exePath) || setting.id),
           systems: picked[setting.id]?.systems ?? "",
           exePath: setting.exePath,
           ownFolders: [] as string[],
@@ -100,11 +98,12 @@ export function EmulatorsSettings({ settings, onChange, onError }: EmulatorsSett
 
   const addEmulator = async () => {
     try {
-      const exePath = await pickEmulatorExecutable();
-      if (!exePath) return;
-      const identity = await identifyEmulator(exePath);
-      const id = identity?.id ?? customId(exePath, settings.map((setting) => setting.id));
-      const stem = exePath.replace(/\\/g, "/").split("/").pop()?.replace(/\.exe$/i, "") ?? id;
+      const pickedPath = await pickEmulatorExecutable();
+      if (!pickedPath) return;
+      const identity = await identifyEmulator(pickedPath);
+      const exePath = identity?.exePath ?? pickedPath;
+      const id = identity?.id ?? customId(pickedPath, settings.map((setting) => setting.id));
+      const stem = programName(pickedPath) || id;
       setPicked((current) => ({
         ...current,
         [id]: { name: identity?.name ?? stem, systems: identity?.systems ?? "", known: identity !== null },

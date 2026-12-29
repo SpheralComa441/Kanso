@@ -5,8 +5,8 @@ one row of games is in sight below it. It wears the theme in use, whichever it i
 
 ## Opening it
 
-- **F11**, or the button with the screen in the top bar, or *Big Picture* in the quick palette
-  (`Ctrl+K`).
+- **F11** (`⇧⌘F` on a Mac), or the button with the screen in the top bar, or *Big Picture* in the
+  quick palette (`Ctrl+K`, `⌘K` on a Mac).
 - Holding **☰** on the controller, where *Settings → General* leaves the controller on.
 - *Settings → General → Big Picture → Start Kanso in Big Picture*, to find it at every start.
 - From outside, by starting Kanso with the argument `--big-picture`. If Kanso is already open,
@@ -15,6 +15,8 @@ one row of games is in sight below it. It wears the theme in use, whichever it i
 Big Picture opens on the screen Kanso's window is on. To use the TV, move the window there
 first. **F11** again, or *Menu → Back to the desktop view*, leaves it: the window goes back to
 the size and place it had.
+
+What is different on a Mac, beyond the keys, is [at the end](#on-a-mac).
 
 ### Starting it with Windows
 
@@ -33,7 +35,7 @@ the size and place it had.
 | Left stick, directional pad | Arrows | Move |
 | A | Enter, Space | Choose, play |
 | B | Esc | Back |
-| X | F, `Ctrl+K` | Search |
+| X | F, `Ctrl+K` (`⌘K` on a Mac) | Search |
 | Y | I | On Home, details of a game; in the Library, the filters; on a deal, *Like* |
 | ⧉ (View) | R | In the Library, the filters; in the Store, the tabs of the stores and the filters; in News, topics and sites |
 | LB, RB | Q, E | Page before, page after |
@@ -110,7 +112,8 @@ the desktop view.
 
 ## While a game is open
 
-Going to Kanso without closing the game, with `Alt+Tab` for instance, opens **Now playing**:
+Going to Kanso without closing the game, with `Alt+Tab` (`⌘Tab` on a Mac) for instance, opens
+**Now playing**:
 
 ![Now playing: the picture of the open game fills the screen, with its logo and, below, Back to the game and Close game](screenshots/big-picture-now.webp)
 
@@ -128,10 +131,10 @@ game.
 
 ### With the Xbox button
 
-This is an experiment, off until you turn on *Menu → Big Picture settings → Return to Kanso with
-the Xbox button*, also in *Settings → General*. Then a short press of the button with the Xbox logo
-(*Guide*), while something else is in front of Big Picture, brings Kanso back: with a game open, on
-**Now playing**. Pressed again, it goes back to the game.
+This is an experiment, on Windows only, off until you turn on *Menu → Big Picture settings → Return
+to Kanso with the Xbox button*, also in *Settings → General*. Then a short press of the button with
+the Xbox logo (*Guide*), while something else is in front of Big Picture, brings Kanso back: with a
+game open, on **Now playing**. Pressed again, it goes back to the game.
 
 - **Others answer to it too.** In Windows a short press opens Game Bar: turn that off in *Windows
   Settings → Gaming → Game Bar*. In Steam it opens the overlay or Steam itself: look for *Guide
@@ -172,7 +175,7 @@ sight, and kept in the folder `art` of Kanso's data; what each request carries i
 - **The volume** is the one of the PC, for the speakers or the TV in use at that moment: what
   Windows shows changes too. Turning it up also takes the mute away.
 - **The network** says only whether there is internet and by which way. The name and the strength
-  of a Wi-Fi are not shown: Windows gives them only to
+  of a Wi-Fi are not shown: Windows and macOS give them only to
   the programs allowed to know where the PC is.
 - **Sounds** accompany moving and choosing. Turn them off in *Menu → Big Picture settings*, or
   in *Settings → General*.
@@ -189,3 +192,31 @@ sight, and kept in the folder `art` of Kanso's data; what each request carries i
   Input*, or quit Steam.
 - **Nothing happens**: Kanso listens only while its window is the one in front, but for the
   [Xbox button](#with-the-xbox-button). Click it once.
+
+## On a Mac
+
+Nobody has tried Big Picture yet in full screen on a Mac, nor with a TV or a real controller there:
+what remains to be seen is in the [manual tests](MANUAL-TESTS.md#su-mac) (in Italian). This is what
+is meant to be different.
+
+- **Keys**: `⇧⌘F` opens Big Picture and leaves it, as does *View → Big Picture* in the menu bar, and
+  `⌘K` opens the search. The other keys are the ones above. Those of macOS go on working: `⌘Q` quits
+  Kanso, `⌘H` hides it.
+- **Full screen** is the one of macOS, with a space of its own. Leaving it as in any other app, with
+  the green button of the window, leaves Big Picture too.
+- **From outside**, the command is `open -n -a Kanso --args --big-picture`. To find Big Picture when
+  the Mac starts, turn on *Start Kanso in Big Picture* and add Kanso to *System Settings → General →
+  Login Items*.
+- **Power**: the first time you restart the Mac or shut it down from here, macOS asks you to let
+  Kanso control `loginwindow`, which is what does it. After a no, it is allowed again in *System
+  Settings → Privacy & Security → Automation*. Sleep needs no permission.
+- **The volume** is the one of the output in use. Many TVs and screens on the HDMI port keep theirs
+  to themselves: then Kanso shows none.
+- **No internet** means here that the Mac is on no network: one that does not reach the internet is
+  not told apart.
+- **Close game** asks the game as *Quit* in its menu does. *Force it to close* is the same as on
+  Windows.
+- **The Xbox button** does not bring Kanso back: macOS keeps that button for itself.
+- **A Nintendo controller**: A, B, X and Y are the buttons with those letters, because macOS names
+  them so. On Windows they are the ones in the places of an Xbox controller, and the line at the
+  bottom shows the letter each of them has.

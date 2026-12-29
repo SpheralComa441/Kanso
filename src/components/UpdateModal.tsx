@@ -189,7 +189,9 @@ export function UpdateModal({
   useEffect(() => {
     if (!isOpen || !isTopmost) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isUpdating) onClose();
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (!isUpdating) onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

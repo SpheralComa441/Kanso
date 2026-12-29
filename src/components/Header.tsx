@@ -15,10 +15,12 @@ import { useI18n } from "../i18n";
 import { KansoMark } from "./KansoMark";
 import {
   isRunningInTauri,
+  watchFullScreen,
   watchWindowMaximized,
   windowAction,
   type WindowAction,
 } from "../lib/backend";
+import { isMac } from "../lib/platform";
 import type { AppUpdateInfo } from "../types/game";
 
 export type ViewMode = "grid" | "list";
@@ -64,7 +66,7 @@ interface HeaderProps {
   /** Commands of the enabled plugins; the menu is hidden when there are none. */
   pluginCommands: PluginCommandEntry[];
   onRunPluginCommand: (command: PluginCommandEntry) => void;
-  /** Opens the Ctrl+K quick command palette. */
+  /** Opens the quick command palette (Ctrl+K, ⌘K on a Mac). */
   onOpenPalette: () => void;
   /** Switches to the full-screen view for a controller. */
   onOpenBigPicture: () => void;
@@ -93,6 +95,7 @@ function PluginMenu({ commands, onRun, overlayOpen }: PluginMenuProps) {
     };
     const closeOnEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         e.stopPropagation();
         setIsOpen(false);
       }
@@ -169,8 +172,8 @@ function Glyph({ children }: { children: ReactNode }) {
 }
 
 /**
- * Minimize / maximize / close. Kanso draws its own title bar (the window has no system
- * frame), so these buttons drive the native window. They stay usable while a dialog is open.
+ * Minimize / maximize / close, on Windows. Kanso draws its own title bar there (the window has no
+ * system frame), so these buttons drive the native window. They stay usable while a dialog is open.
  */
 function WindowControls() {
   const { t } = useI18n();
@@ -190,8 +193,6 @@ function WindowControls() {
       stopWatching?.();
     };
   }, []);
-
-  if (!isRunningInTauri()) return null;
 
   const buttons: [WindowAction, string, string, ReactNode][] = [
     ["minimize", "minimize", t("window.minimize"), <path d="M1 5.5h8" />],
@@ -230,10 +231,31 @@ function WindowControls() {
   );
 }
 
+/** Whether a Mac shows the window in full screen, where the buttons at the top left are gone. */
+function useFullScreen(): boolean {
+  const [isFullScreen, setIsFullScreen] = useState(false);
+  useEffect(() => {
+    if (!isMac) return;
+    let active = true;
+    let stopWatching: (() => void) | null = null;
+    void watchFullScreen((value) => {
+      if (active) setIsFullScreen(value);
+    }).then((stop) => {
+      if (active) stopWatching = stop;
+      else stop();
+    });
+    return () => {
+      active = false;
+      stopWatching?.();
+    };
+  }, []);
+  return isFullScreen;
+}
+
 /**
  * The top bar: it is also the window's title bar, so its empty areas drag the window and a
  * double click maximizes it (`data-tauri-drag-region="deep"`; buttons and fields are
- * excluded automatically).
+ * excluded automatically). A Mac draws its own three buttons over its left end.
  */
 export function Header({
   searchQuery,
@@ -263,6 +285,8 @@ export function Header({
 }: HeaderProps) {
   const { t } = useI18n();
   const contentRef = useRef<HTMLDivElement>(null);
+  const hasTrafficLights = !useFullScreen() && isMac;
+  const drawsControls = isRunningInTauri() && !isMac;
   const SidebarIcon = isSidebarOpen ? PanelLeftClose : PanelLeftOpen;
   const sidebarLabel = isSidebarOpen
     ? t("header.hideFilters")
@@ -279,15 +303,15 @@ export function Header({
       data-veiled={overlayDepth > 0 ? (sheetOpen && overlayDepth === 1 ? "sheet" : "") : undefined}
       data-sheet={sheetOpen ? "" : undefined}
       className={`app-header relative flex shrink-0 items-stretch ${
-        isRunningInTauri() ? "" : "pr-4"
+        drawsControls ? "" : "pr-4"
       }`}
     >
       {/* The right padding keeps the last action clear of the window buttons' hover area */}
       <div
         ref={contentRef}
-        className={`app-header-content flex min-w-0 flex-1 items-center gap-3 pl-4 ${
-          isRunningInTauri() ? "pr-3" : ""
-        }`}
+        className={`app-header-content flex min-w-0 flex-1 items-center gap-3 ${
+          hasTrafficLights ? "pl-[92px]" : "pl-4"
+        } ${drawsControls ? "pr-3" : ""}`}
       >
         {/* Sidebar toggle, brand & count */}
         <div className="flex shrink-0 items-center gap-3">
@@ -337,7 +361,7 @@ export function Header({
               aria-label={t("palette.openHint")}
               className="absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-1 rounded border border-oled-border bg-oled-elevated/80 px-1.5 py-0.5 font-mono text-2xs text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-100 sm:inline-flex"
             >
-              <span>Ctrl K</span>
+              <span>{isMac ? "⌘K" : "Ctrl K"}</span>
             </button>
           )}
         </div>
@@ -483,7 +507,7 @@ export function Header({
         />
       ))}
 
-      <WindowControls />
+      {drawsControls && <WindowControls />}
     </header>
   );
 }

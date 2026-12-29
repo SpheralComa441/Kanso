@@ -1,6 +1,8 @@
 use crate::cleaner::clean_game_title;
 use crate::i18n::T;
+use crate::mac_bundle;
 use crate::models::{DetectedGame, GamePlatform, SourceScanOutput};
+use crate::platform::Os;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::fs;
@@ -31,47 +33,44 @@ struct EpicItemManifest {
     app_version_string: String,
 }
 
-/// Returns the default Epic Games Launcher manifests folder on Windows:
-/// `C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests`.
-pub fn default_epic_manifests_dir() -> Option<PathBuf> {
-    #[cfg(target_os = "windows")]
-    {
-        let program_data =
-            std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
-        let dir = PathBuf::from(program_data)
-            .join("Epic")
-            .join("EpicGamesLauncher")
-            .join("Data")
-            .join("Manifests");
-        if dir.is_dir() {
-            return Some(dir);
-        }
-        None
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        None
-    }
+/// The folders the Epic Games Launcher keeps its manifests in, those that exist:
+/// `C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests`, and on a Mac the same below
+/// `~/Library/Application Support`.
+pub fn epic_manifests_dirs() -> Vec<PathBuf> {
+    epic_data_dirs()
+        .into_iter()
+        .map(|data| data.join("Manifests"))
+        .filter(|dir| dir.is_dir())
+        .collect()
 }
 
-/// Parses a single Epic Games `.item` JSON manifest into a [`DetectedGame`].
-/// Returns `Ok(None)` if the manifest represents an incomplete install or a non-launchable DLC/add-on.
-pub fn parse_epic_item_manifest(content: &str) -> Result<Option<DetectedGame>, String> {
+/// `EpicGamesLauncher\Data`, where the launcher keeps what it knows, whether it is there or not.
+pub(super) fn epic_data_dirs() -> Vec<PathBuf> {
+    #[cfg(target_os = "windows")]
+    let roots = vec![PathBuf::from(
+        std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string()),
+    )];
+    // The user's, then the one every user of the Mac shares: Epic's own importer reads both
+    #[cfg(target_os = "macos")]
+    let roots: Vec<PathBuf> = super::application_support()
+        .into_iter()
+        .chain([PathBuf::from("/Library/Application Support")])
+        .collect();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let roots: Vec<PathBuf> = Vec::new();
+
+    roots.into_iter().map(|root| root.join("Epic").join("EpicGamesLauncher").join("Data")).collect()
+}
+
+/// Parses a single Epic Games `.item` JSON manifest into a [`DetectedGame`], by the rules of
+/// `os`. Returns `Ok(None)` if the manifest represents an incomplete install or a non-launchable
+/// DLC/add-on, and on a Mac also for what is no longer on disk, or is the Unreal Engine.
+pub fn parse_epic_item_manifest(os: Os, content: &str) -> Result<Option<DetectedGame>, String> {
     let stripped = content.strip_prefix('\u{feff}').unwrap_or(content);
     let manifest: EpicItemManifest = serde_json::from_str(stripped)
         .map_err(|e| format!("{} (.item): {e}", T::InvalidManifest.s()))?;
 
     if manifest.is_incomplete_install {
-        return Ok(None);
-    }
-
-    let display_name = manifest.display_name.trim();
-    let install_location = manifest.install_location.trim();
-    let launch_executable = manifest.launch_executable.trim();
-
-    // DLCs or non-executable content plugins lack LaunchExecutable
-    if display_name.is_empty() || install_location.is_empty() || launch_executable.is_empty() {
         return Ok(None);
     }
 
@@ -81,32 +80,87 @@ pub fn parse_epic_item_manifest(content: &str) -> Result<Option<DetectedGame>, S
         // Add-on / DLC attached to another base game
         return Ok(None);
     }
+    if os.is_mac() && is_unreal_engine(app_name) {
+        return Ok(None);
+    }
 
-    let exe_path = join_install_and_executable(install_location, launch_executable);
-    let id_suffix = if !app_name.is_empty() {
-        app_name.to_string()
+    Ok(installed_epic_game(
+        os,
+        &EpicInstall {
+            title: manifest.display_name.trim(),
+            folder: manifest.install_location.trim(),
+            program: manifest.launch_executable.trim(),
+            app_name,
+            namespace: manifest.catalog_namespace.trim(),
+            item_id: manifest.catalog_item_id.trim(),
+            version: &manifest.app_version_string,
+        },
+    ))
+}
+
+/// What either Epic launcher records about a game it installed.
+pub(super) struct EpicInstall<'a> {
+    pub title: &'a str,
+    pub folder: &'a str,
+    /// What the launcher starts, written from the folder.
+    pub program: &'a str,
+    pub app_name: &'a str,
+    pub namespace: &'a str,
+    pub item_id: &'a str,
+    pub version: &'a str,
+}
+
+/// The engine's versions are installed as games are, under names such as `UE_5.4`.
+pub(super) fn is_unreal_engine(app_name: &str) -> bool {
+    app_name.get(..3).is_some_and(|start| start.eq_ignore_ascii_case("UE_"))
+}
+
+/// The library entry of an installed game. `None` when it is nothing that can be started.
+pub(super) fn installed_epic_game(os: Os, install: &EpicInstall) -> Option<DetectedGame> {
+    // DLCs or non-executable content plugins lack LaunchExecutable
+    if install.title.is_empty() || install.folder.is_empty() || install.program.is_empty() {
+        return None;
+    }
+
+    let (install_dir, executable) = if os.is_mac() {
+        locate_on_a_mac(install.folder, install.program)?
     } else {
-        slugify_id(display_name)
+        (install.folder.to_string(), Some(join_install_and_executable(install.folder, install.program)))
     };
-
-    let launch_uri = build_epic_launch_uri(
-        manifest.catalog_namespace.trim(),
-        manifest.catalog_item_id.trim(),
-        app_name,
-    );
+    let id_suffix = if !install.app_name.is_empty() {
+        install.app_name.to_string()
+    } else {
+        slugify_id(install.title)
+    };
 
     let mut game = DetectedGame::new_detected(
         format!("epic:{id_suffix}"),
-        display_name.to_string(),
-        clean_game_title(display_name),
+        install.title.to_string(),
+        clean_game_title(install.title),
         GamePlatform::Epic,
-        (!app_name.is_empty()).then(|| app_name.to_string()),
-        install_location.to_string(),
-        Some(exe_path),
-        launch_uri,
+        (!install.app_name.is_empty()).then(|| install.app_name.to_string()),
+        install_dir,
+        executable,
+        build_epic_launch_uri(install.namespace, install.item_id, install.app_name),
     );
-    game.version = super::plain_version(&manifest.app_version_string);
-    Ok(Some(game))
+    game.version = super::plain_version(install.version);
+    Some(game)
+}
+
+/// The game's own folder and its app (see [`mac_bundle::game_place`]). `None` when the folder is
+/// gone or what is in it is for Windows. A game whose app is not where the launcher says is
+/// listed without one: the launcher, which starts it, may know better.
+fn locate_on_a_mac(folder: &str, program: &str) -> Option<(String, Option<String>)> {
+    let text = |path: &Path| path.to_string_lossy().to_string();
+    let path = Path::new(folder);
+    if !path.is_absolute() || !path.is_dir() || super::standalone::is_exe_path(Path::new(program)) {
+        return None;
+    }
+    match mac_bundle::game_place(path, program) {
+        Some(place) => Some((text(&place.install_dir), Some(text(&place.executable)))),
+        None if mac_bundle::is_shared_folder(path) => None,
+        None => Some((folder.to_string(), None)),
+    }
 }
 
 fn join_install_and_executable(install_location: &str, launch_executable: &str) -> String {
@@ -154,7 +208,7 @@ fn slugify_id(name: &str) -> String {
 }
 
 /// Scans all `.item` manifests inside an Epic Games `Manifests` directory.
-pub fn scan_epic_manifests_dir(manifests_dir: &Path) -> SourceScanOutput {
+pub fn scan_epic_manifests_dir(os: Os, manifests_dir: &Path) -> SourceScanOutput {
     let mut output = SourceScanOutput::default();
     if !manifests_dir.is_dir() {
         return output;
@@ -188,7 +242,7 @@ pub fn scan_epic_manifests_dir(manifests_dir: &Path) -> SourceScanOutput {
         }
 
         match fs::read_to_string(&path) {
-            Ok(content) => match parse_epic_item_manifest(&content) {
+            Ok(content) => match parse_epic_item_manifest(os, &content) {
                 Ok(Some(game)) => {
                     if seen_ids.insert(game.id.clone()) {
                         output.games.push(game);
@@ -228,7 +282,7 @@ mod tests {
             "MainGameAppName": "dc9d2e595d0e4650b35d659f90d41059"
         }"#;
 
-        let game = parse_epic_item_manifest(mock_item)
+        let game = parse_epic_item_manifest(Os::Windows, mock_item)
             .expect("valid json")
             .expect("should produce a game");
 
@@ -247,6 +301,74 @@ mod tests {
         );
     }
 
+    /// A manifest as the launcher writes it, for the game `app_name` in `folder`.
+    fn item(app_name: &str, folder: &Path, program: &str) -> String {
+        serde_json::json!({
+            "FormatVersion": 0, "bIsIncompleteInstall": false, "AppVersionString": "1.2",
+            "DisplayName": "Hades", "InstallLocation": folder, "LaunchExecutable": program,
+            "AppName": app_name, "MainGameAppName": app_name,
+            "CatalogNamespace": "min", "CatalogItemId": "cat-min"
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn on_a_mac_the_game_is_the_app_and_keeps_the_folder_epic_gave_it() {
+        let disk = tempdir().expect("tempdir");
+        let folder = disk.path().join("Hades3tE1H");
+        let app = mac_bundle::testing::app(&folder, "Hades", &[("CFBundleExecutable", "Hades")]);
+        for program in ["Hades.app/Contents/MacOS/Hades", "/Hades.app/Contents/MacOS/Hades", "Hades.app"] {
+            let game = parse_epic_item_manifest(Os::MacOs, &item("Min", &folder, program)).unwrap().expect(program);
+            assert_eq!(game.id, "epic:Min");
+            assert_eq!(game.executable_path.as_deref(), Some(app.to_string_lossy().as_ref()), "{program}");
+            assert_eq!(game.install_dir, folder.to_string_lossy());
+            assert_eq!(game.version.as_deref(), Some("1.2"));
+            assert_eq!(
+                game.launch_uri.as_deref(),
+                Some("com.epicgames.launcher://apps/min%3Acat-min%3AMin?action=launch&silent=true")
+            );
+        }
+
+        // Uploaded with the app itself as the root
+        let game = parse_epic_item_manifest(Os::MacOs, &item("Min", &app, "Contents/MacOS/Hades")).unwrap().unwrap();
+        assert_eq!(game.executable_path.as_deref(), Some(app.to_string_lossy().as_ref()));
+        assert_eq!(game.install_dir, app.to_string_lossy());
+
+        // Put by another launcher straight among the apps: the folder is everyone's
+        let shared = disk.path().join("Applications");
+        let app = mac_bundle::testing::app(&shared, "Hades", &[("CFBundleExecutable", "Hades")]);
+        let manifest = item("Min", &shared, "Hades.app/Contents/MacOS/Hades");
+        let game = parse_epic_item_manifest(Os::MacOs, &manifest).unwrap().unwrap();
+        assert_eq!(game.install_dir, app.to_string_lossy());
+    }
+
+    #[test]
+    fn a_mac_lists_no_engine_no_windows_game_and_nothing_that_is_gone() {
+        let disk = tempdir().expect("tempdir");
+        let folder = disk.path().join("Hades");
+        mac_bundle::testing::app(&folder, "Hades", &[("CFBundleExecutable", "Hades")]);
+        let program = "Hades.app/Contents/MacOS/Hades";
+        let parse = |manifest: &str| parse_epic_item_manifest(Os::MacOs, manifest).unwrap();
+        assert!(parse(&item("Min", &folder, program)).is_some());
+        assert!(parse(&item("UE_5.4", &folder, program)).is_none());
+        assert!(parse(&item("Min", &folder, "Binaries/Win64/Hades.exe")).is_none());
+        assert!(parse(&item("Min", &disk.path().join("Gone"), program)).is_none());
+        assert!(parse(&item("Min", Path::new("Hades"), program)).is_none());
+        // Not where the launcher says: it starts the game, so the game stays
+        let elsewhere = parse(&item("Min", &folder, "Other.app/Contents/MacOS/Other")).unwrap();
+        assert_eq!((elsewhere.executable_path, elsewhere.install_dir), (None, folder.to_string_lossy().to_string()));
+    }
+
+    #[test]
+    fn windows_goes_on_listing_what_it_listed() {
+        // Not on this disk, and the engine: neither was ever looked into on Windows
+        let gone = item("Min", Path::new("Z:/not/here"), "Hades.exe");
+        let game = parse_epic_item_manifest(Os::Windows, &gone).unwrap().unwrap();
+        assert_eq!(game.install_dir, "Z:/not/here");
+        let engine = item("UE_5.4", Path::new("Z:/UE_5.4"), "Engine/Binaries/Win64/UnrealEditor.exe");
+        assert_eq!(parse_epic_item_manifest(Os::Windows, &engine).unwrap().unwrap().id, "epic:UE_5.4");
+    }
+
     #[test]
     fn skips_incomplete_or_dlc_epic_manifests() {
         let incomplete = r#"{
@@ -256,7 +378,7 @@ mod tests {
             "LaunchExecutable": "Control.exe",
             "AppName": "Calluna"
         }"#;
-        assert!(parse_epic_item_manifest(incomplete).unwrap().is_none());
+        assert!(parse_epic_item_manifest(Os::Windows, incomplete).unwrap().is_none());
 
         let dlc = r#"{
             "bIsIncompleteInstall": false,
@@ -266,7 +388,7 @@ mod tests {
             "AppName": "CallunaDLC1",
             "MainGameAppName": "Calluna"
         }"#;
-        assert!(parse_epic_item_manifest(dlc).unwrap().is_none());
+        assert!(parse_epic_item_manifest(Os::Windows, dlc).unwrap().is_none());
     }
 
     #[test]
@@ -286,7 +408,7 @@ mod tests {
         // Non-.item files should be ignored silently
         fs::write(dir.path().join("notes.txt"), "not a manifest").unwrap();
 
-        let out = scan_epic_manifests_dir(dir.path());
+        let out = scan_epic_manifests_dir(Os::Windows, dir.path());
         assert!(out.warnings.is_empty());
         assert_eq!(out.games.len(), 1);
         assert_eq!(out.games[0].clean_title, "Sifu");

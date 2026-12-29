@@ -4,6 +4,7 @@
 use crate::{show_main_window, AppState};
 use kanso_core::guide_button::{GuideButton, GuideStep};
 use kanso_core::open_game;
+use kanso_core::platform::{features, Os};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -31,7 +32,8 @@ fn is_wanted(state: &AppState) -> bool {
 /// Takes the choice of the user from the settings.
 pub(crate) fn apply_setting(app: &AppHandle, enabled: bool) {
     if let Some(state) = app.try_state::<AppState>() {
-        state.guide.enabled.store(enabled, Ordering::Release);
+        // The choice may come from a PC, in a backup
+        state.guide.enabled.store(enabled && features(Os::HERE).guide_button, Ordering::Release);
         listen_if_wanted(app);
     }
 }

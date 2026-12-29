@@ -1,4 +1,5 @@
 import type { DetectedGame, GamePlatform, GameSource } from "../types/game";
+import { isMac } from "./platform.ts";
 
 /** Display order of the supported game sources across the UI. */
 export const PLATFORM_ORDER: GamePlatform[] = [
@@ -172,6 +173,11 @@ export function isEmulated(game: DetectedGame): boolean {
   return game.platform === "emulator";
 }
 
+/** A library brought from a PC holds games whose store has no client for the Mac. */
+function hasClient(game: DetectedGame, mac: boolean): boolean {
+  return !(mac && (game.platform === "ubisoft" || game.platform === "xbox"));
+}
+
 /**
  * Whether Kanso can hand a game that is not on disk to its store's client for installing.
  * Mirrors what the backend can build an address from (`DetectedGame::install_uri`): a game
@@ -183,8 +189,8 @@ export function isEmulated(game: DetectedGame): boolean {
  * game in its client, `null` when there is no client to ask (a loose program, a game file).
  * Mirrors `DetectedGame::uninstall_uri` of the backend. Kanso never deletes a game itself.
  */
-export function uninstallMode(game: DetectedGame): "uninstall" | "client" | null {
-  if (!game.isInstalled) return null;
+export function uninstallMode(game: DetectedGame, mac = isMac): "uninstall" | "client" | null {
+  if (!game.isInstalled || !hasClient(game, mac)) return null;
   const appId = game.platformAppId?.trim() ?? "";
   switch (game.platform) {
     case "steam":
@@ -202,8 +208,8 @@ export function uninstallMode(game: DetectedGame): "uninstall" | "client" | null
   }
 }
 
-export function canInstall(game: DetectedGame): boolean {
-  if (game.isInstalled) return false;
+export function canInstall(game: DetectedGame, mac = isMac): boolean {
+  if (game.isInstalled || !hasClient(game, mac)) return false;
   const appId = game.platformAppId?.trim() ?? "";
   const launchUri = game.launchUri ?? "";
   switch (game.platform) {

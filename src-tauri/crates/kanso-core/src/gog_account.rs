@@ -19,6 +19,7 @@ use crate::accounts::StoreError;
 use crate::cleaner::clean_game_title;
 use crate::models::GamePlatform;
 use crate::owned::OwnedGame;
+use crate::platform::Os;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -194,8 +195,13 @@ impl GogApi {
     }
 
     /// The games of the account, ready to join the library as not installed. Movies, entries
-    /// the user hid on GOG and games that do not run on Windows are left out.
+    /// the user hid on GOG and games that do not run on this system are left out.
     pub fn library(&self, session: &GogSession) -> Result<Vec<OwnedGame>, StoreError> {
+        self.library_on(Os::HERE, session)
+    }
+
+    /// [`Self::library`], for `os`.
+    pub fn library_on(&self, os: Os, session: &GogSession) -> Result<Vec<OwnedGame>, StoreError> {
         let mut games: Vec<OwnedGame> = Vec::new();
         let mut page = 1u64;
         loop {
@@ -209,7 +215,7 @@ impl GogApi {
                 .and_then(Value::as_array)
                 .ok_or_else(|| StoreError::Unexpected("library: the answer has no products".into()))?;
             for product in products {
-                if let Some(game) = game_of(product) {
+                if let Some(game) = game_of(os, product) {
                     if !games.iter().any(|known| known.game.id == game.game.id) {
                         games.push(game);
                     }
@@ -225,13 +231,19 @@ impl GogApi {
     }
 }
 
-/// The library entry for a product of the account's list, if it is a game for Windows.
-fn game_of(product: &Value) -> Option<OwnedGame> {
+/// The library entry for a product of the account's list, if it is a game for `os`.
+fn game_of(os: Os, product: &Value) -> Option<OwnedGame> {
     let flag = |key: &str| product.get(key).and_then(Value::as_bool);
     if flag("isMovie") == Some(true) || flag("isGame") == Some(false) || flag("isHidden") == Some(true) {
         return None;
     }
-    if product.get("worksOn").and_then(|works| works.get("Windows")).and_then(Value::as_bool) == Some(false) {
+    let works_on = |system: &str| product.get("worksOn").and_then(|works| works.get(system)).and_then(Value::as_bool);
+    // Nearly everything runs on Windows, so there it takes a "no"; on a Mac it takes a "yes"
+    let runs_here = match os {
+        Os::MacOs => works_on("Mac") == Some(true),
+        Os::Windows | Os::Other => works_on("Windows") != Some(false),
+    };
+    if !runs_here {
         return None;
     }
     let id = match product.get("id")? {
@@ -424,7 +436,7 @@ pub(crate) mod tests {
         let api = mock_api(&base_url);
         let session = api.exchange_code("good-code_123").unwrap();
 
-        let games = api.library(&session).expect("library");
+        let games = api.library_on(Os::Windows, &session).expect("library");
         let titles: Vec<&str> = games.iter().map(|owned| owned.game.title.as_str()).collect();
         assert_eq!(
             titles,
@@ -449,6 +461,17 @@ pub(crate) mod tests {
         // An id written as text is the same id; an image from elsewhere is not a cover
         assert_eq!(games[2].game.id, "gog:1207659093");
         assert_eq!(games[2].game.cover_path, None);
+    }
+
+    #[test]
+    fn a_mac_lists_only_the_games_gog_says_run_there() {
+        let (base_url, _seen) = spawn_mock_gog();
+        let api = mock_api(&base_url);
+        let session = api.exchange_code("good-code_123").unwrap();
+
+        let games = api.library_on(Os::MacOs, &session).expect("library");
+        let ids: Vec<&str> = games.iter().map(|owned| owned.game.id.as_str()).collect();
+        assert_eq!(ids, ["gog:1207658930"], "nothing GOG says is not for the Mac, or says nothing about");
     }
 
     #[test]

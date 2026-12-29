@@ -4,6 +4,8 @@ mod big_picture;
 mod console;
 mod emulators;
 mod guide;
+#[cfg(target_os = "macos")]
+mod mac;
 mod playtime;
 mod plugins;
 mod browser_signin;
@@ -15,6 +17,7 @@ mod updater;
 mod weather;
 
 use kanso_core::deals::is_allowed_store_url;
+use kanso_core::launch::{self, Launch, Shown, Uninstall};
 use kanso_core::store_app::installed_app_address;
 use kanso_core::theme::{
     delete_user_theme, export_theme_file, import_theme_file, list_user_themes, save_user_theme,
@@ -22,18 +25,16 @@ use kanso_core::theme::{
 use kanso_core::{
     collect_backup_snapshot, current_language, export_backup_snapshot, export_collections_file,
     format_game_share_card, format_library_export, import_backup_file, import_collections_file,
-    is_absent_cover_due, is_allowed_profile_env_key, is_auto_backup_due, is_metadata_sync_due,
-    is_unc_path_str, list_auto_backups, now_timestamp_ms, resolve_auto_backup_dir,
-    run_auto_backup_from_snapshot, sanitize_collections, sanitize_launch_uri, scan_library,
-    set_language, split_launch_args, write_library_export, AppConfig, AutoBackupEntry,
+    is_absent_cover_due, is_auto_backup_due, is_metadata_sync_due, list_auto_backups,
+    now_timestamp_ms, resolve_auto_backup_dir, run_auto_backup_from_snapshot,
+    sanitize_collections, scan_library, set_language, write_library_export, AppConfig, AutoBackupEntry,
     BackupImportReport, BackupSummary, Deal, DealPageCache, DealQuery, DealStore, DealsClient, DealsPage, DetectedGame,
     ExportLibraryOptions, GameManualUpdate, GamePlatform, GameStatus, Lang, LaunchProfile,
-    LibraryDb, LibraryStore, MetadataClient, ScanReport, SgdbGameMatch, Theme, T,
+    LibraryDb, LibraryStore, MetadataClient, Os, ScanReport, SgdbGameMatch, Theme, T,
 };
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -148,6 +149,12 @@ fn load_single_game_store(db: &LibraryDb, game_id: &str) -> Result<LibraryStore,
     Ok(LibraryStore { games: vec![game] })
 }
 
+/// What this system can do, for the interface: it does not offer what is missing here.
+#[tauri::command]
+fn platform_features() -> kanso_core::PlatformFeatures {
+    kanso_core::platform::features(kanso_core::Os::HERE)
+}
+
 #[tauri::command]
 fn get_settings(app: AppHandle) -> Result<AppConfig, String> {
     let config_path = resolve_config_path(&app)?;
@@ -240,7 +247,7 @@ fn save_settings(
     Ok(saved)
 }
 
-/// Makes `lang` the language of backend messages and of the tray menu.
+/// Makes `lang` the language of backend messages, of the tray menu and of a Mac's menu bar.
 fn apply_language(app: &AppHandle, lang: Lang) {
     if lang == current_language() && app.tray_by_id(TRAY_ICON_ID).is_some() {
         return;
@@ -248,6 +255,10 @@ fn apply_language(app: &AppHandle, lang: Lang) {
     set_language(lang);
     if let (Some(tray), Ok(menu)) = (app.tray_by_id(TRAY_ICON_ID), build_tray_menu(app)) {
         let _ = tray.set_menu(Some(menu));
+    }
+    #[cfg(target_os = "macos")]
+    if let Err(err) = mac::set_menu_bar(app) {
+        eprintln!("Kanso: the menu bar stays in the language it had: {err}");
     }
 }
 
@@ -889,27 +900,15 @@ fn add_custom_executable(
     title: Option<String>,
 ) -> Result<AddCustomExecutableResult, String> {
     use kanso_core::scanner::standalone::{
-        build_standalone_game_from_exe, is_exe_path, normalize_path_key, standalone_game_id,
+        build_standalone_game_from_exe, picked_program, settings_path_key, standalone_game_id,
     };
 
-    let trimmed = exe_path.trim().to_string();
-    if trimmed.chars().count() > 520
-        || trimmed.chars().any(char::is_control)
-        || !kanso_core::is_absolute_local_path(&trimmed)
-    {
-        return Err(T::NotAnExecutable.s().to_string());
-    }
-    let path = PathBuf::from(&trimmed);
-    if !path.exists() {
-        return Err(format!("{}: {}", T::CustomExeMissing.s(), path.display()));
-    }
-    if !path.is_file() || !is_exe_path(&path) {
-        return Err(format!("{}: {}", T::NotAnExecutable.s(), path.display()));
-    }
+    let path = picked_program(&exe_path)?;
+    let program = path.to_string_lossy().into_owned();
 
     let config_path = resolve_config_path(&app)?;
-    let exe_key = normalize_path_key(&trimmed);
-    let game_id = standalone_game_id(&trimmed);
+    let exe_key = settings_path_key(&program);
+    let game_id = standalone_game_id(&program);
 
     let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
     let mut next_config = AppConfig::load_from_file(&config_path)?;
@@ -921,7 +920,7 @@ fn add_custom_executable(
             db.load_games()?.into_iter().find(|g| {
                 g.executable_path
                     .as_deref()
-                    .is_some_and(|exe| normalize_path_key(exe) == exe_key)
+                    .is_some_and(|exe| settings_path_key(exe) == exe_key)
             })
         }
     };
@@ -933,9 +932,9 @@ fn add_custom_executable(
             let in_config = next_config
                 .custom_executables
                 .iter()
-                .any(|e| normalize_path_key(e) == exe_key);
+                .any(|e| settings_path_key(e) == exe_key);
             if !in_config {
-                next_config.custom_executables.push(trimmed.clone());
+                next_config.custom_executables.push(program.clone());
                 config_changed = true;
             }
             if next_config
@@ -953,7 +952,7 @@ fn add_custom_executable(
                 if !saved
                     .custom_executables
                     .iter()
-                    .any(|e| normalize_path_key(e) == exe_key)
+                    .any(|e| settings_path_key(e) == exe_key)
                 {
                     return Err(T::OperationFailed.s().to_string());
                 }
@@ -965,7 +964,7 @@ fn add_custom_executable(
                 let fresh = build_standalone_game_from_exe(&path, title.as_deref());
                 found.is_installed = true;
                 found.is_hidden = false;
-                found.executable_path = Some(trimmed);
+                found.executable_path = Some(program);
                 found.version = fresh.version;
                 if found.install_dir.trim().is_empty() || !Path::new(&found.install_dir).is_dir() {
                     found.install_dir = fresh.install_dir;
@@ -1003,9 +1002,9 @@ fn add_custom_executable(
     let in_config = next_config
         .custom_executables
         .iter()
-        .any(|e| normalize_path_key(e) == exe_key);
+        .any(|e| settings_path_key(e) == exe_key);
     if !in_config {
-        next_config.custom_executables.push(trimmed);
+        next_config.custom_executables.push(program);
     }
     next_config
         .disabled_scanners
@@ -1014,7 +1013,7 @@ fn add_custom_executable(
     if !saved_config
         .custom_executables
         .iter()
-        .any(|e| normalize_path_key(e) == exe_key)
+        .any(|e| settings_path_key(e) == exe_key)
     {
         return Err(T::OperationFailed.s().to_string());
     }
@@ -1039,7 +1038,7 @@ fn remove_custom_executable(
     state: State<'_, AppState>,
     game_id: String,
 ) -> Result<AppConfig, String> {
-    use kanso_core::scanner::standalone::{normalize_path_key, standalone_game_id};
+    use kanso_core::scanner::standalone::{settings_path_key, standalone_game_id};
 
     let _cfg_guard = state.config_lock.lock().unwrap_or_else(|p| p.into_inner());
     let game = lock_db(&state.db)
@@ -1049,7 +1048,7 @@ fn remove_custom_executable(
         return Err(T::OperationFailed.s().to_string());
     }
 
-    let exe_key = game.executable_path.as_deref().map(normalize_path_key);
+    let exe_key = game.executable_path.as_deref().map(settings_path_key);
     let config_path = resolve_config_path(&app)?;
     let mut next_config = AppConfig::load_from_file(&config_path)?;
     next_config.custom_executables.retain(|entry| {
@@ -1057,7 +1056,7 @@ fn remove_custom_executable(
             return false;
         }
         if let Some(ref target_key) = exe_key {
-            if normalize_path_key(entry) == *target_key {
+            if settings_path_key(entry) == *target_key {
                 return false;
             }
         }
@@ -1196,7 +1195,11 @@ fn set_active_launch_profile(
 
 /// Launches a game by library id (optionally with a specific launch profile). The launch target
 /// is always read from the local store, never taken from the webview.
-#[tauri::command]
+///
+/// On a Mac it is kept off the main thread, which draws the window: macOS may hold the answer
+/// back while it checks an app it sees for the first time.
+#[cfg_attr(target_os = "macos", tauri::command(async))]
+#[cfg_attr(not(target_os = "macos"), tauri::command)]
 fn launch_game(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1265,6 +1268,13 @@ fn launch_game(
         .and_then(|p| AppConfig::load_from_file(&p).ok())
         .is_some_and(|c| c.minimize_to_tray_on_launch);
     if hide_to_tray {
+        // A window has to leave full screen to be hidden, and Big Picture would end with that.
+        // The game covers it, and gives it back when it closes
+        #[cfg(target_os = "macos")]
+        if !state.big_picture.is_on() {
+            mac::hide_main_window(&app);
+        }
+        #[cfg(not(target_os = "macos"))]
         hide_main_window_to_tray(&app);
     }
     Ok(())
@@ -1272,8 +1282,9 @@ fn launch_game(
 
 /// Asks the game's own client (Steam, Epic, GOG Galaxy, Ubisoft Connect) to install a game
 /// that is in the library but not on disk. The address is built from what is stored for the
-/// game, never taken from the webview.
-#[tauri::command]
+/// game, never taken from the webview. On a Mac off the main thread, as [`launch_game`].
+#[cfg_attr(target_os = "macos", tauri::command(async))]
+#[cfg_attr(not(target_os = "macos"), tauri::command)]
 fn install_game(app: AppHandle, state: State<'_, AppState>, game_id: String) -> Result<(), String> {
     let game = lock_db(&state.db)
         .get_game(&game_id)?
@@ -1285,9 +1296,7 @@ fn install_game(app: AppHandle, state: State<'_, AppState>, game_id: String) -> 
         // The address came from a plugin: opened only while its plugin still vouches for it
         plugins::check_library_game(&state.plugins, &load_config(&app), &game)?;
     }
-    app.opener()
-        .open_url(&uri, None::<&str>)
-        .map_err(|e| format!("{} \"{}\": {e}", T::LaunchFailed.s(), game.title))
+    open_in_client(&app, &uri, &game.title)
 }
 
 /// Asks the game's own client to uninstall it, or, for a client that has no such request, to
@@ -1298,12 +1307,10 @@ fn uninstall_game(app: AppHandle, state: State<'_, AppState>, game_id: String) -
     let game = lock_db(&state.db)
         .get_game(&game_id)?
         .ok_or_else(|| game_not_found(&game_id))?;
-    let uri = game
-        .uninstall_uri()
-        .ok_or_else(|| T::NoUninstallTarget.s().to_string())?;
-    app.opener()
-        .open_url(&uri, None::<&str>)
-        .map_err(|e| format!("{} \"{}\": {e}", T::LaunchFailed.s(), game.title))
+    match launch::uninstall_of(Os::HERE, &game, kanso_core::store_app::is_handled)? {
+        Uninstall::Address(uri) => open_in_client(&app, &uri, &game.title),
+        Uninstall::Show(place) => show_place(&app, &place),
+    }
 }
 
 pub(crate) const TRAY_ICON_ID: &str = "kanso-tray";
@@ -1311,6 +1318,8 @@ const TRAY_MENU_SHOW_ID: &str = "tray-show";
 const TRAY_MENU_QUIT_ID: &str = "tray-quit";
 
 pub(crate) fn show_main_window(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    mac::before_showing(app);
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.show();
         let _ = win.unminimize();
@@ -1320,6 +1329,7 @@ pub(crate) fn show_main_window(app: &AppHandle) {
 
 /// Hides the main window, leaving Kanso reachable from its system tray icon. Falls back to a
 /// plain minimize when the tray icon could not be created, so the window is never lost.
+#[cfg(not(target_os = "macos"))]
 fn hide_main_window_to_tray(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -1337,23 +1347,40 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Menu::with_items(app, &[&show_item, &quit_item])
 }
 
+/// Saves the play time measured so far and quits.
+fn quit(app: &AppHandle) {
+    accounts::cancel_store_sign_in_browser();
+    signin_window::close_all(app);
+    playtime::flush_sessions(app);
+    app.exit(0);
+}
+
+/// Quits Kanso, for the interface.
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    // Where closing the window is quitting, there is one way out and this is it. A Mac's window
+    // is only put away
+    #[cfg(not(target_os = "macos"))]
+    if app.get_webview_window("main").is_some_and(|window| window.close().is_ok()) {
+        return;
+    }
+    quit(&app);
+}
+
 /// Creates the system tray icon: left click (or the first menu entry) restores the window,
-/// the second entry quits.
+/// the second entry quits. On a Mac it is an icon of the menu bar, where a click opens the menu.
 fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
     let menu = build_tray_menu(app)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ICON_ID)
         .tooltip("Kanso")
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(cfg!(target_os = "macos"))
+        // Black on nothing: macOS gives it the color the menu bar needs
+        .icon_as_template(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
             TRAY_MENU_SHOW_ID => show_main_window(app),
-            TRAY_MENU_QUIT_ID => {
-                accounts::cancel_store_sign_in_browser();
-                signin_window::close_all(app);
-                playtime::flush_sessions(app);
-                app.exit(0);
-            }
+            TRAY_MENU_QUIT_ID => quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -1363,12 +1390,18 @@ fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                show_main_window(tray.app_handle());
+                if !cfg!(target_os = "macos") {
+                    show_main_window(tray.app_handle());
+                }
             }
         });
 
-    if let Some(icon) = app.default_window_icon() {
-        builder = builder.icon(icon.clone());
+    #[cfg(target_os = "macos")]
+    let icon = Some(tauri::include_image!("icons/menu-bar.png"));
+    #[cfg(not(target_os = "macos"))]
+    let icon = app.default_window_icon().cloned();
+    if let Some(icon) = icon {
+        builder = builder.icon(icon);
     }
 
     builder.build(app)?;
@@ -1786,41 +1819,18 @@ fn open_game_folder(app: AppHandle, state: State<'_, AppState>, game_id: String)
     let game = lock_db(&state.db)
         .get_game(&game_id)?
         .ok_or_else(|| game_not_found(&game_id))?;
-    let beside_executable = game
-        .executable_path
-        .as_deref()
-        // A RetroArch game can be a file inside an archive: "archive.zip#game.sfc"
-        .map(|path| {
-            if game.platform == GamePlatform::Emulator && !Path::new(path).exists() {
-                path.rsplit_once('#').map_or(path, |(archive, _)| archive)
-            } else {
-                path
-            }
-        })
-        .and_then(|path| Path::new(path).parent())
-        .filter(|dir| dir.is_dir());
-    let dir = beside_executable
-        .or_else(|| Some(Path::new(&game.install_dir)).filter(|dir| !game.install_dir.trim().is_empty() && dir.is_dir()))
-        .ok_or_else(|| T::FolderNotFound.s().to_string())?;
-    app.opener()
-        .open_path(dir.to_string_lossy(), None::<&str>)
-        .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
+    let place = launch::place_of(Os::HERE, &game).ok_or_else(|| T::FolderNotFound.s().to_string())?;
+    show_place(&app, &place)
 }
 
-fn parse_riot_product_and_patchline(app_id: Option<&str>) -> Option<(&str, &str)> {
-    let raw = app_id?.trim();
-    let (product, patchline) = raw.split_once(':')?;
-    let valid = |s: &str| {
-        !s.is_empty()
-            && s.len() <= 64
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    };
-    if valid(product) && valid(patchline) {
-        Some((product, patchline))
-    } else {
-        None
+/// Shows a game's folder, or its app, in the file manager. On a Mac this must run on the main
+/// thread, where commands that are not `async` do.
+fn show_place(app: &AppHandle, place: &Shown) -> Result<(), String> {
+    match place {
+        Shown::Folder(dir) => app.opener().open_path(dir.to_string_lossy(), None::<&str>),
+        Shown::Item(item) => app.opener().reveal_item_in_dir(item),
     }
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
 }
 
 fn launch_game_inner(
@@ -1828,187 +1838,29 @@ fn launch_game_inner(
     game: &DetectedGame,
     profile: Option<&LaunchProfile>,
 ) -> Result<(), String> {
-    let profile_exe = profile
-        .and_then(|p| p.executable_path.as_deref())
-        .map(str::trim)
-        .filter(|p| !p.is_empty());
-    let profile_working_dir = profile
-        .and_then(|p| p.working_dir.as_deref())
-        .map(str::trim)
-        .filter(|p| !p.is_empty());
-    let profile_env = profile.map(|p| &p.env).filter(|m| !m.is_empty());
-    let launch_args = profile
-        .and_then(|p| p.args.as_deref())
-        .or(game.launch_args.as_deref())
-        .map(split_launch_args)
-        .unwrap_or_default();
-
-    if let Some(p_exe) = profile_exe {
-        if is_unc_path_str(p_exe) || !Path::new(p_exe).is_file() {
-            return Err(format!("{}: {p_exe}", T::ExeNotFound.s()));
-        }
-        return spawn_executable(p_exe, &launch_args, profile_env, profile_working_dir);
-    }
-
-    if game.platform == GamePlatform::Riot && !game.custom_launch {
-        if let Some((product, patchline)) =
-            parse_riot_product_and_patchline(game.platform_app_id.as_deref())
-        {
-            if let Some(riot_exe) = kanso_core::scanner::hoyo_riot::find_riot_client_exe() {
-                let mut riot_args = vec![
-                    format!("--launch-product={product}"),
-                    format!("--launch-patchline={patchline}"),
-                ];
-                riot_args.extend(launch_args.iter().cloned());
-                let riot_exe_str = riot_exe.to_string_lossy();
-                return spawn_executable(
-                    &riot_exe_str,
-                    &riot_args,
-                    profile_env,
-                    profile_working_dir,
-                );
-            }
+    let riot_client = kanso_core::scanner::hoyo_riot::find_riot_client_exe;
+    match launch::launch_of(Os::HERE, game, profile, riot_client)? {
+        Launch::Program(start) => start.run(),
+        Launch::Address { uri, otherwise } => {
+            open_in_client(app, &uri, &game.title).or_else(|err| otherwise.map_or(Err(err), |start| start.run()))
         }
     }
-
-    let exe = game
-        .executable_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty());
-    let has_profile_overrides = profile.is_some_and(|p| {
-        !p.env.is_empty()
-            || profile_working_dir.is_some()
-            || p.args.as_deref().is_some_and(|a| !a.trim().is_empty())
-    });
-
-    // Honor a custom `.exe` chosen by the user, active launch profile overrides, custom launch
-    // arguments when an executable is known, and direct-executable stores (`Xbox`, `BattleNet`,
-    // `Amazon`, `Rockstar`, `HoYoPlay`).
-    let prefer_exe = has_profile_overrides
-        || game.custom_launch
-        || !launch_args.is_empty()
-        || matches!(
-            game.platform,
-            GamePlatform::Xbox
-                | GamePlatform::BattleNet
-                | GamePlatform::Amazon
-                | GamePlatform::Rockstar
-                | GamePlatform::HoYoPlay
-        );
-    if prefer_exe {
-        if let Some(exe_path) = exe {
-            if !is_unc_path_str(exe_path) && Path::new(exe_path).is_file() {
-                return spawn_executable(exe_path, &launch_args, profile_env, profile_working_dir);
-            }
-            if game.custom_launch || has_profile_overrides {
-                return Err(format!("{}: {exe_path}", T::ExeNotFound.s()));
-            }
-        } else if game.custom_launch || has_profile_overrides {
-            return Err(format!("{}: {}", T::ExeNotFound.s(), game.title));
-        }
-    }
-
-    // Prefer protocol URI when available (Steam `steam://rungameid/{appid}`, Epic launcher URI)
-    if let Some(raw_uri) = game.launch_uri.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-        let Some(safe_uri) = sanitize_launch_uri(&game.platform, Some(raw_uri)) else {
-            if let Some(exe_path) = exe {
-                if !is_unc_path_str(exe_path) && Path::new(exe_path).is_file() {
-                    return spawn_executable(
-                        exe_path,
-                        &launch_args,
-                        profile_env,
-                        profile_working_dir,
-                    );
-                }
-            }
-            return Err(format!("{} \"{}\".", T::NoLaunchTarget.s(), game.title));
-        };
-        match app.opener().open_url(&safe_uri, None::<&str>) {
-            Ok(()) => return Ok(()),
-            Err(uri_err) => {
-                if let Some(exe_path) = exe {
-                    if !is_unc_path_str(exe_path) && Path::new(exe_path).is_file() {
-                        return spawn_executable(
-                            exe_path,
-                            &launch_args,
-                            profile_env,
-                            profile_working_dir,
-                        );
-                    }
-                }
-                return Err(format!(
-                    "{} \"{}\": {uri_err}",
-                    T::LaunchFailed.s(),
-                    game.title
-                ));
-            }
-        }
-    }
-
-    if let Some(exe_path) = exe {
-        return spawn_executable(exe_path, &launch_args, profile_env, profile_working_dir);
-    }
-
-    Err(format!("{} \"{}\".", T::NoLaunchTarget.s(), game.title))
 }
 
-fn spawn_executable(
-    exe_path: &str,
-    args: &[String],
-    env: Option<&std::collections::BTreeMap<String, String>>,
-    working_dir: Option<&str>,
-) -> Result<(), String> {
-    if is_unc_path_str(exe_path) {
-        return Err(format!("{}: {exe_path}", T::ExeNotFound.s()));
+/// Hands an address to the client of a store. Windows says so itself when no program answers to
+/// it; on a Mac nothing would happen, or little that can be understood, so Kanso looks first.
+fn open_in_client(app: &AppHandle, uri: &str, title: &str) -> Result<(), String> {
+    let scheme = uri.split(':').next().unwrap_or_default();
+    if Os::HERE.is_mac() && !kanso_core::store_app::is_handled(scheme) {
+        // The EA app answers to its addresses only once it has been opened
+        return match launch::client_to_open_first(scheme) {
+            Some(client) if client.run().is_ok() => Ok(()),
+            _ => Err(launch::missing_client(uri)),
+        };
     }
-    let path = Path::new(exe_path);
-    if !path.is_file() {
-        return Err(format!("{}: {}", T::ExeNotFound.s(), path.display()));
-    }
-
-    let mut cmd = Command::new(path);
-    if !args.is_empty() {
-        cmd.args(args);
-    }
-    if let Some(vars) = env {
-        for (k, v) in vars {
-            if is_allowed_profile_env_key(k) {
-                cmd.env(k.trim(), v);
-            }
-        }
-    }
-    if let Some(raw_dir) = working_dir.map(str::trim).filter(|d| !d.is_empty()) {
-        let dir_path = Path::new(raw_dir);
-        if is_unc_path_str(raw_dir) || !dir_path.is_dir() {
-            return Err(format!("{} \"{raw_dir}\"", T::LaunchFailed.s()));
-        }
-        cmd.current_dir(dir_path);
-    } else if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            cmd.current_dir(parent);
-        }
-    }
-
-    match cmd.spawn() {
-        Ok(_) => Ok(()),
-        // A program that requires administrator rights fails here with error 740
-        // (`ERROR_ELEVATION_REQUIRED`): only the Windows shell can ask the user for them. The
-        // shell gets a full path only (it would look a relative one up its own way), and it
-        // cannot hand a profile's environment to the program: a launch that sets one keeps
-        // the error.
-        #[cfg(target_os = "windows")]
-        Err(e)
-            if e.raw_os_error() == Some(740)
-                && path.is_absolute()
-                && cmd.get_envs().next().is_none() =>
-        {
-            kanso_core::models::shell_open_executable(path, args, cmd.get_current_dir()).map_err(
-                |code| format!("{} {}: {e} (code {code})", T::LaunchFailed.s(), path.display()),
-            )
-        }
-        Err(e) => Err(format!("{} {}: {e}", T::LaunchFailed.s(), path.display())),
-    }
+    app.opener()
+        .open_url(uri, None::<&str>)
+        .map_err(|e| format!("{} \"{title}\": {e}", T::LaunchFailed.s()))
 }
 
 /// Removes the SQLite mirror older versions kept through `tauri-plugin-sql`. It was never read
@@ -2108,6 +1960,8 @@ fn setup_app(app: &AppHandle) -> Result<(), String> {
     if let Err(err) = setup_system_tray(app) {
         eprintln!("Kanso: could not create the system tray icon: {err}");
     }
+    #[cfg(target_os = "macos")]
+    mac::set_up(app);
     guide::apply_setting(app, config.big_picture.guide_button);
     big_picture::start_if_asked(app, &big_picture, config.big_picture.start_in);
     Ok(())
@@ -2191,16 +2045,32 @@ fn spawn_auto_backup_worker(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        // Must be the first plugin: a second launch (e.g. from the Start menu while Kanso sits
-        // in the tray) just brings the running window back instead of starting a new process.
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            big_picture::on_second_launch(app, &args);
-        }))
+    let builder = tauri::Builder::default();
+    // No page is given the camera or the microphone. The web view would grant them to any that asks,
+    // and macOS, once the user has allowed them to an emulator, takes that as an answer for all of
+    // Kanso: the page a store shows in its sign-in window would be next
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_permission_request(|_, _| tauri::webview::PermissionResponse::Deny);
+    // Must be the first plugin: a second launch (e.g. from the Start menu while Kanso sits
+    // in the tray) just brings the running window back instead of starting a new process.
+    let single_instance = tauri_plugin_single_instance::init(|app, args, _cwd| {
+        big_picture::on_second_launch(app, &args);
+    });
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(single_instance);
+    #[cfg(target_os = "macos")]
+    let builder = if mac::is_meeting_place_taken() { builder } else { builder.plugin(single_instance) };
+    builder
         .setup(|app| setup_app(app.handle()).map_err(Into::into))
         // A sign-in window left open (or one renewing a session unseen) must not keep Kanso
         // running once its own window is gone
         .on_window_event(|window, event| {
+            // The red button of a Mac puts the window away; the app stays until it is quit
+            #[cfg(target_os = "macos")]
+            if let ("main", tauri::WindowEvent::CloseRequested { api, .. }) = (window.label(), event) {
+                api.prevent_close();
+                mac::hide_main_window(window.app_handle());
+            }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 playtime::flush_sessions(window.app_handle());
                 accounts::cancel_store_sign_in_browser();
@@ -2210,6 +2080,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            platform_features,
             get_settings,
             save_settings,
             scan_games,
@@ -2267,6 +2138,7 @@ pub fn run() {
             set_game_notes,
             set_active_launch_profile,
             open_game_folder,
+            quit_app,
             dlss::game_dlss,
             dlss::dlss_status,
             dlss::dlss_download,
@@ -2303,6 +2175,17 @@ pub fn run() {
             updater::cancel_app_update,
             updater::open_release_page
         ])
-        .run(tauri::generate_context!())
-        .expect("Kanso failed to start");
+        .build(tauri::generate_context!())
+        .expect("Kanso failed to start")
+        .run(|app, event| match event {
+            // Quitting from a Mac's menu, from its Dock or by logging out closes no window: this
+            // is all Kanso hears of it
+            tauri::RunEvent::Exit => {
+                playtime::flush_sessions(app);
+                accounts::cancel_store_sign_in_browser();
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => mac::on_reopen(app),
+            _ => {}
+        });
 }

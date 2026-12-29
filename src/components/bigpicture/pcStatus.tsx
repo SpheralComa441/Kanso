@@ -14,11 +14,15 @@ interface PcStatusValue extends PcStatus {
 const PcStatusContext = createContext<PcStatusValue>({ ...UNKNOWN, setVolume: () => {} });
 
 const isSame = (a: PcStatus, b: PcStatus) =>
-  a.network === b.network && a.volume?.percent === b.volume?.percent && a.volume?.muted === b.volume?.muted;
+  a.network === b.network &&
+  a.volume?.percent === b.volume?.percent &&
+  a.volume?.muted === b.volume?.muted &&
+  a.battery?.percent === b.battery?.percent &&
+  a.battery?.charging === b.battery?.charging;
 
 /**
- * How loud the PC is and how it is connected, for the parts that show it: only those are drawn
- * again when it changes. Windows is asked while `watching`, never behind a game.
+ * How loud the PC is, how it is connected and how charged a Mac is, for the parts that show it:
+ * only those are drawn again when it changes. Windows is asked while `watching`, never behind a game.
  */
 export function PcStatusProvider({ watching, onVolumeError, children }: {
   watching: boolean;

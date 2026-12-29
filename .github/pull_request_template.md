@@ -4,7 +4,7 @@
 
 ## How it was checked
 
-<!-- Tests run, and what was tried by hand. Say plainly what was NOT tried on a real Windows PC. -->
+<!-- Tests run, and what was tried by hand. Say plainly what was NOT tried on a real Windows PC, and on a real Mac. -->
 
 - [ ] `npm run build`
 - [ ] `npm run test:rust`

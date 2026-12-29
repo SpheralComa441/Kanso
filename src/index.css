@@ -2407,3 +2407,40 @@
     opacity: 1;
   }
 }
+
+/* ------------------------------------------------------------------ on a Mac */
+
+/*
+ * What the webview of a Mac (WebKit) draws or measures differently. Outside the layers, and
+ * more specific than the utilities on the same elements, which these rules correct.
+ */
+
+/* A native select ignores its padding there and stays too low: drawn here, like the fields */
+:root[data-platform="mac"] select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 1.625rem;
+  background-image:
+    linear-gradient(45deg, transparent 42%, currentColor 42% 58%, transparent 58%),
+    linear-gradient(135deg, transparent 42%, currentColor 42% 58%, transparent 58%);
+  background-position:
+    right calc(0.625rem + 4px) center,
+    right 0.625rem center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/*
+ * It gives `scrollbar-gutter` no room, or the 17px of its own scroll bars with "Show scroll bars:
+ * always", and the cards beside a bar that appears later are cut. A bar that is always there
+ * takes its 10px in both cases.
+ */
+:root[data-platform="mac"]:not([data-scrollbars="hidden"]) :is(.app-main, .app-sidebar-nav, .detail-side) {
+  overflow-y: scroll;
+}
+
+/* The column of the game page takes the bar from the gap beside it, not from its cards */
+:root[data-platform="mac"]:not([data-scrollbars="hidden"]) .detail-side {
+  width: calc(clamp(15.5rem, 21%, 25rem) + 10px);
+  margin-right: -10px;
+}

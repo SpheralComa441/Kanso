@@ -12,6 +12,7 @@ import {
   storeSignOut,
   watchStoreAccounts,
 } from "../lib/backend";
+import { useFeatures } from "../lib/features";
 import { PLATFORM_META } from "../lib/platforms";
 import type { GamePlatform, StoreAccountInfo } from "../types/game";
 
@@ -46,6 +47,8 @@ interface StoreAccountsSettingsProps {
  */
 export function StoreAccountsSettings({ isOpen, onSignedIn }: StoreAccountsSettingsProps) {
   const { t } = useI18n();
+  // The account of a store whose games cannot run here has nothing to offer
+  const { scanners } = useFeatures();
   const [accounts, setAccounts] = useState<StoreAccountInfo[]>([]);
   /** The store whose sign-in steps are showing. */
   const [signingIn, setSigningIn] = useState<GamePlatform | null>(null);
@@ -173,7 +176,7 @@ export function StoreAccountsSettings({ isOpen, onSignedIn }: StoreAccountsSetti
 
   return (
     <div className="space-y-2">
-      {accounts.map((account) => {
+      {accounts.filter((account) => scanners.includes(account.platform)).map((account) => {
         const store = PLATFORM_META[account.platform].label;
         const open = signingIn === account.platform;
         const signedIn = account.connected && !account.needsSignIn;
