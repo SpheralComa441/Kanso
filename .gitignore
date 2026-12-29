@@ -5,6 +5,7 @@ node_modules/
 # Frontend build output
 dist/
 dist-ssr/
+dist-site/
 *.local
 
 # Rust / Tauri build output

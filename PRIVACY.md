@@ -79,6 +79,13 @@ Access* it is the item called *Kanso*.
   CheapShark opens through CheapShark's own redirect page, which is how that service asks to
   be linked.
 
+## The site of Kanso
+
+[The site](https://spheralcoma441.github.io/Kanso/) has no cookies and no statistics, and takes nothing
+from other sites. It is on GitHub Pages, so GitHub sees the IP address of who opens it, and the page
+asks GitHub (`api.github.com`) which release is the latest. The theme you pick there is kept in your
+browser.
+
 ## Checking it yourself
 
 Every address Kanso can reach is written in its source: `src-tauri/crates/kanso-core/src/`
