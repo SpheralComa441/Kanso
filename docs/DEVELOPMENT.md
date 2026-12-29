@@ -220,10 +220,12 @@ other languages: a new reason goes in all of them, and a new language also in
   started by their id in the database; an address or a path never comes from the interface.
 - **`plugins/`** — the official plugins, compiled into the app and run by the tests.
 - **`docs/`** — the guides, and the example themes in `docs/themes/`.
+- **`site/`** — the site ([The site](#the-site)).
 - **`.github/workflows/`** — `build-windows.yml` (tests on Linux, then tests and installers
   on Windows and, beside it, the Mac's, on every push and pull request), `macos.yml` (the tests
   and the app on a Mac, which the other two call) and `release.yml` (a draft release with the
-  files of both systems attached). The Mac app is also started once, to see that it stays open.
+  files of both systems attached), and `site.yml`, which publishes the site. The Mac app is also
+  started once, to see that it stays open.
 
 ## Rules the code keeps
 
@@ -284,6 +286,37 @@ push. Three things keep the two apart in a release:
 The oldest macOS is written in `tauri.macos.conf.json`, and repeated in `macos.yml`, which checks
 it, in the README and in the release notes. A Mac that is too old for a new version is told so, and
 keeps the one it has.
+
+## The site
+
+<https://spheralcoma441.github.io/Kanso/> is built from `site/`, in English and, under `/it/`, in
+Italian.
+
+```bash
+npm run site
+```
+
+```bash
+npx vite preview --outDir dist-site
+```
+
+- **The pages are React components turned into plain HTML** by `site/build.mjs`. The browser gets no
+  React: two small scripts (`theme.js`, `main.js`), without which the page still says everything and
+  the buttons lead to the releases.
+- **What the site shows of Kanso is Kanso's own.** The nine themes come from `src/lib/themes.ts`, the
+  logo from `KansoMark.tsx`, the fonts from `src/fonts.css`, the pictures from `docs/screenshots/`. A
+  new theme or a new picture reaches the site by itself. The covers of the small library at the top
+  (`site/covers/`) are cut out of those pictures, and `social-*.jpg`, what a link to the site shows
+  in a chat, is a picture of the top of the page: those are made by hand.
+- **The words are in `text.en.tsx` and `text.it.tsx`**, with the same parts or it does not compile.
+  They say what the two READMEs say: a change there belongs here too.
+- **No version is written in it.** The page asks GitHub for the latest release and links its files; if
+  the latest is for one system alone, the other gets the newest that has its file.
+- **Nothing comes from another site**: no fonts, no scripts, no statistics. The content security
+  policy at the top of `Page.tsx` allows only the request for the releases.
+
+`site.yml` publishes it when one of these files changes on `main`. It needs, once, *Settings → Pages →
+Source: GitHub Actions* in the repository.
 
 ## Signing on a Mac
 

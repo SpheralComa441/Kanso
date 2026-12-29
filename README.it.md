@@ -19,6 +19,7 @@
 
 <p align="center">
   <a href="https://github.com/SpheralComa441/Kanso/releases/latest"><b>Scarica</b></a> ·
+  <a href="https://spheralcoma441.github.io/Kanso/it/">Sito</a> ·
   <a href="#su-mac">Su Mac</a> ·
   <a href="#novità">Novità</a> ·
   <a href="#che-cosa-fa">Che cosa fa</a> ·

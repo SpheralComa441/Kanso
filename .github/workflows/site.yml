@@ -1,0 +1,77 @@
+name: Site
+
+# Builds the site of Kanso (site/) and publishes it on GitHub Pages:
+# https://spheralcoma441.github.io/Kanso/
+#
+# It needs, once, *Settings > Pages > Source: GitHub Actions* in this repository. A pull request
+# only builds it. The site takes its themes, logo, fonts and pictures from the app, so a change to
+# those publishes it again; the latest release is read by the page itself, and needs no new build.
+on:
+  push:
+    branches:
+      - main
+    paths: &paths
+      - "site/**"
+      - "docs/screenshots/**"
+      - "docs/themes/**"
+      - "src/lib/themes.ts"
+      - "src/components/KansoMark.tsx"
+      - "src/fonts.css"
+      - "src-tauri/icons/**"
+      - "package-lock.json"
+      - ".github/workflows/site.yml"
+  pull_request:
+    branches:
+      - main
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build the site
+        run: npm run site
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist-site
+
+  # Only this job may publish, and it runs none of npm's code
+  publish:
+    name: Publish it on GitHub Pages
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+
+    steps:
+      - name: Publish
+        id: publish
+        uses: actions/deploy-pages@v5
