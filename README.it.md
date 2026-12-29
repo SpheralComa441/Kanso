@@ -27,7 +27,7 @@
   <a href="README.md">English</a>
 </p>
 
-<p align="center"><sub>La versione per Mac arriva con le release dopo la 0.7.1.</sub></p>
+<p align="center"><sub>La versione per Mac arriva con Kanso 0.8.0.</sub></p>
 
 ![Kanso su Windows, aperto sulla Home, e davanti Kanso su un Mac, aperto sulla libreria con il tema Aurora](docs/screenshots/windows-and-mac.webp)
 
@@ -104,12 +104,12 @@ temi, plugin e statistiche sono tutti in quella che scarichi.
 
 ## Novità
 
-- **Kanso su Mac** (nelle release dopo la 0.7.1): Steam, Epic Games, GOG, EA app, Battle.net e
+- **Kanso su Mac** (0.8.0): Steam, Epic Games, GOG, EA app, Battle.net e
   Riot Client in una sola libreria, con lo Store, i temi, i plugin e la Big Picture, da macOS 14.
   [Come si installa e che cosa cambia](#su-mac).
-- **Un backup che cambia sistema** (nelle release dopo la 0.7.1): ore, stati, preferiti, appunti e
+- **Un backup che cambia sistema** (0.8.0): ore, stati, preferiti, appunti e
   modifiche passano da un PC a un Mac e viceversa, in un solo file senza chiavi dentro.
-- **Il nuovo launcher di Epic** (nelle release dopo la 0.7.1): per ora è un'anteprima, e segna i
+- **Il nuovo launcher di Epic** (0.8.0): per ora è un'anteprima, e segna i
   giochi che installa in un posto nuovo; Kanso li trova anche lì. Con quel launcher soltanto, i
   giochi non installati compaiono dopo l'accesso a Epic.
 - **Le offerte nell'app dello store** (0.7.1): con Steam, Epic Games Launcher, GOG Galaxy o
@@ -267,7 +267,7 @@ sia quello costruito qui. La firma è in arrivo: vedi la
 
 ### Su Mac
 
-La versione per Mac arriva con le release dopo la 0.7.1. Scarica `Kanso_…_universal.dmg` dalla
+La versione per Mac arriva con Kanso 0.8.0. Scarica `Kanso_…_universal.dmg` dalla
 [pagina delle Release](https://github.com/SpheralComa441/Kanso/releases), dalla più recente che lo
 contiene (una release può essere solo per Windows): un solo file per Apple Silicon e Intel, da
 macOS 14 in poi. Aprilo e trascina Kanso nella cartella *Applicazioni*; da lì può anche aggiornarsi
