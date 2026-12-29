@@ -64,27 +64,27 @@ pub fn standalone_ids_orphaned_by_config_change(
     next_folders: &[String],
     next_executables: &[String],
 ) -> Vec<String> {
-    use crate::scanner::standalone::normalize_path_key;
+    use crate::scanner::standalone::{normalize_path_key, settings_path_key};
 
     let next_folder_keys: Vec<String> = next_folders
         .iter()
-        .map(|p| normalize_path_key(p))
+        .map(|p| settings_path_key(p))
         .filter(|k| !k.is_empty())
         .collect();
     let next_exe_keys: HashSet<String> = next_executables
         .iter()
-        .map(|p| normalize_path_key(p))
+        .map(|p| settings_path_key(p))
         .filter(|k| !k.is_empty())
         .collect();
 
     let removed_folder_keys: Vec<String> = previous_folders
         .iter()
-        .map(|p| normalize_path_key(p))
+        .map(|p| settings_path_key(p))
         .filter(|k| !k.is_empty() && !next_folder_keys.contains(k))
         .collect();
     let removed_exe_keys: HashSet<String> = previous_executables
         .iter()
-        .map(|p| normalize_path_key(p))
+        .map(|p| settings_path_key(p))
         .filter(|k| !k.is_empty() && !next_exe_keys.contains(k))
         .collect();
 
@@ -844,6 +844,7 @@ impl LibraryStore {
 mod tests {
     use super::*;
     use crate::models::GamePlatform;
+    use crate::platform::Os;
     use tempfile::tempdir;
 
     #[test]
@@ -1420,7 +1421,7 @@ mod tests {
                 None,
             )
         };
-        let uri = |platform: GamePlatform, app_id: Option<&str>| game(platform, app_id).uninstall_uri();
+        let uri = |platform: GamePlatform, app_id: Option<&str>| game(platform, app_id).uninstall_uri_on(Os::Windows);
 
         // The two clients that take the request
         assert_eq!(uri(GamePlatform::Steam, Some("620")).as_deref(), Some("steam://uninstall/620"));
@@ -1441,7 +1442,13 @@ mod tests {
         // What is not installed cannot be uninstalled
         let mut absent = game(GamePlatform::Steam, Some("620"));
         absent.is_installed = false;
-        assert_eq!(absent.uninstall_uri(), None);
+        assert_eq!(absent.uninstall_uri_on(Os::Windows), None);
+        // On a Mac there is no client for two of the stores, and the others answer alike
+        let on_a_mac = |platform: GamePlatform, app_id: &str| game(platform, Some(app_id)).uninstall_uri_on(Os::MacOs);
+        assert_eq!(on_a_mac(GamePlatform::Xbox, "Microsoft.624F8B84B80"), None);
+        assert_eq!(on_a_mac(GamePlatform::Ubisoft, "635"), None);
+        assert_eq!(on_a_mac(GamePlatform::Steam, "620").as_deref(), Some("steam://uninstall/620"));
+        assert_eq!(on_a_mac(GamePlatform::Gog, "1207664643").as_deref(), Some("goggalaxy://openGameView/1207664643"));
     }
 
     #[test]
@@ -1457,7 +1464,7 @@ mod tests {
                 None,
                 launch_uri.map(ToString::to_string),
             )
-            .install_uri()
+            .install_uri_on(Os::Windows)
         };
         assert_eq!(game(GamePlatform::Steam, Some("620"), None).as_deref(), Some("steam://install/620"));
         assert_eq!(game(GamePlatform::Steam, Some("620 & calc"), None), None, "only a plain appid");
@@ -1810,6 +1817,19 @@ mod tests {
             &[r"D:\Games\Indie\Celeste\Celeste.exe".into()],
         );
         assert_eq!(orphaned, vec!["standalone:0001", "standalone:0002"]);
+
+        // The settings may reach a folder through a link; the games are known by where they are
+        #[cfg(target_os = "macos")]
+        {
+            let disk = tempdir().unwrap();
+            let real = std::fs::canonicalize(disk.path()).unwrap();
+            std::fs::create_dir_all(real.join("Indie/Hades.app")).unwrap();
+            std::os::unix::fs::symlink(real.join("Indie"), real.join("Link")).unwrap();
+            let mut hades = covered_by_exe.clone();
+            hades.executable_path = Some(real.join("Indie/Hades.app").to_string_lossy().into_owned());
+            let link = [real.join("Link").to_string_lossy().into_owned()];
+            assert_eq!(standalone_ids_orphaned_by_config_change(&[hades], &link, &[], &[], &[]), ["standalone:0003"]);
+        }
 
         // Hidden-only game disappears completely when rescan no longer sees its folder.
         let mut hidden_only_store = LibraryStore {

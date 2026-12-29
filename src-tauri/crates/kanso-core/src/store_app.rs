@@ -53,10 +53,32 @@ pub fn is_handled(scheme: &str) -> bool {
     {
         windows::is_handled(scheme)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::is_handled(scheme)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = scheme;
         false
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSString, NSURL};
+    use std::path::Path;
+
+    pub(super) fn is_handled(scheme: &str) -> bool {
+        autoreleasepool(|_| {
+            NSURL::URLWithString(&NSString::from_str(&format!("{scheme}://")))
+                .and_then(|address| NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&address))
+                .and_then(|app| app.path())
+                // macOS may remember for a while an app that was thrown away
+                .is_some_and(|app| Path::new(&app.to_string()).exists())
+        })
     }
 }
 
@@ -150,6 +172,14 @@ mod tests {
     #[test]
     fn a_scheme_nobody_registered_has_no_app() {
         assert!(!is_handled("kanso-test-nobody"));
+        assert!(!is_handled("not a scheme"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_says_which_schemes_have_an_app() {
+        assert!(is_handled("macappstore"), "the App Store, which every Mac has");
+        assert!(!is_handled("ms-windows-store"), "the Microsoft Store stays in the browser");
     }
 
     /// An app that is there, one whose uninstall left the key behind, and one of Windows' own.

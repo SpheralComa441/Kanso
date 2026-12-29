@@ -3,6 +3,7 @@ import { ArrowUp, ChevronDown, Download, FileUp, Gamepad2, RotateCcw } from "luc
 import { useI18n } from "../i18n";
 import { dlssRestore, dlssUpdate, gameDlss, pickDlssLibrary } from "../lib/backend";
 import { DLSS_PARTS, donorsFor, isOlder, loadDlssStatus, noteDlssChange, outdated, useDlssStatus } from "../lib/dlss";
+import { useFeatures } from "../lib/features";
 import type { DetectedGame, DlssLibrary, DlssSource } from "../types/game";
 
 /** Other games offered as a source at once: the ones with the newest libraries. */
@@ -19,6 +20,7 @@ const DONORS_SHOWN = 3;
  */
 export function DlssTile({ game, tile = false }: { game: DetectedGame; tile?: boolean }) {
   const { t } = useI18n();
+  const isOffered = useFeatures().dlss;
   const status = useDlssStatus();
   const [libraries, setLibraries] = useState<DlssLibrary[]>([]);
   const [choosing, setChoosing] = useState(false);
@@ -34,7 +36,7 @@ export function DlssTile({ game, tile = false }: { game: DetectedGame; tile?: bo
     setBusy(false);
     setMessage(null);
     // Nothing to look at for a game with no folder on this PC: an emulated one, a plugin's
-    if (game.isInstalled && game.platform !== "emulator" && game.platform !== "plugin") {
+    if (isOffered && game.isInstalled && game.platform !== "emulator" && game.platform !== "plugin") {
       gameDlss(game)
         .then((found) => current && setLibraries(found))
         // Not being able to read them is the same as not having them
@@ -45,7 +47,7 @@ export function DlssTile({ game, tile = false }: { game: DetectedGame; tile?: bo
     };
     // The folder is the game's: another game, or the same one installed since, reads again
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [game.id, game.isInstalled, game.installDir]);
+  }, [game.id, game.isInstalled, game.installDir, isOffered]);
 
   if (libraries.length === 0) return null;
   const rows = DLSS_PARTS.map((part) => ({ part, found: libraries.filter((library) => library.part === part) })).filter(

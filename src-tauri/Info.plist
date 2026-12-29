@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Added by Tauri to the Info.plist of the app: the languages of Kanso, and the reasons macOS shows
+     when it asks the user for a permission. An emulator started by Kanso asks in Kanso's name, so its
+     reasons are here too. Without the languages, macOS writes its own parts of Kanso (the window to
+     choose a file, some items of the menus) in English for everyone. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>it</string>
+		<string>es</string>
+		<string>ru</string>
+	</array>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Kanso asks macOS to restart or shut down the Mac when you choose it in Big Picture.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Kanso itself does not use the camera: an emulator you started from Kanso is asking for it.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Kanso looks here for games and emulators, and so may an emulator you start from Kanso.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Kanso looks here for games and emulators, and an emulator you start from Kanso may keep its files here.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Kanso looks here for games and emulators, and so may an emulator you start from Kanso.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Kanso itself does not use the microphone: an emulator you started from Kanso is asking for it.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Kanso looks on this disk for games and emulators, and so may an emulator you start from Kanso.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Kanso looks on this disk for games and emulators, and so may an emulator you start from Kanso.</string>
+</dict>
+</plist>

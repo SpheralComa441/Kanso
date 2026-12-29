@@ -15,9 +15,16 @@
 //! The search of the disks (3) is the slow one: it runs the first time and when the user
 //! asks for a scan, not at every start. Everything here only reads names of files and
 //! folders; nothing is opened, changed or sent anywhere.
+//!
+//! On a Mac emulators are apps, and apps are in the Applications folders: those are searched
+//! every time, being small. Desktop, Documents and Downloads are searched only when the user asks
+//! for a scan, because macOS asks for a permission for each of them. Of an app called as an
+//! emulator the description (`Info.plist`) is read too.
 
-use super::identify;
 use super::own_settings::Places;
+use super::{bundle, identify_on};
+use crate::mac_bundle::is_app_path;
+use crate::platform::Os;
 use crate::scanner::registry::RegistryEntry;
 use std::collections::{HashSet, VecDeque};
 use std::fs;
@@ -36,6 +43,11 @@ const MAX_FOLDERS_OPENED: usize = 12_000;
 const DISK_DEPTH: usize = 4;
 /// How far below a folder programs are installed in.
 const PROGRAMS_DEPTH: usize = 2;
+/// How far below the Applications folders of a Mac, and the user's own folders there, an app is
+/// looked for: `Applications/Citra/nightly/citra-qt.app`.
+const APPS_DEPTH: usize = 3;
+/// Folders of a Mac that hold no app the user put there.
+const SKIPPED_MAC_FOLDERS: [&str; 4] = ["library", "system", "steamapps", "node_modules"];
 
 /// Folders that hold no emulator and are large: the system's own, the stores' game
 /// libraries, and the caches of development tools.
@@ -100,7 +112,7 @@ pub fn search_folders(roots: &[(PathBuf, usize)], max_folders: usize) -> Vec<Pat
             };
             let path = entry.path();
             if kind.is_file() {
-                if identify(&path).is_some() {
+                if identify_on(Os::Windows, &path).is_some() {
                     emulators.push(path);
                 }
             } else if kind.is_dir() && !is_skipped(&entry.file_name().to_string_lossy()) {
@@ -128,7 +140,7 @@ pub fn among_run_programs(value_names: &[String]) -> Vec<PathBuf> {
             continue;
         };
         let path = PathBuf::from(&name[..end]);
-        if identify(&path).is_some() && path.is_file() && !found.contains(&path) {
+        if identify_on(Os::Windows, &path).is_some() && path.is_file() && !found.contains(&path) {
             found.push(path);
         }
     }
@@ -154,6 +166,47 @@ pub fn among_installed_programs(places: &Places, uninstall_entries: &[RegistryEn
     search_folders(&roots, usize::MAX)
 }
 
+/// The programs of the known emulators below `roots`, on a Mac: like [`search_folders`], but an
+/// app is looked at and never entered, and a folder that holds an emulator is searched further,
+/// because Applications holds one next to everything else. shadPS4 comes with no app around it.
+pub fn search_apps(roots: &[(PathBuf, usize)], max_folders: usize) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut queue: VecDeque<(PathBuf, usize)> = roots.iter().cloned().collect();
+    let mut opened = 0usize;
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+
+    while let Some((folder, depth)) = queue.pop_front() {
+        if depth == 0 || opened >= max_folders || !seen.insert(folder.clone()) {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        opened += 1;
+        let mut entries: Vec<fs::DirEntry> = entries.flatten().collect();
+        entries.sort_by_key(fs::DirEntry::file_name);
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            let path = entry.path();
+            let program = if name.starts_with('.') {
+                None
+            } else if is_app_path(&path) {
+                // A link to an app is an app: some installers leave one in Applications
+                bundle::emulator_in(&path)
+            } else if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                if !SKIPPED_MAC_FOLDERS.contains(&name.as_str()) {
+                    queue.push_back((path, depth - 1));
+                }
+                None
+            } else {
+                Some(path).filter(|path| name == "shadps4" && path.is_file())
+            };
+            found.extend(program.map(|program| bundle::program_to_start(Os::MacOs, &program)));
+        }
+    }
+    found
+}
+
 /// What a search can draw on, and how far it should go.
 #[derive(Debug, Clone, Default)]
 pub struct Search {
@@ -168,6 +221,20 @@ pub struct Search {
     pub run_programs: Vec<String>,
     /// Windows' list of installed apps.
     pub uninstall_entries: Vec<RegistryEntry>,
+    /// Steam's libraries on a Mac, whose store has RetroArch.
+    pub steam_libraries: Vec<PathBuf>,
+}
+
+/// The emulators a search of a Mac turns up (see the top of this file).
+fn on_a_mac(places: &Places, search: &Search) -> Vec<PathBuf> {
+    let deep = |folders: &[PathBuf]| -> Vec<(PathBuf, usize)> { folders.iter().map(|dir| (dir.clone(), APPS_DEPTH)).collect() };
+    let mut roots = deep(&places.program_dirs);
+    // One folder for each game
+    roots.extend(search.steam_libraries.iter().map(|library| (library.join("steamapps/common"), 2)));
+    if search.thorough {
+        roots.extend(deep(&places.profile_dirs));
+    }
+    search_apps(&roots, MAX_FOLDERS_OPENED)
 }
 
 fn read_remembered(file: &Path) -> Option<Vec<PathBuf>> {
@@ -176,15 +243,13 @@ fn read_remembered(file: &Path) -> Option<Vec<PathBuf>> {
     Some(paths.into_iter().map(PathBuf::from).collect())
 }
 
-/// Every executable of a known emulator the search turns up, each once, in the order of the
-/// sources: where programs are installed, programs that were run, the disks (when searched),
-/// then what was remembered. What is found is remembered for the next time.
-pub fn find(places: &Places, search: &Search) -> Vec<PathBuf> {
-    let remembered = search.remembered_file.as_deref().and_then(read_remembered);
+/// The emulators a search of a PC turns up, in the order of the sources: where programs are
+/// installed, programs that were run, the disks (when searched).
+fn on_a_pc(places: &Places, search: &Search, first_time: bool) -> Vec<PathBuf> {
     let mut found = among_installed_programs(places, &search.uninstall_entries);
     found.extend(among_run_programs(&search.run_programs));
 
-    if search.thorough || (search.remembered_file.is_some() && remembered.is_none()) {
+    if search.thorough || first_time {
         // The user's own folders first: they are small, and the bound is shared
         let mut roots: Vec<(PathBuf, usize)> =
             places.profile_dirs.iter().map(|dir| (dir.clone(), DISK_DEPTH)).collect();
@@ -196,7 +261,19 @@ pub fn find(places: &Places, search: &Search) -> Vec<PathBuf> {
         }
         found.extend(search_folders(&roots, MAX_FOLDERS_OPENED));
     }
-    found.extend(remembered.unwrap_or_default().into_iter().filter(|exe| exe.is_file() && identify(exe).is_some()));
+    found
+}
+
+/// Every executable of a known emulator the search turns up, each once, then what was
+/// remembered. What is found is remembered for the next time.
+pub fn find(places: &Places, search: &Search) -> Vec<PathBuf> {
+    let remembered = search.remembered_file.as_deref().and_then(read_remembered);
+    let mut found = if places.os.is_mac() {
+        on_a_mac(places, search)
+    } else {
+        on_a_pc(places, search, search.remembered_file.is_some() && remembered.is_none())
+    };
+    found.extend(remembered.unwrap_or_default().into_iter().filter(|exe| exe.is_file() && identify_on(places.os, exe).is_some()));
 
     let mut seen: HashSet<String> = HashSet::new();
     found.retain(|exe| seen.insert(exe.to_string_lossy().to_lowercase()));
@@ -215,6 +292,7 @@ pub fn find(places: &Places, search: &Search) -> Vec<PathBuf> {
 mod tests {
     use super::super::own_settings::tests::Scratch;
     use super::*;
+    use crate::mac_bundle::testing;
 
     fn relative(found: &[PathBuf], root: &Path) -> Vec<String> {
         found.iter().map(|exe| exe.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/")).collect()
@@ -305,6 +383,7 @@ mod tests {
             drives: vec![drive.clone()],
             run_programs: vec![format!("{}.FriendlyAppName", ran.to_string_lossy())],
             uninstall_entries: Vec::new(),
+            steam_libraries: Vec::new(),
         };
 
         // Nothing remembered yet: the disks are searched without being asked
@@ -350,5 +429,94 @@ mod tests {
         let mut expected = vec![duck, retroarch, ppsspp];
         expected.sort();
         assert_eq!(found, expected);
+    }
+
+    /// An Applications folder as people have it.
+    fn applications(s: &Scratch) {
+        let app = |folder: &str, name: &str, program: &str| {
+            testing::app(&s.dir(folder), name, &[("CFBundleExecutable", program)]);
+        };
+        app("Applications", "Dolphin", "Dolphin");
+        app("Applications", "Safari", "Safari");
+        app("Applications", "PCSX2-v2.8.2", "PCSX2");
+        app("Applications/Citra/nightly", "citra-qt", "citra-qt");
+        app("Home/Applications/Emulatori", "mGBA", "mGBA");
+        s.file("Applications/shadPS4/shadps4", "x");
+        s.file("Applications/shadPS4/libvulkan.dylib", "x");
+        // What an app holds is its own
+        app("Applications/Safari.app/Contents/Resources", "RetroArch", "RetroArch");
+        // Too deep, hidden, and folders that are not looked into
+        app("Applications/a/b/c", "xemu", "xemu");
+        app("Applications/.trash", "xemu", "xemu");
+        app("Applications/Library", "xemu", "xemu");
+        app("Applications/Steam/steamapps/common/xemu", "xemu", "xemu");
+        // Programs of Windows, kept for Wine
+        s.file("Applications/Wine/Dolphin.exe", "x");
+    }
+
+    #[test]
+    fn a_mac_s_emulators_are_found_among_its_apps() {
+        let s = Scratch::new("mac-apps");
+        applications(&s);
+        let found = search_apps(&[(s.root.join("Applications"), APPS_DEPTH), (s.root.join("Home/Applications"), APPS_DEPTH)], MAX_FOLDERS_OPENED);
+        assert_eq!(
+            relative(&found, &s.root),
+            // The nearest first; a folder with emulators in it is searched further
+            [
+                "Applications/Dolphin.app/Contents/MacOS/Dolphin",
+                "Applications/PCSX2-v2.8.2.app/Contents/MacOS/PCSX2",
+                "Applications/shadPS4/shadps4",
+                "Home/Applications/Emulatori/mGBA.app/Contents/MacOS/mGBA",
+                "Applications/Citra/nightly/citra-qt.app/Contents/MacOS/citra-qt",
+            ]
+        );
+        assert!(search_apps(&[(s.root.join("Applications"), 0), (s.root.join("missing"), 3)], 10).is_empty());
+        let one_folder = search_apps(&[(s.root.join("Applications"), APPS_DEPTH)], 1);
+        assert_eq!(one_folder.len(), 2, "the bound on the folders opened holds: {one_folder:?}");
+    }
+
+    #[test]
+    fn a_mac_s_own_folders_are_searched_only_when_asked() {
+        let s = Scratch::new("mac-find");
+        applications(&s);
+        let places = s.mac_places();
+        testing::app(&s.dir("Home/Downloads/azahar-macos"), "Azahar", &[("CFBundleExecutable", "azahar")]);
+        let azahar = s.root.join("Home/Downloads/azahar-macos/Azahar.app/Contents/MacOS/azahar");
+        testing::app(&s.dir("Steam/steamapps/common/RetroArch"), "RetroArch", &[("CFBundleExecutable", "RetroArch")]);
+        let retroarch = s.root.join("Steam/steamapps/common/RetroArch/RetroArch.app/Contents/MacOS/RetroArch");
+        let memory = s.root.join("emulators.json");
+        let search = |thorough: bool| Search {
+            remembered_file: Some(memory.clone()),
+            thorough,
+            steam_libraries: vec![s.root.join("Steam")],
+            ..Search::default()
+        };
+
+        // Not even the first time: macOS would ask for each of those folders out of the blue
+        let first = find(&places, &search(false));
+        assert!(!first.contains(&azahar) && first.contains(&retroarch) && first.len() == 6, "{first:?}");
+        assert!(find(&places, &search(true)).contains(&azahar));
+        let later = find(&places, &search(false));
+        assert!(later.contains(&azahar) && later.len() == 7, "remembered from then on, each once: {later:?}");
+
+        // A new app in Applications is found without asking, a removed one is forgotten
+        testing::app(&s.root.join("Applications"), "Cemu", &[("CFBundleExecutable", "Cemu"), ("CFBundleIdentifier", "info.cemu.Cemu")]);
+        testing::app(&s.dir("Applications/TI"), "CEmu", &[("CFBundleExecutable", "CEmu"), ("CFBundleIdentifier", "com.yourcompany.CEmu")]);
+        fs::remove_dir_all(s.root.join("Home/Downloads/azahar-macos")).unwrap();
+        let last = find(&places, &search(false));
+        assert!(!last.contains(&azahar) && last.contains(&s.root.join("Applications/Cemu.app/Contents/MacOS/Cemu")), "{last:?}");
+        assert_eq!(last.len(), 7, "not the calculator of the same name: {last:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_an_app_leads_to_the_app() {
+        let s = Scratch::new("mac-link");
+        testing::app(&s.dir("Elsewhere"), "Flycast", &[("CFBundleExecutable", "Flycast")]);
+        std::os::unix::fs::symlink(s.root.join("Elsewhere/Flycast.app"), s.dir("Applications").join("Flycast.app")).unwrap();
+        // Links to folders are not followed: they may lead back up
+        std::os::unix::fs::symlink(&s.root, s.root.join("Applications/All")).unwrap();
+        let found = search_apps(&[(s.root.join("Applications"), APPS_DEPTH)], MAX_FOLDERS_OPENED);
+        assert_eq!(relative(&found, &s.root), ["Elsewhere/Flycast.app/Contents/MacOS/Flycast"]);
     }
 }

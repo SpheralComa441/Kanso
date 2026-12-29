@@ -8,13 +8,18 @@
 use crate::playtime::RunningProcess;
 
 /// Whether the game has a window that can be gone back to. One that is closing has none left
-/// well before its last process ends.
+/// well before its last process ends. On a Mac: whether one of its processes is an app with a
+/// place in the Dock, which is what can be brought forward there.
 pub fn has_window(game: &[RunningProcess]) -> bool {
     #[cfg(windows)]
     {
         !windows::windows_of(game).is_empty()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        !macos::apps_of(game).is_empty()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = game;
         false
@@ -22,13 +27,18 @@ pub fn has_window(game: &[RunningProcess]) -> bool {
 }
 
 /// Puts the game in front, out of the taskbar when it is there. An error when it did not come:
-/// Windows has the last word on what is in front.
+/// the system has the last word on what is in front. It waits for the game to come: not for the
+/// main thread, which on a Mac has a part in it.
 pub fn bring_forward(game: &[RunningProcess]) -> Result<(), String> {
     #[cfg(windows)]
     {
         windows::bring_forward(game)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::bring_forward(game)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = game;
         Err(NOT_HERE.to_string())
@@ -41,7 +51,11 @@ pub fn is_kanso_in_front() -> bool {
     {
         windows::is_kanso_in_front()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::is_kanso_in_front()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         false
     }
@@ -54,14 +68,19 @@ pub fn put_kanso_in_front(window: isize) -> bool {
     windows::put_kanso_in_front(window)
 }
 
-/// Asks the windows of the game to close, and answers whether there was one to ask. It does not
-/// wait: the game may take its time, or have something to ask first.
+/// Asks the windows of the game to close (on a Mac the game itself, as "Quit" in its menu does), and
+/// answers whether there was one to ask. It does not wait: the game may take its time, or have
+/// something to ask first.
 pub fn ask_to_close(game: &[RunningProcess]) -> Result<bool, String> {
     #[cfg(windows)]
     {
         windows::ask_to_close(game).map_err(|error| error.to_string())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Ok(macos::ask_to_close(game))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = game;
         Err(NOT_HERE.to_string())
@@ -74,15 +93,168 @@ pub fn end(game: &[RunningProcess]) -> Result<(), String> {
     {
         windows::end(game).map_err(|error| error.to_string())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::end(game).map_err(|error| error.to_string())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = game;
         Err(NOT_HERE.to_string())
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 const NOT_HERE: &str = "not available on this system";
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use crate::apple_event;
+    use crate::playtime::{path_key, program_of, RunningProcess};
+    use dispatch2::DispatchQueue;
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{
+        NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
+    };
+    use std::io::{Error, Result};
+    use std::time::{Duration, Instant};
+
+    /// How long a game may take to come forward.
+    const FORWARD: Duration = Duration::from_millis(2000);
+    /// Between a look at what is in front and the next.
+    const LOOK: Duration = Duration::from_millis(100);
+    /// How long a process that was ended may take to be gone.
+    const GONE: Duration = Duration::from_millis(3000);
+    /// What the Dock tells an app whose icon is clicked (`kAEReopenApplication`): one with its
+    /// windows minimized brings one back.
+    const ICON_CLICKED: [u8; 4] = *b"rapp";
+
+    /// Between a look that found no app and the next, to be sure of it, and how many they are.
+    const LOOK_AGAIN: Duration = Duration::from_millis(20);
+    const LOOKS_AGAIN: usize = 10;
+
+    /// Whether the process is still the game's: macOS gives the number of one that ended to a new
+    /// one, which is not.
+    fn is_still(process: &RunningProcess) -> bool {
+        program_of(process.pid).is_some_and(|program| path_key(&program) == path_key(&process.executable))
+    }
+
+    /// Looked up each time: what an app found before says of itself changes only as the main thread
+    /// goes on.
+    fn app_of(process: &RunningProcess) -> Option<Retained<NSRunningApplication>> {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(i32::try_from(process.pid).ok()?)
+    }
+
+    /// The apps of the game with a place in the Dock: not what it keeps in the background.
+    pub(super) fn apps_of(game: &[RunningProcess]) -> Vec<Retained<NSRunningApplication>> {
+        let open: Vec<&RunningProcess> = game.iter().filter(|process| is_still(process)).collect();
+        let look = || -> Vec<_> {
+            open.iter()
+                .filter_map(|process| app_of(process))
+                .filter(|app| app.activationPolicy() == NSApplicationActivationPolicy::Regular && !app.isTerminated())
+                .collect()
+        };
+        let apps = look();
+        if !apps.is_empty() || open.is_empty() {
+            return apps;
+        }
+        // For an instant, longer on a busy Mac, macOS does not find the ones that go on while
+        // another app is ending
+        (0..LOOKS_AGAIN)
+            .map(|_| {
+                std::thread::sleep(LOOK_AGAIN);
+                look()
+            })
+            .find(|apps| !apps.is_empty())
+            .unwrap_or_default()
+    }
+
+    /// Looks until `is_there`, for no longer than `limit`.
+    fn comes(limit: Duration, is_there: impl Fn() -> bool) -> bool {
+        let start = Instant::now();
+        while !is_there() {
+            if start.elapsed() > limit {
+                return false;
+            }
+            std::thread::sleep(LOOK);
+        }
+        true
+    }
+
+    pub(super) fn is_kanso_in_front() -> bool {
+        NSRunningApplication::currentApplication().isActive()
+    }
+
+    pub(super) fn bring_forward(game: &[RunningProcess]) -> std::result::Result<(), String> {
+        let Some(pid) = apps_of(game).first().map(|app| app.processIdentifier()) else {
+            return Err("no window".to_string());
+        };
+        // Left to the main thread and not waited for: a main thread that is busy is not a reason to
+        // hang, only one for the game not to come
+        match MainThreadMarker::new() {
+            Some(main) => ask_forward(pid, main),
+            None => DispatchQueue::main().exec_async(move || {
+                if let Some(main) = MainThreadMarker::new() {
+                    ask_forward(pid, main);
+                }
+            }),
+        }
+        if comes(FORWARD, || game.iter().filter_map(app_of).any(|app| app.isActive())) {
+            Ok(())
+        } else {
+            Err("still behind".to_string())
+        }
+    }
+
+    /// The way macOS has for this since version 14: the app in front, which is Kanso, gives its
+    /// place to the other.
+    fn ask_forward(pid: i32, main: MainThreadMarker) {
+        let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
+            return;
+        };
+        app.unhide();
+        NSApplication::sharedApplication(main).yieldActivationToApplication(&app);
+        app.activateFromApplication_options(
+            &NSRunningApplication::currentApplication(),
+            NSApplicationActivationOptions::ActivateAllWindows,
+        );
+        say_icon_clicked(pid);
+    }
+
+    pub(super) fn say_icon_clicked(pid: i32) {
+        apple_event::tell(&apple_event::event(ICON_CLICKED, &apple_event::process(pid)));
+    }
+
+    pub(super) fn ask_to_close(game: &[RunningProcess]) -> bool {
+        // Every one of them is asked, whatever the others answered
+        autoreleasepool(|_| apps_of(game).iter().filter(|app| app.terminate()).count() > 0)
+    }
+
+    pub(super) fn end(game: &[RunningProcess]) -> Result<()> {
+        let mut refused = None;
+        for process in game.iter().filter(|process| process.pid != std::process::id() && is_still(process)) {
+            let Ok(pid) = i32::try_from(process.pid) else {
+                continue;
+            };
+            // SAFETY: takes two numbers. The first is that of a process: above 0, or it would mean a
+            // group of them.
+            if pid > 0 && unsafe { libc::kill(pid, libc::SIGKILL) } != 0 {
+                let error = Error::last_os_error();
+                // Gone by itself meanwhile
+                if error.raw_os_error() != Some(libc::ESRCH) {
+                    refused = Some(error);
+                }
+            }
+        }
+        if let Some(error) = refused {
+            return Err(error);
+        }
+        // By its program: the number stays taken until whoever started the process hears of its end
+        comes(GONE, || !game.iter().any(|process| process.pid != std::process::id() && is_still(process)));
+        Ok(())
+    }
+}
 
 #[cfg(windows)]
 mod windows {
@@ -341,6 +513,183 @@ mod tests {
     fn a_game_with_no_process_has_nothing_to_go_back_to() {
         assert!(!has_window(&[]));
         assert!(bring_forward(&[]).is_err());
+    }
+
+    /// Nothing here is brought to the front: it would take it from whoever is using the Mac.
+    #[cfg(target_os = "macos")]
+    mod on_a_mac {
+        use super::*;
+        use crate::playtime::{program_of, ProcessLister};
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{Child, ChildStdout, Command, Stdio};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        /// A game without a window: an app with a place in the Dock, which says what it is told and
+        /// closes when it is asked to, or does not. It runs in a program of the system because an
+        /// app needs the main thread, which in a test program is taken.
+        const GAME: &str = r#"
+            ObjC.import("AppKit");
+            function run(part) {
+                const say = (line) => $.NSFileHandle.fileHandleWithStandardOutput.writeData(
+                    $(line + "\n").dataUsingEncoding($.NSUTF8StringEncoding));
+                ObjC.registerSubclass({ name: "KansoTestGame", methods: {
+                    "applicationDidFinishLaunching:": { types: ["void", ["id"]], implementation: () => say("open") },
+                    "applicationShouldTerminate:": { types: ["unsigned long", ["id"]],
+                        implementation: () => { say("asked to close"); return part[0] === "polite" ? 1 : 0; } },
+                    "applicationShouldHandleReopen:hasVisibleWindows:": { types: ["bool", ["id", "bool"]],
+                        implementation: () => { say("icon clicked"); return true; } },
+                } });
+                const app = $.NSApplication.sharedApplication;
+                const game = $.KansoTestGame.alloc.init;
+                app.delegate = game;
+                app.setActivationPolicy($.NSApplicationActivationPolicyRegular);
+                app.run;
+            }"#;
+
+        struct Game {
+            child: Child,
+            said: BufReader<ChildStdout>,
+            processes: Vec<RunningProcess>,
+        }
+
+        impl Drop for Game {
+            fn drop(&mut self) {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+            }
+        }
+
+        impl Game {
+            fn start(part: &str) -> Self {
+                let program = "/usr/bin/osascript";
+                let mut child = Command::new(program)
+                    .args(["-l", "JavaScript", "-e", GAME, part])
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let said = BufReader::new(child.stdout.take().unwrap());
+                let processes = vec![RunningProcess { pid: child.id(), executable: program.to_string() }];
+                let mut game = Self { child, said, processes };
+                assert_eq!(game.says(), "open");
+                game
+            }
+
+            fn says(&mut self) -> String {
+                let mut line = String::new();
+                self.said.read_line(&mut line).unwrap();
+                line.trim_end().to_string()
+            }
+        }
+
+        fn wait_for(what: impl Fn() -> bool) -> bool {
+            let start = Instant::now();
+            while !what() {
+                if start.elapsed() > Duration::from_secs(20) {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            true
+        }
+
+        #[test]
+        fn a_game_that_is_asked_closes_by_itself() {
+            let mut game = Game::start("polite");
+            assert!(wait_for(|| has_window(&game.processes)), "it is no app");
+            assert!(ProcessLister::new().processes().contains(&game.processes[0]));
+            assert_eq!(ask_to_close(&game.processes), Ok(true));
+            assert_eq!(game.says(), "asked to close");
+            assert!(wait_for(|| !has_window(&game.processes)), "it did not close");
+            assert!(game.child.wait().unwrap().success());
+            // Closed already: there is nothing to ask, and nothing to end
+            assert_eq!(ask_to_close(&game.processes), Ok(false));
+            assert_eq!(end(&game.processes), Ok(()));
+        }
+
+        #[test]
+        fn a_game_that_says_no_stays_open_until_it_is_ended() {
+            let mut game = Game::start("stubborn");
+            assert!(wait_for(|| has_window(&game.processes)), "it is no app");
+            assert_eq!(ask_to_close(&game.processes), Ok(true));
+            assert_eq!(game.says(), "asked to close");
+            assert!(has_window(&game.processes));
+
+            // The main thread of a test program never gets to what is left to it: the game does not
+            // come forward, and Kanso does not wait for ever
+            let start = Instant::now();
+            assert!(bring_forward(&game.processes).is_err());
+            assert!(start.elapsed() < Duration::from_secs(10));
+
+            // Another program that got the same number is left alone
+            let other = [RunningProcess {
+                pid: game.child.id(),
+                executable: "/Applications/Other.app/Contents/MacOS/Other".to_string(),
+            }];
+            assert_eq!(end(&other), Ok(()));
+            assert!(has_window(&game.processes));
+
+            // Gone when the call is over, also while nobody has waited for it
+            assert_eq!(end(&game.processes), Ok(()));
+            assert_eq!(program_of(game.child.id()), None);
+            assert!(!has_window(&game.processes));
+            assert_eq!(game.child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        }
+
+        #[test]
+        fn a_game_that_goes_on_is_never_taken_for_closed_while_other_apps_end() {
+            let game = Game::start("stubborn");
+            assert!(wait_for(|| has_window(&game.processes)), "it is no app");
+            let is_over = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                let looks = [(); 2].map(|_| {
+                    scope.spawn(|| {
+                        while !is_over.load(Ordering::Relaxed) {
+                            if !has_window(&game.processes) {
+                                return false;
+                            }
+                        }
+                        true
+                    })
+                });
+                for _ in 0..4 {
+                    let other = Game::start("polite");
+                    assert_eq!(ask_to_close(&other.processes), Ok(true));
+                    assert!(wait_for(|| !has_window(&other.processes)));
+                }
+                is_over.store(true, Ordering::Relaxed);
+                assert!(looks.into_iter().all(|look| look.join().unwrap()));
+            });
+        }
+
+        #[test]
+        fn a_game_hears_what_the_dock_says_when_its_icon_is_clicked() {
+            let mut game = Game::start("polite");
+            assert!(wait_for(|| has_window(&game.processes)), "it is no app");
+            macos::say_icon_clicked(game.child.id() as i32);
+            assert_eq!(game.says(), "icon clicked");
+        }
+
+        #[test]
+        fn a_program_that_is_no_app_has_no_window_and_can_still_be_ended() {
+            let mut child = Command::new("/bin/sleep").arg("600").spawn().unwrap();
+            let process = [RunningProcess { pid: child.id(), executable: "/bin/sleep".to_string() }];
+            assert!(!has_window(&process));
+            assert_eq!(ask_to_close(&process), Ok(false));
+            assert!(bring_forward(&process).is_err());
+            assert_eq!(end(&process), Ok(()));
+            assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        }
+
+        #[test]
+        fn kanso_never_ends_itself() {
+            let itself = [RunningProcess {
+                pid: std::process::id(),
+                executable: program_of(std::process::id()).unwrap(),
+            }];
+            assert_eq!(end(&itself), Ok(()));
+        }
     }
 
     #[cfg(windows)]

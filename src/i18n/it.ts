@@ -69,7 +69,7 @@ export const it = {
   "emulators.folders": "Cartelle dei giochi",
   "emulators.fromEmulator": "dalle impostazioni dell'emulatore",
   "emulators.launchError": "Impossibile avviare {name}.",
-  "emulators.launchPreview": "Avvio disponibile nell'app Windows ({name}).",
+  "emulators.launchPreview": "Avvio disponibile nell'app desktop ({name}).",
   "detail.emulator": "Emulatore",
   "detail.gameFile": "File del gioco",
   "settings.emulators": "Emulatori",
@@ -87,7 +87,7 @@ export const it = {
   "settings.emulatorRemove": "Rimuovi {name}",
   "settings.emulatorNoFolders": "Nessuna cartella aggiunta.",
   "settings.emulatorsNone": "Nessun emulatore trovato o aggiunto.",
-  "settings.emulatorsDesktopOnly": "L'aggiunta di emulatori è disponibile nell'app Windows.",
+  "settings.emulatorsDesktopOnly": "L'aggiunta di emulatori è disponibile nell'app desktop.",
   "settings.emulatorsRescan": "Le modifiche si applicano al salvataggio.",
 
   "filters.remove": "Rimuovi filtro: {label}",
@@ -204,10 +204,10 @@ export const it = {
   "banner.dismiss": "Nascondi avviso",
 
   "app.previewNotice":
-    "Anteprima nel browser: i dati mostrati sono di esempio. Nell'app Windows Kanso rileva i giochi realmente installati.",
+    "Anteprima nel browser: i dati mostrati sono di esempio. Nell'app desktop Kanso rileva i giochi realmente installati.",
   "app.scanError": "Errore imprevisto durante la scansione dei giochi.",
   "app.launchError": "Impossibile avviare {title}.",
-  "app.launchPreview": "L'avvio dei giochi è disponibile solo nell'app Windows.",
+  "app.launchPreview": "L'avvio dei giochi è disponibile solo nell'app desktop.",
   "app.favError": "Impossibile aggiornare i preferiti. Riprova.",
   "app.hideError": "Impossibile aggiornare la visibilità del gioco. Riprova.",
 
@@ -245,7 +245,7 @@ export const it = {
   "theme.deleteNamed": "Elimina il tema {name}",
   "theme.error": "Operazione sul tema non riuscita.",
   "theme.previewOnly":
-    "Importazione ed esportazione su file sono disponibili nell'app Windows.",
+    "Importazione ed esportazione su file sono disponibili nell'app desktop.",
   "theme.editorTitle": "Personalizza tema",
   "theme.editorHint": "Le modifiche si vedono subito nell'app dietro questa finestra.",
   "theme.name": "Nome",
@@ -324,7 +324,7 @@ export const it = {
   "plugins.revealAll": "Scopri tutte",
   "a11y.reduceMotion": "Riduci le animazioni",
   "a11y.reduceMotionHelp":
-    "Niente transizioni né zoom delle copertine. Segue già l'impostazione di Windows.",
+    "Niente transizioni né zoom delle copertine. Segue già l'impostazione di sistema.",
   "a11y.scrollbars": "Barre di scorrimento sempre visibili",
   "a11y.scrollbarsHelp": "Invece che solo al passaggio del mouse.",
   "a11y.strongFocus": "Evidenzia la selezione da tastiera",
@@ -407,7 +407,10 @@ export const it = {
   "ambience.at": "{what} a {place}",
   "detail.uninstallInClient": "Apre {client} per disinstallare il gioco",
   "detail.uninstallInWindows": "Apre le app installate nelle Impostazioni di Windows, da dove puoi disinstallare il gioco",
+  "detail.uninstallGogOnMac": "Apre GOG Galaxy o, se non c'è, mostra il gioco nel Finder: spostalo nel Cestino",
   "app.uninstallOpened": "Aperto {client}: disinstalla il gioco da lì. La libreria si aggiorna alla prossima scansione.",
+  "app.uninstallGogOnMac":
+    "Disinstalla il gioco da GOG Galaxy; se si è aperto il Finder, sposta il gioco nel Cestino. La libreria si aggiorna alla prossima scansione.",
   "detail.uninstall": "Disinstalla",
   "detail.uninstallHelp": "Chiede a {client} di disinstallare il gioco: la conferma la dai lì",
   "app.uninstallSent": "Richiesta inviata a {client}: conferma lì. La libreria si aggiorna alla prossima scansione.",
@@ -487,7 +490,7 @@ export const it = {
   "plugins.removeNamed": "Rimuovi {name}",
   "plugins.byAuthor": "v{version} · {author}",
   "plugins.installHint": "Seleziona il file plugin.json del plugin (guida in docs/PLUGINS.md).",
-  "plugins.desktopOnly": "L'installazione di plugin è disponibile nell'app Windows.",
+  "plugins.desktopOnly": "L'installazione di plugin è disponibile nell'app desktop.",
   "plugins.confirmTitle": "Installare «{name}»?",
   "plugins.confirmHosts": "Potrà contattare solo questi siti:",
   "plugins.confirmNoHosts": "Non può usare la rete.",
@@ -535,7 +538,7 @@ export const it = {
   "detail.installManually": "Non installato: installalo dal client di {client}",
   "detail.installLocal": "Non più presente nella sua cartella",
   "app.installError": "Impossibile avviare l'installazione di «{title}».",
-  "app.installPreview": "L'installazione è disponibile nell'app Windows.",
+  "app.installPreview": "L'installazione è disponibile nell'app desktop.",
 
   "sidebar.installedOnly": "Solo installati",
   "sidebar.installedOnlyHint": "Mostra solo i giochi installati in raccolte, generi e tag",
@@ -764,7 +767,7 @@ export const it = {
   "update.installing": "Avvio del programma di installazione…",
   "update.restartingHint": "Kanso si chiuderà e si riaprirà automaticamente con la nuova versione.",
   "update.verifiedNote": "Scaricato dalle release ufficiali e verificato tramite SHA-256.",
-  "update.previewOnly": "L'installazione dell'aggiornamento è disponibile solo nell'app Windows.",
+  "update.previewOnly": "L'installazione dell'aggiornamento è disponibile solo nell'app desktop.",
   "update.failed": "Impossibile completare l'aggiornamento.",
   "settings.updatesTitle": "Aggiornamenti",
   "settings.updatesAuto": "Controlla automaticamente gli aggiornamenti",

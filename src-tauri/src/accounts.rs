@@ -13,12 +13,16 @@
 //!   Kanso reads what the page was handed ([`kanso_core::signin`] says exactly what).
 //!
 //! What stays on the PC afterwards, and nowhere else: for Epic, GOG, Xbox and Ubisoft a session
-//! token in `accounts.json`, encrypted by Windows for the current user; for EA and Battle.net
+//! token in `accounts.json`, encrypted for the current user (by Windows, or with a key in the
+//! keychain of a Mac: see [`kanso_core::secrets`]); for EA and Battle.net
 //! the cookies of the store's site, in the browser profile of that store's window. Each is
 //! sent only to the store it came from, to renew the session and to read the list of games.
 //! Signing out deletes it.
 //!
 //! The interface never handles a token: it asks for a sign-in and is told who is signed in.
+//!
+//! Only the stores with a client on this system are offered and read ([`offered_on`]): the games of
+//! the others could not be installed. What an account of theirs left here is not touched.
 
 use crate::browser_signin::{Listener, Wait};
 use crate::signin_window::{self, Outcome};
@@ -33,6 +37,7 @@ use kanso_core::epic_account::{self, EpicApi};
 use kanso_core::gog_account::{self, GogApi};
 use kanso_core::models::{now_timestamp_ms, DetectedGame};
 use kanso_core::owned::{merge_owned_games, OwnedGame};
+use kanso_core::platform::{has_scanner, Os};
 use kanso_core::signin::SignInFlow;
 use kanso_core::ubisoft_account::{UbisoftApi, UbisoftFlow, UbisoftLibrary, UbisoftSession};
 use kanso_core::xbox_account::{self, Callback, SignInAttempt, XboxApi};
@@ -90,6 +95,11 @@ const STORES: &[Store] = &[
     Store { platform: XBOX, slug: "xbox", name: "Xbox", method: Method::Browser },
 ];
 
+/// The stores whose accounts are of use on `os`.
+fn offered_on(os: Os) -> impl Iterator<Item = &'static Store> {
+    STORES.iter().filter(move |store| has_scanner(os, store.platform))
+}
+
 /// What the interface shows about a store's account.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,7 +113,8 @@ pub(crate) struct StoreAccountInfo {
     needs_sign_in: bool,
     /// What the last reading of the account's library found, in words for the user: how
     /// many games, how many of them through a subscription, how many left out and why.
-    /// `None` until the library has been read in this run of Kanso.
+    /// `None` until the library has been read in this run of Kanso. Or why it cannot be read: the
+    /// key to the session is not at hand.
     library: Option<String>,
 }
 
@@ -129,8 +140,12 @@ fn info_of_from(summaries: &[AccountSummary], store: &Store) -> StoreAccountInfo
         method: store.method,
         connected: summary.is_some(),
         needs_sign_in: summary.is_some_and(|summary| summary.needs_sign_in),
-        library: summary
-            .and_then(|_| library_notes().as_ref()?.get(store.platform).map(LibraryNote::format)),
+        library: summary.and_then(|summary| {
+            if summary.is_locked {
+                return Some(T::KeychainLocked.s().to_string());
+            }
+            library_notes().as_ref()?.get(store.platform).map(LibraryNote::format)
+        }),
         display_name: summary.map(|summary| summary.display_name.clone()).filter(|name| !name.is_empty()),
     }
 }
@@ -262,8 +277,7 @@ fn note_ubisoft_library(store: &Store, library: &UbisoftLibrary, from_this_pc: u
 }
 
 fn supported(platform: &str, method: Method) -> Result<&'static Store, String> {
-    STORES
-        .iter()
+    offered_on(Os::HERE)
         .find(|store| store.platform == platform && store.method == method)
         .ok_or_else(|| T::StoreNotSupported.s().to_string())
 }
@@ -344,11 +358,16 @@ fn read_recently(store: &Store) -> bool {
         .is_some_and(|at| at.elapsed() < WINDOW_SYNC_INTERVAL)
 }
 
+/// Away from the main thread: a Mac may first ask the user to unlock the keychain.
 #[tauri::command]
-pub(crate) fn list_store_accounts(app: AppHandle) -> Result<Vec<StoreAccountInfo>, String> {
+pub(crate) async fn list_store_accounts(app: AppHandle) -> Result<Vec<StoreAccountInfo>, String> {
     let accounts = account_store(&app)?;
-    let summaries = accounts.summaries();
-    Ok(STORES.iter().map(|store| info_of_from(&summaries, store)).collect())
+    tauri::async_runtime::spawn_blocking(move || {
+        let summaries = accounts.summaries();
+        offered_on(Os::HERE).map(|store| info_of_from(&summaries, store)).collect()
+    })
+    .await
+    .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))
 }
 
 /// Opens the store's own sign-in page in the browser. The address is built here, never taken
@@ -376,30 +395,32 @@ pub(crate) async fn store_sign_in(
     let accounts = account_store(&app)?;
     let code = authorization_code_in(&pasted).ok_or_else(|| T::SignInCodeMissing.s().to_string())?;
 
-    // Who signed in, and the token that keeps the session
-    let signed_in = tauri::async_runtime::spawn_blocking(move || match store.platform {
-        EPIC => EpicApi::new().exchange_code(&code).map(|session| {
-            (session.account_id.clone(), session.display_name.clone(), session.refresh_token.clone())
-        }),
-        _ => {
-            let api = GogApi::new();
-            let session = api.exchange_code(&code)?;
-            // The name is a courtesy: a sign-in does not fail for want of it
-            let name = api.username(&session).unwrap_or_default();
-            Ok((name.clone(), name, session.refresh_token.clone()))
-        }
+    let info = tauri::async_runtime::spawn_blocking(move || {
+        // Who signed in, and the token that keeps the session
+        let signed_in = match store.platform {
+            EPIC => EpicApi::new().exchange_code(&code).map(|session| {
+                (session.account_id.clone(), session.display_name.clone(), session.refresh_token.clone())
+            }),
+            _ => {
+                let api = GogApi::new();
+                api.exchange_code(&code).map(|session| {
+                    // The name is a courtesy: a sign-in does not fail for want of it
+                    let name = api.username(&session).unwrap_or_default();
+                    (name.clone(), name, session.refresh_token.clone())
+                })
+            }
+        };
+        let (account_id, display_name, refresh_token) = signed_in.map_err(code_failure)?;
+        accounts.save(
+            store.platform,
+            &StoreAccount { account_id, display_name, refresh_token, connected_at: now_timestamp_ms() },
+        )?;
+        Ok::<_, String>(info_of(&accounts, store))
     })
     .await
-    .map_err(|e| format!("{}: {e}", T::SignInFailed.s()))?
-    .map_err(code_failure)?;
-
-    let (account_id, display_name, refresh_token) = signed_in;
-    accounts.save(
-        store.platform,
-        &StoreAccount { account_id, display_name, refresh_token, connected_at: now_timestamp_ms() },
-    )?;
+    .map_err(|e| format!("{}: {e}", T::SignInFailed.s()))??;
     let _ = app.emit(ACCOUNTS_CHANGED_EVENT, ());
-    Ok(info_of(&accounts, store))
+    Ok(info)
 }
 
 /// Set while a sign-in in the browser waits for the user: one at a time.
@@ -510,8 +531,8 @@ fn sign_in_with_window(app: &AppHandle, db: &SharedDb, store: &'static Store) ->
 
     let outcome = signin_window::run(app, &data_dir, store.slug, &title, flow_of(store, true), true);
     // Nobody signed in: whatever the store's pages left in the window's profile goes
-    if !matches!(outcome, Outcome::Captured(_) | Outcome::Busy) && accounts.load(store.platform).is_none() {
-        signin_window::remove_profile(&data_dir, store.slug);
+    if !matches!(outcome, Outcome::Captured(_) | Outcome::Busy) && accounts.session(store.platform) == Ok(None) {
+        signin_window::remove_profile(app, &data_dir, store.slug);
     }
     let handed_over = match outcome {
         Outcome::Captured(handed_over) => handed_over,
@@ -520,6 +541,7 @@ fn sign_in_with_window(app: &AppHandle, db: &SharedDb, store: &'static Store) ->
         }
         Outcome::Busy => return Err(T::SignInWindowBusy.s().to_string()),
         Outcome::TimedOut(pages) => return Err(format!("{} [{pages}]", T::SignInTimedOut.s())),
+        Outcome::Unreachable => return Err(store_failure(&StoreError::Unreachable)),
         Outcome::SignInNeeded => return Err(T::SignInFailed.s().to_string()),
         Outcome::Failed(why) => return Err(format!("{}: {why}", T::SignInFailed.s())),
     };
@@ -529,7 +551,7 @@ fn sign_in_with_window(app: &AppHandle, db: &SharedDb, store: &'static Store) ->
         UBISOFT => {
             // The window's profile, with the cookies of Ubisoft's page, is not needed after
             // capture regardless of whether parsing succeeds or fails.
-            signin_window::remove_profile(&data_dir, store.slug);
+            signin_window::remove_profile(app, &data_dir, store.slug);
             let session = UbisoftSession::from_kept(&handed_over)
                 .ok_or_else(|| format!("{}: no session", T::SignInFailed.s()))?;
             let games = ubisoft_api().library(&session).map(|library| ubisoft_games(app, db, store, library));
@@ -542,8 +564,8 @@ fn sign_in_with_window(app: &AppHandle, db: &SharedDb, store: &'static Store) ->
             let player = match api.player(&handed_over) {
                 Ok(player) => player,
                 Err(error @ (StoreError::Refused(_) | StoreError::Unreachable)) => {
-                    if accounts.load(store.platform).is_none() {
-                        signin_window::remove_profile(&data_dir, store.slug);
+                    if accounts.session(store.platform) == Ok(None) {
+                        signin_window::remove_profile(app, &data_dir, store.slug);
                     }
                     return Err(store_failure(&error));
                 }
@@ -594,7 +616,7 @@ pub(crate) fn store_sign_out(app: AppHandle, platform: String) -> Result<(), Str
     match store.method {
         Method::Window => {
             signin_window::close(&app, store.slug);
-            signin_window::remove_profile(&data_dir, store.slug);
+            signin_window::remove_profile(&app, &data_dir, store.slug);
             window_syncs().get_or_insert_with(HashMap::new).remove(store.slug);
         }
         Method::Browser => cancel_store_sign_in_browser(),
@@ -606,20 +628,35 @@ pub(crate) fn store_sign_out(app: AppHandle, platform: String) -> Result<(), Str
 }
 
 /// At startup: deletes the browser profiles of sign-in windows nobody is signed in through
-/// (a sign-out whose folder was still in use, a sign-in window closed halfway).
+/// (a sign-out whose folder was still in use, a sign-in window closed halfway). On a thread of its
+/// own: a Mac may first ask the user to unlock the keychain.
 pub(crate) fn remove_unused_window_profiles(app: &AppHandle) {
     let Ok(data_dir) = resolve_app_data_dir(app) else {
         return;
     };
-    let accounts = AccountStore::new(&data_dir);
-    let in_use: Vec<String> = STORES
-        .iter()
-        // Ubisoft's session lives in `accounts.json`: its window keeps nothing
-        .filter(|store| store.method == Method::Window && store.platform != UBISOFT)
-        .filter(|store| accounts.load(store.platform).is_some())
-        .map(|store| store.slug.to_string())
-        .collect();
-    signin_window::remove_orphan_profiles(&data_dir, &in_use);
+    let app = app.clone();
+    let spawned = std::thread::Builder::new().name("kanso-signin-profiles".to_string()).spawn(move || {
+        if let Some(in_use) = window_profiles_in_use(&AccountStore::new(&data_dir)) {
+            signin_window::remove_orphan_profiles(&app, &data_dir, &in_use);
+        }
+    });
+    if let Err(err) = spawned {
+        eprintln!("Kanso: the unused sign-in profiles stay: {err}");
+    }
+}
+
+/// The browser profiles that hold somebody's session. `None` when it cannot be told, because the
+/// key to the accounts is not at hand: a profile deleted then would sign its owner out.
+fn window_profiles_in_use(accounts: &AccountStore) -> Option<Vec<String>> {
+    // Ubisoft's session lives in `accounts.json`: its window keeps nothing
+    let stores = || STORES.iter().filter(|store| store.method == Method::Window && store.platform != UBISOFT);
+    // The user may take a while to unlock the keychain, and sign in somewhere meanwhile: who is
+    // signed in is read once the key is there
+    if stores().any(|store| accounts.session(store.platform).is_err()) {
+        return None;
+    }
+    let in_use = stores().filter(|store| accounts.session(store.platform) != Ok(None));
+    Some(in_use.map(|store| store.slug.to_string()).collect())
 }
 
 fn add_to_library(db: &SharedDb, games: Vec<OwnedGame>, on_added: &dyn Fn(&[DetectedGame])) {
@@ -639,7 +676,7 @@ pub(crate) fn sync_store_accounts(app: &AppHandle, db: &SharedDb, on_added: &dyn
     };
     let accounts = AccountStore::new(&data_dir);
     let notes_before = library_notes().clone();
-    for store in STORES {
+    for store in offered_on(Os::HERE) {
         let Some(account) = accounts.load(store.platform) else {
             continue;
         };
@@ -849,6 +886,7 @@ fn sync_window_account(
         Outcome::SignInNeeded => return Err(StoreError::Refused("the store asks to sign in again".into())),
         // The user is signing in right now, or closed the app
         Outcome::Busy | Outcome::Cancelled => return Ok(()),
+        Outcome::Unreachable => return Err(StoreError::Unreachable),
         Outcome::TimedOut(pages) => return Err(StoreError::Unexpected(format!("no answer in time [{pages}]"))),
         Outcome::Failed(why) => return Err(StoreError::Unexpected(why)),
     };
@@ -892,7 +930,7 @@ pub(crate) fn run_self_test_if_asked(app: &AppHandle, db: &SharedDb) {
                 .count()
         };
         std::thread::sleep(Duration::from_secs(2));
-        let stores = || STORES.iter().filter(|store| store.method == Method::Window);
+        let stores = || offered_on(Os::HERE).filter(|store| store.method == Method::Window);
         for store in stores() {
             let outcome = sign_in_with_window(&app, &db, store);
             let profile = signin_window::profile_dir(&data_dir, store.slug);
@@ -911,4 +949,62 @@ pub(crate) fn run_self_test_if_asked(app: &AppHandle, db: &SharedDb) {
         eprintln!("selftest done");
         app.exit(0);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kanso_core::config::SCANNABLE_PLATFORMS;
+
+    fn offered(os: Os) -> Vec<&'static str> {
+        offered_on(os).map(|store| store.platform).collect()
+    }
+
+    #[test]
+    fn windows_offers_the_accounts_of_every_store() {
+        assert_eq!(offered(Os::Windows), ["epic", "gog", "ubisoft", "ea", "Battle.net", "xbox"]);
+        assert_eq!(offered(Os::Other), offered(Os::Windows));
+    }
+
+    #[test]
+    fn a_mac_offers_the_accounts_of_the_stores_it_has_a_client_for() {
+        assert_eq!(offered(Os::MacOs), ["epic", "gog", "ea", "Battle.net"]);
+    }
+
+    /// What is offered is decided by the scanner of the same name: one spelt otherwise would
+    /// always be offered.
+    #[test]
+    fn every_store_with_accounts_is_a_scanner_too() {
+        for store in STORES {
+            assert!(SCANNABLE_PLATFORMS.contains(&store.platform), "{}", store.platform);
+        }
+    }
+
+    #[test]
+    fn a_session_whose_key_is_not_at_hand_is_connected_and_says_why_it_waits() {
+        let store = STORES.iter().find(|store| store.platform == EA).unwrap();
+        let summary = |is_locked, needs_sign_in| AccountSummary {
+            platform: EA.to_string(),
+            display_name: "Player One".to_string(),
+            connected_at: 1,
+            needs_sign_in,
+            is_locked,
+        };
+        let locked = info_of_from(&[summary(true, false)], store);
+        assert!(locked.connected && !locked.needs_sign_in);
+        assert!(T::KeychainLocked.all_on(Os::HERE).contains(&locked.library.unwrap().as_str()));
+
+        let refused = info_of_from(&[summary(false, true)], store);
+        assert!(refused.connected && refused.needs_sign_in && refused.library.is_none());
+    }
+
+    /// Nobody is signed in, so that no key is needed: the tests of this program would ask the
+    /// keychain of whoever runs them.
+    #[test]
+    fn with_nobody_signed_in_no_profile_is_in_use() {
+        let dir = std::env::temp_dir().join(format!("kanso-no-accounts-{}", std::process::id()));
+        let accounts = AccountStore::new(&dir);
+        assert_eq!(window_profiles_in_use(&accounts), Some(Vec::new()));
+        assert!(accounts.summaries().is_empty());
+    }
 }

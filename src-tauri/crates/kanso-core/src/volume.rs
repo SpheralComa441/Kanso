@@ -1,25 +1,30 @@
 //! The volume of the PC, the one Windows shows in its own tray, for the menu of Big Picture.
 //!
 //! It is that of the output in use now, which can change under Kanso's feet (a headset plugged
-//! in, a TV switched off): every call asks Windows which one it is.
+//! in, a TV switched off): every call asks the system which one it is.
 
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Volume {
-    /// From 0 to 100, as Windows writes it.
+    /// From 0 to 100, as the system writes it.
     pub percent: u8,
     pub muted: bool,
 }
 
-/// The volume now, or `None` where there is nothing to hear from.
+/// The volume now, or `None` where there is nothing to hear from, or nothing to set: a TV on the
+/// HDMI port of a Mac keeps its volume to itself.
 pub fn volume() -> Option<Volume> {
     #[cfg(windows)]
     {
         windows::volume().ok()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::volume().ok()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         None
     }
@@ -31,23 +36,151 @@ pub fn set_volume(wanted: Volume) -> Result<Volume, String> {
     {
         windows::set_volume(wanted)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::set_volume(wanted)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = wanted;
         Err("not available on this system".to_string())
     }
 }
 
-/// From the scale of Windows, 0 to 1, to the one people read.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// From the scale of the system, 0 to 1, to the one people read.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn to_percent(level: f32) -> u8 {
     // A number that is none becomes 0
     (level.clamp(0.0, 1.0) * 100.0).round() as u8
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn to_level(percent: u8) -> f32 {
     f32::from(percent.min(100)) / 100.0
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::{to_level, to_percent, Volume};
+    use std::ffi::c_void;
+    use std::mem::size_of;
+    use std::ptr::null;
+
+    /// Names in CoreAudio are four letters read as one number.
+    const fn code(letters: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*letters)
+    }
+
+    type ObjectId = u32;
+    /// The object everything else is asked of.
+    const SYSTEM: ObjectId = 1;
+
+    #[repr(C)]
+    struct Address {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+
+    /// The output in use now.
+    const DEFAULT_OUTPUT: Address = Address { selector: code(b"dOut"), scope: code(b"glob"), element: 0 };
+    /// The one volume of an output however many channels it has, which the keys of the Mac move
+    /// (`kAudioHardwareServiceDeviceProperty_VirtualMainVolume`).
+    const VOLUME: Address = Address { selector: code(b"vmvc"), scope: code(b"outp"), element: 0 };
+    const MUTE: Address = Address { selector: code(b"mute"), scope: code(b"outp"), element: 0 };
+
+    #[link(name = "CoreAudio", kind = "framework")]
+    extern "C" {
+        fn AudioObjectHasProperty(object: ObjectId, address: *const Address) -> u8;
+        fn AudioObjectIsPropertySettable(object: ObjectId, address: *const Address, settable: *mut u8) -> i32;
+        fn AudioObjectGetPropertyData(
+            object: ObjectId,
+            address: *const Address,
+            qualifier_size: u32,
+            qualifier: *const c_void,
+            size: *mut u32,
+            data: *mut c_void,
+        ) -> i32;
+        fn AudioObjectSetPropertyData(
+            object: ObjectId,
+            address: *const Address,
+            qualifier_size: u32,
+            qualifier: *const c_void,
+            size: u32,
+            data: *const c_void,
+        ) -> i32;
+    }
+
+    fn done(status: i32) -> Result<(), String> {
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(format!("CoreAudio answered {status}"))
+        }
+    }
+
+    /// `T` is the plain number the property is made of: `u32`, or `f32` for a volume.
+    fn get<T: Copy + Default>(object: ObjectId, address: &Address) -> Result<T, String> {
+        let mut value = T::default();
+        let mut size = size_of::<T>() as u32;
+        // SAFETY: `value` is as large as `size` says and lives for the whole call.
+        done(unsafe {
+            AudioObjectGetPropertyData(object, address, 0, null(), &mut size, (&mut value as *mut T).cast())
+        })?;
+        Ok(value)
+    }
+
+    fn set<T: Copy>(object: ObjectId, address: &Address, value: T) -> Result<(), String> {
+        // SAFETY: as in `get`; the value is only read.
+        done(unsafe {
+            AudioObjectSetPropertyData(object, address, 0, null(), size_of::<T>() as u32, (&value as *const T).cast())
+        })
+    }
+
+    fn can_set(object: ObjectId, address: &Address) -> bool {
+        let mut settable = 0;
+        // SAFETY: `settable` is valid for writing for the whole call.
+        unsafe {
+            AudioObjectHasProperty(object, address) != 0
+                && AudioObjectIsPropertySettable(object, address, &mut settable) == 0
+                && settable != 0
+        }
+    }
+
+    /// The output in use, when its volume is the Mac's to change.
+    fn output() -> Result<ObjectId, String> {
+        let output: ObjectId = get(SYSTEM, &DEFAULT_OUTPUT)?;
+        if can_set(output, &VOLUME) {
+            Ok(output)
+        } else {
+            Err("this output has no volume of its own".to_string())
+        }
+    }
+
+    fn read(output: ObjectId) -> Result<Volume, String> {
+        Ok(Volume {
+            percent: to_percent(get(output, &VOLUME)?),
+            // Some outputs cannot be muted, and never are
+            muted: get::<u32>(output, &MUTE).is_ok_and(|muted| muted != 0),
+        })
+    }
+
+    pub(super) fn volume() -> Result<Volume, String> {
+        read(output()?)
+    }
+
+    pub(super) fn set_volume(wanted: Volume) -> Result<Volume, String> {
+        let output = output()?;
+        let now = read(output)?;
+        // Left alone when it is the same: what is between two whole numbers is not lost
+        if now.percent != wanted.percent {
+            set(output, &VOLUME, to_level(wanted.percent))?;
+        }
+        if now.muted != wanted.muted && can_set(output, &MUTE) {
+            set(output, &MUTE, u32::from(wanted.muted))?;
+        }
+        read(output)
+    }
 }
 
 #[cfg(windows)]
@@ -137,7 +270,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_scale_of_windows_and_the_one_people_read_agree() {
+    fn the_scale_of_the_system_and_the_one_people_read_agree() {
         for percent in 0..=100 {
             assert_eq!(to_percent(to_level(percent)), percent);
         }

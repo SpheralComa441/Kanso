@@ -4,12 +4,16 @@
 //! account and sends nothing about the user. It is read at most once a day, and again when
 //! the language of the interface changes; what it no longer lists leaves the library unless
 //! it is installed.
+//!
+//! On a Mac nothing here does anything: its games need the Xbox app of Windows. The setting and
+//! the games of the catalog can still get there, in a backup made on a PC, and are left alone.
 
 use crate::accounts::test_site;
 use crate::{load_config, resolve_app_data_dir, SharedDb, GAMES_REMOVED_EVENT, GAMES_UPDATED_EVENT};
 use kanso_core::gamepass::GamePassApi;
 use kanso_core::models::now_timestamp_ms;
 use kanso_core::owned::{remove_game_pass_catalog, sync_game_pass_catalog};
+use kanso_core::platform::{features, Os};
 use kanso_core::Lang;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -45,6 +49,20 @@ fn forget_stamp(app: &AppHandle) {
     }
 }
 
+/// Whether the catalog is read: the user asked for it, on a system its games run on.
+fn is_followed(os: Os, wanted: bool) -> bool {
+    wanted && features(os).game_pass
+}
+
+/// Takes out of the library what the catalog brought, once the user has switched it off.
+/// Returns the ids of the games removed.
+fn take_out(os: Os, db: &SharedDb, listed: bool) -> Vec<String> {
+    if listed || !features(os).game_pass {
+        return Vec::new();
+    }
+    remove_game_pass_catalog(db)
+}
+
 fn api() -> GamePassApi {
     // A debug build can be pointed at a stand-in on this PC
     test_site("gamepass").map_or_else(GamePassApi::new, |site| GamePassApi::with_services(&site, &site))
@@ -58,7 +76,7 @@ pub(crate) fn sync_catalog(
     config_lock: &Arc<Mutex<()>>,
     lang: Lang,
 ) {
-    if !load_config(app).game_pass_catalog {
+    if !is_followed(Os::HERE, load_config(app).game_pass_catalog) {
         return;
     }
     let now = now_timestamp_ms();
@@ -103,13 +121,45 @@ pub(crate) fn apply_setting(
     let removed = {
         let _cfg_guard = config_lock.lock().unwrap_or_else(|p| p.into_inner());
         forget_stamp(app);
-        if !listed {
-            remove_game_pass_catalog(db)
-        } else {
-            Vec::new()
-        }
+        take_out(Os::HERE, db, listed)
     };
     if !removed.is_empty() {
         let _ = app.emit(GAMES_REMOVED_EVENT, &removed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kanso_core::gamepass::XBOX_APP_PAGE_PREFIX;
+    use kanso_core::{DetectedGame, GamePlatform, LibraryDb};
+
+    #[test]
+    fn a_mac_neither_reads_the_catalog_nor_takes_out_what_a_pc_brought() {
+        assert!(is_followed(Os::Windows, true));
+        assert!(!is_followed(Os::Windows, false));
+        assert!(!is_followed(Os::MacOs, true));
+
+        let mut game = DetectedGame::new_detected(
+            "xbox:Studio.Game".into(),
+            "Game".into(),
+            "Game".into(),
+            GamePlatform::Xbox,
+            Some("9AAAAAAAAAAA".into()),
+            String::new(),
+            None,
+            Some(format!("{XBOX_APP_PAGE_PREFIX}9AAAAAAAAAAA")),
+        );
+        game.is_installed = false;
+        let mut library = LibraryDb::open_in_memory().unwrap();
+        library.upsert_games(&[game]).unwrap();
+        let db: SharedDb = Arc::new(Mutex::new(library));
+        let games = || db.lock().unwrap().load_games().unwrap().len();
+
+        assert!(take_out(Os::MacOs, &db, false).is_empty());
+        assert_eq!(games(), 1);
+        assert!(take_out(Os::Windows, &db, true).is_empty(), "switched on");
+        assert_eq!(take_out(Os::Windows, &db, false), ["xbox:Studio.Game"]);
+        assert_eq!(games(), 0);
     }
 }

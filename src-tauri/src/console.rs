@@ -3,6 +3,7 @@
 
 use crate::big_picture::{only_in_big_picture, Sign};
 use crate::AppState;
+use kanso_core::battery::{self, Battery};
 use kanso_core::network::{self, Network};
 use kanso_core::open_game;
 use kanso_core::playtime::{ProcessLister, RunningProcess};
@@ -24,6 +25,8 @@ const LOOK: Duration = Duration::from_millis(250);
 pub(crate) struct PcStatus {
     volume: Option<Volume>,
     network: Option<Network>,
+    /// Told on a Mac alone: elsewhere the interface asks the web view.
+    battery: Option<Battery>,
 }
 
 /// Runs what may take a moment away from the threads that answer the interface.
@@ -40,6 +43,7 @@ pub(crate) async fn pc_status() -> Result<PcStatus, String> {
     aside(|| PcStatus {
         volume: volume::volume(),
         network: network::network(),
+        battery: battery::battery(),
     })
     .await
 }

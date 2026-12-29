@@ -419,6 +419,28 @@ export type PcNetwork = "wired" | "wireless" | "other" | "offline";
 export interface PcStatus {
   volume: PcVolume | null;
   network: PcNetwork | null;
+  /** Said on a Mac only, whose webview does not tell. */
+  battery?: PcBattery | null;
+}
+
+/** The battery of a laptop, from 0 to 100. */
+export interface PcBattery {
+  percent: number;
+  charging: boolean;
+}
+
+/** What Kanso can do on this system. What is missing is not shown. */
+export interface PlatformFeatures {
+  os: "windows" | "macos" | "other";
+  /** The scanners that can find something here. */
+  scanners: string[];
+  dlss: boolean;
+  /** The Guide button of the controllers can be heard. */
+  guideButton: boolean;
+  /** The Game Pass catalog for PC. */
+  gamePass: boolean;
+  /** The two-letter region the user chose for this Mac; `null` where the webview says it. */
+  region: string | null;
 }
 
 export interface AppConfig {
@@ -486,8 +508,8 @@ export interface AppConfig {
   pluginBatchPauseMs?: number;
 }
 
-/** Which Windows installer package an update uses, matching how Kanso was installed. */
-export type InstallerKind = "nsis" | "msi";
+/** Which package an update uses, matching how Kanso was installed: `app` is the one for the Mac. */
+export type InstallerKind = "nsis" | "msi" | "app";
 
 /** Details of a newer stable Kanso release published on GitHub. */
 export interface AppUpdateInfo {
@@ -963,6 +985,8 @@ export interface EmulatorIdentity {
   extensions: string[];
   /** The arguments Kanso starts a game with. */
   args: string;
+  /** The program to keep: on a Mac, the one inside the app that was picked. */
+  exePath?: string;
 }
 
 /** One thing a cover can tell about its game under the pointer. */

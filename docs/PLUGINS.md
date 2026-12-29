@@ -80,9 +80,9 @@ of every plugin, for up to three such calls in a row; and, if it brings a librar
 libraries, what Kanso does after a scan and installing or removing any plugin.
 
 A plugin's process stays for its next call and ends about a minute after its last one; it
-ends at once when Kanso is quit, closes because of an error or is ended from the Task Manager,
-even in the middle of a call. Each plugin in use has its own: in the Task Manager, they are
-the Kanso processes beyond the first.
+ends at once when Kanso is quit, closes because of an error or is ended from the Task Manager
+(on a Mac, *Activity Monitor*), even in the middle of a call. Each plugin in use has its own: in
+the Task Manager, they are the Kanso processes beyond the first.
 
 ## Installing
 
@@ -90,10 +90,12 @@ the Kanso processes beyond the first.
   name, author, and the hosts it may contact, and installs it only after you confirm.
 - Or *Open folder* and drop the plugin's folder there (it then appears in the list, switched off).
 
-Installed plugins live in `%LOCALAPPDATA%\com.kanso.launcher\plugins\<id>\`. Only `plugin.json`
-and `main.js` are copied. A user plugin with the same `id` as an official one replaces it (remove
-it to get the official one back) — which is also how an official plugin can be updated without
-waiting for a new version of Kanso.
+Installed plugins live in `%LOCALAPPDATA%\com.kanso.launcher\plugins\<id>\`, on a Mac in
+`~/Library/Application Support/com.kanso.launcher/plugins/<id>/`. Only `plugin.json`
+and `main.js` are copied. A folder whose name begins with a dot, or `__MACOSX`, is not read as a
+plugin. A user plugin with the same `id` as an official one replaces it (remove it to get the
+official one back) — which is also how an official plugin can be updated without waiting for a new
+version of Kanso.
 
 While developing, install once, then edit the installed copy in place: a changed `main.js` or
 changed settings invalidate the plugin's cached answers automatically.
@@ -331,10 +333,10 @@ with the blocks above, and its `games`, each with *Open sheet* and, where it app
   one does not hold back the page or the other plugins. Nothing is drawn for a plugin until it
   has answered. While Home stays the page shown the plugins are asked again every quarter of
   an hour, and when the window comes back. This goes on while the window is minimized or
-  waits in the tray (for instance while a game runs), so that Home is up to date when the user
-  returns. An answer still within its `cacheHours` comes from the cache, so the plugin itself
-  runs, and contacts its hosts, at most once per `cacheHours` for as long as Kanso is left on
-  Home.
+  waits in the tray, or on a Mac is put away (for instance while a game runs), so that Home is up
+  to date when the user returns. An answer still within its `cacheHours` comes from the cache, so
+  the plugin itself runs, and contacts its hosts, at most once per `cacheHours` for as long as Kanso
+  is left on Home.
 - **Who decides.** The user switches the plugin on in *Settings → Plugins*, and from then on
   finds its part listed in *Settings → Home* next to Kanso's own, where it can be left out
   without switching the plugin off. The theme decides where on the page the parts of plugins

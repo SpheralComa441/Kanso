@@ -1,5 +1,6 @@
 use crate::cleaner::clean_game_title;
 use crate::models::{DetectedGame, GamePlatform, SourceScanOutput};
+use crate::platform::Os;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,8 +35,12 @@ pub struct RawUninstallEntry {
 }
 
 /// Reads Windows `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall`
-/// and scans installed Battle.net / Blizzard / Activision titles.
+/// and scans installed Battle.net / Blizzard / Activision titles. On a Mac, which has no
+/// registry, the list Battle.net's Agent keeps is read instead.
 pub fn scan_battlenet_installed() -> SourceScanOutput {
+    if Os::HERE.is_mac() {
+        return super::battlenet_products::scan_battlenet_products_of_this_mac();
+    }
     let entries = read_windows_uninstall_entries();
     scan_battlenet_from_entries(&entries)
 }
@@ -267,7 +272,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
         })
 }
 
-fn slugify_key(s: &str) -> String {
+pub(super) fn slugify_key(s: &str) -> String {
     let slug: String = s
         .chars()
         .map(|c| {
@@ -393,7 +398,7 @@ mod tests {
 
 /// The version of a Blizzard game, from the `.build.info` its client keeps in the game's
 /// folder: a table with columns separated by `|`, one of them named `Version!STRING:0`.
-fn version_in_build_info(info: &str) -> Option<String> {
+pub(super) fn version_in_build_info(info: &str) -> Option<String> {
     let mut lines = info.lines().filter(|line| !line.trim().is_empty());
     let column = lines.next()?.split('|').position(|name| name.trim().starts_with("Version!"))?;
     // The row of the build in use comes first

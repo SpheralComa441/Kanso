@@ -1,3 +1,4 @@
+use crate::platform::Os;
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -79,6 +80,13 @@ impl GamePlatform {
             GamePlatform::Emulator => "emulator",
             GamePlatform::Plugin => "plugin",
         }
+    }
+
+    /// Whether nothing on `os` can answer for this store's games. On a Mac: Ubisoft Connect and the
+    /// Xbox app do not exist there, and neither does the page of Windows' settings that
+    /// uninstalls an Xbox game.
+    fn has_no_client_on(&self, os: Os) -> bool {
+        os.is_mac() && matches!(self, GamePlatform::Ubisoft | GamePlatform::Xbox)
     }
 
     /// Inverse of [`Self::as_str`], used when reading the platform column back from the database.
@@ -311,6 +319,23 @@ pub struct DetectedGame {
     pub updated_at: u64,
 }
 
+/// A title often comes from the name of a file or an app, where the Mac writes an accent apart from
+/// its letter ("e" and then the accent). Whoever types the title, or sells the game, writes one letter.
+#[cfg(target_os = "macos")]
+fn composed(title: String) -> String {
+    if title.is_ascii() {
+        return title;
+    }
+    objc2::rc::autoreleasepool(|_| {
+        objc2_foundation::NSString::from_str(&title).precomposedStringWithCanonicalMapping().to_string()
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn composed(title: String) -> String {
+    title
+}
+
 impl DetectedGame {
     /// Constructs a freshly scanned game entry prior to metadata enrichment.
     #[allow(clippy::too_many_arguments)]
@@ -326,8 +351,8 @@ impl DetectedGame {
     ) -> Self {
         Self {
             id,
-            title,
-            clean_title,
+            title: composed(title),
+            clean_title: composed(clean_title),
             platform,
             platform_app_id,
             install_dir,
@@ -371,7 +396,12 @@ impl DetectedGame {
     /// one. Like the others, built from what is stored for the game, never from the
     /// interface. The client asks for confirmation itself: Kanso deletes nothing.
     pub fn uninstall_uri(&self) -> Option<String> {
-        if !self.is_installed {
+        self.uninstall_uri_on(Os::HERE)
+    }
+
+    /// [`Self::uninstall_uri`] on `os`: a client that was never made for it has no address there.
+    pub fn uninstall_uri_on(&self, os: Os) -> Option<String> {
+        if !self.is_installed || self.platform.has_no_client_on(os) {
             return None;
         }
         let app_id = self
@@ -404,6 +434,14 @@ impl DetectedGame {
     /// Address that asks the game's own client to install it, for the stores that have one.
     /// Built from what is stored for the game, never from the interface.
     pub fn install_uri(&self) -> Option<String> {
+        self.install_uri_on(Os::HERE)
+    }
+
+    /// [`Self::install_uri`] on `os`: a client that was never made for it has no address there.
+    pub fn install_uri_on(&self, os: Os) -> Option<String> {
+        if self.platform.has_no_client_on(os) {
+            return None;
+        }
         let app_id = self
             .platform_app_id
             .as_deref()
@@ -413,13 +451,7 @@ impl DetectedGame {
             GamePlatform::Steam => app_id
                 .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
                 .map(|id| format!("steam://install/{id}")),
-            // Same address as launching, with another action
-            GamePlatform::Epic => self
-                .launch_uri
-                .as_deref()
-                .and_then(|uri| uri.split('?').next())
-                .filter(|base| base.starts_with("com.epicgames.launcher://apps/"))
-                .map(|base| format!("{base}?action=install")),
+            GamePlatform::Epic => self.epic_address("install"),
             GamePlatform::Gog => app_id
                 .filter(|id| id.bytes().all(|b| b.is_ascii_digit()))
                 .map(|id| format!("goggalaxy://openGameView/{id}")),
@@ -452,6 +484,17 @@ impl DetectedGame {
             | GamePlatform::Standalone
             | GamePlatform::Emulator => None,
         }
+    }
+
+    /// The address that has Epic's launcher do `action` with this very game: the same as for
+    /// launching it, with another action.
+    pub fn epic_address(&self, action: &str) -> Option<String> {
+        self.launch_uri
+            .as_deref()
+            .filter(|_| self.platform == GamePlatform::Epic)
+            .and_then(|uri| uri.split('?').next())
+            .filter(|base| base.starts_with("com.epicgames.launcher://apps/"))
+            .map(|base| format!("{base}?action={action}"))
     }
 
     /// Appid of the game's Steam store page: its own for a Steam game, the matched one for a
@@ -576,6 +619,27 @@ pub fn is_absolute_local_path(raw: &str) -> bool {
     trimmed.starts_with('/')
 }
 
+/// Whether `raw` is a path as `os` writes them. [`is_absolute_local_path`] accepts those of every
+/// system, because a library travels between a PC and a Mac and keeps its paths as they are; this
+/// one tells which of them can lead somewhere here.
+pub fn is_native_local_path(os: Os, raw: &str) -> bool {
+    let is_unix = raw.trim().starts_with('/');
+    is_absolute_local_path(raw)
+        && match os {
+            Os::Windows => !is_unix,
+            Os::MacOs => is_unix,
+            Os::Other => true,
+        }
+}
+
+/// Whether `raw` is a path of the other system, that nothing on this one answers to: it came with a
+/// library brought from there.
+pub(crate) fn is_from_another_system(os: Os, raw: &str) -> bool {
+    is_absolute_local_path(raw)
+        && !is_native_local_path(os, raw)
+        && !std::path::Path::new(raw.trim()).exists()
+}
+
 /// A named per-game launch configuration (alternative executable, custom flags, env vars, working directory).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -591,17 +655,8 @@ pub struct LaunchProfile {
 /// Environment variable names blocked from user launch profiles to prevent loader/interpreter hijacking
 /// or breaking system paths.
 const BLOCKED_PROFILE_ENV_KEYS: &[&str] = &[
-    "LD_PRELOAD",
-    "LD_LIBRARY_PATH",
-    "LD_AUDIT",
-    "LD_DEBUG",
-    "LD_DYNAMIC_WEAK",
     "GLIBC_TUNABLES",
     "GCONV_PATH",
-    "DYLD_INSERT_LIBRARIES",
-    "DYLD_LIBRARY_PATH",
-    "DYLD_FRAMEWORK_PATH",
-    "DYLD_FALLBACK_LIBRARY_PATH",
     "PATH",
     "PATHEXT",
     "COMSPEC",
@@ -640,7 +695,14 @@ const BLOCKED_PROFILE_ENV_KEYS: &[&str] = &[
     "SYSTEMDRIVE",
     "TEMP",
     "TMP",
+    "TMPDIR",
+    "CFFIXED_USER_HOME",
+    "ZDOTDIR",
 ];
+
+/// The variables of the loaders of macOS and Linux and of launchd: there are many, and new ones
+/// come, so the whole families are blocked.
+const BLOCKED_PROFILE_ENV_PREFIXES: &[&str] = &["DYLD_", "LD_", "__XPC_"];
 
 /// Returns `true` if `key` is a valid, safe environment variable name allowed in launch profiles.
 pub fn is_allowed_profile_env_key(key: &str) -> bool {
@@ -658,9 +720,9 @@ pub fn is_allowed_profile_env_key(key: &str) -> bool {
     if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return false;
     }
-    !BLOCKED_PROFILE_ENV_KEYS
-        .iter()
-        .any(|blocked| blocked.eq_ignore_ascii_case(trimmed))
+    let upper = trimmed.to_ascii_uppercase();
+    !BLOCKED_PROFILE_ENV_KEYS.contains(&upper.as_str())
+        && !BLOCKED_PROFILE_ENV_PREFIXES.iter().any(|prefix| upper.starts_with(prefix))
 }
 
 fn sanitize_profile_path(raw: Option<&str>) -> Option<String> {
@@ -980,6 +1042,35 @@ pub struct SourceScanOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_cannot_set_what_changes_how_programs_are_loaded() {
+        for blocked in [
+            "DYLD_INSERT_LIBRARIES", "dyld_anything_new", "LD_PRELOAD", "Ld_Audit", "__XPC_DYLD_LIBRARY_PATH", "TMPDIR",
+            "CFFIXED_USER_HOME", "zdotdir", " PATH ",
+        ] {
+            assert!(!is_allowed_profile_env_key(blocked), "{blocked}");
+        }
+        for allowed in ["MTL_HUD_ENABLED", "SDL_VIDEODRIVER", "OLD_SAVES", "DXVK_HUD", "LDAP"] {
+            assert!(is_allowed_profile_env_key(allowed), "{allowed}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_native_only_to_the_system_that_writes_it_so() {
+        for (path, on_windows, on_a_mac) in [
+            (r"C:\Games\Hades.exe", true, false),
+            ("D:/Games", true, false),
+            ("/Applications/Hades.app", false, true),
+            (r"\\nas\games", false, false),
+            ("Hades.app", false, false),
+            ("", false, false),
+        ] {
+            assert_eq!(is_native_local_path(Os::Windows, path), on_windows, "{path}");
+            assert_eq!(is_native_local_path(Os::MacOs, path), on_a_mac, "{path}");
+        }
+        assert!(is_native_local_path(Os::Other, "/games") && is_native_local_path(Os::Other, r"C:\Games"));
+    }
 
     #[test]
     fn splits_quoted_and_escaped_launch_arguments_without_shell_expansion() {

@@ -10,7 +10,7 @@
 //! What the file holds for each account is its name and, for the stores that issue one, the
 //! token that renews the session (Epic, GOG) or the session tickets (Ubisoft). A token is
 //! never written as it is: it goes through [`crate::secrets`], so the file is useless to
-//! another Windows user or on another PC. EA and Battle.net issue nothing to keep: their
+//! another user or on another computer. EA and Battle.net issue nothing to keep: their
 //! session is the cookies of the store's site, which stay in the browser profile of that
 //! store's sign-in window, and the file only records that someone signed in
 //! ([`SESSION_IN_WINDOW_PROFILE`]).
@@ -18,7 +18,8 @@
 //! A token is sent to the store that issued it and to nothing else. Signing out removes the
 //! account from the file (and deletes the window's browser profile).
 
-use crate::secrets::{self, Scheme};
+use crate::i18n::T;
+use crate::secrets::{self, Scheme, SecretError};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -124,18 +125,38 @@ struct StoredAccount {
 }
 
 impl StoredAccount {
-    fn decode_account(self) -> Option<StoreAccount> {
+    /// `None` when the session cannot be used any more, an error when it cannot be read now.
+    fn decode_account(self, platform: &str) -> Result<Option<StoreAccount>, KeyUnavailable> {
         if self.token.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let protected = base64::engine::general_purpose::STANDARD.decode(&self.token).ok()?;
-        let token = secrets::unprotect(&protected, self.scheme).ok()?;
-        Some(StoreAccount {
+        let Ok(protected) = base64::engine::general_purpose::STANDARD.decode(&self.token) else {
+            return Ok(None);
+        };
+        let token = match secrets::unprotect(&protected, platform, self.scheme) {
+            Ok(token) => String::from_utf8(token).ok().filter(|token| !token.is_empty()),
+            Err(SecretError::KeyUnavailable(_)) => return Err(KeyUnavailable),
+            Err(SecretError::Failed(_)) => None,
+        };
+        Ok(token.map(|refresh_token| StoreAccount {
             account_id: self.account_id,
             display_name: self.display_name,
-            refresh_token: String::from_utf8(token).ok().filter(|token| !token.is_empty())?,
+            refresh_token,
             connected_at: self.connected_at,
-        })
+        }))
+    }
+}
+
+/// The system did not hand over the key the sessions are protected with (the keychain of a Mac is
+/// locked). Nobody was signed out: nothing about the account may be deleted for this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyUnavailable;
+
+/// The words for a token that was not protected, and so not saved.
+fn not_saved(error: SecretError) -> String {
+    match error {
+        SecretError::KeyUnavailable(why) => format!("{} ({why})", T::KeychainLocked.s()),
+        SecretError::Failed(why) => why,
     }
 }
 
@@ -157,6 +178,9 @@ pub struct AccountSummary {
     pub connected_at: u64,
     /// The store no longer accepts the saved session: the user has to sign in again.
     pub needs_sign_in: bool,
+    /// The session is saved but cannot be read now ([`KeyUnavailable`]): signing in again is not
+    /// what it needs.
+    pub is_locked: bool,
 }
 
 static ACCOUNT_STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -195,18 +219,24 @@ impl AccountStore {
         crate::models::write_bytes_atomic(&self.path, serialized.as_bytes()).map_err(save_error)
     }
 
-    /// The account signed in to `platform`, when there is one whose session can still be used
-    /// (it was saved by this Windows user and the store has not refused it).
+    /// The account signed in to `platform`, when there is one whose session can be used now (it
+    /// was saved by this user, the store has not refused it, and the key to it is at hand).
     pub fn load(&self, platform: &str) -> Option<StoreAccount> {
+        self.session(platform).ok().flatten()
+    }
+
+    /// Like [`Self::load`], telling "nobody is signed in" from "it cannot be told now": what is
+    /// about to delete what a sign-in left behind has to know which.
+    pub fn session(&self, platform: &str) -> Result<Option<StoreAccount>, KeyUnavailable> {
         let stored = {
             let _guard = lock_accounts_file();
-            self.read_unlocked().remove(platform)?
+            self.read_unlocked().remove(platform)
         };
-        stored.decode_account()
+        stored.map_or(Ok(None), |stored| stored.decode_account(platform))
     }
 
     pub fn save(&self, platform: &str, account: &StoreAccount) -> Result<(), String> {
-        let protected = secrets::protect(account.refresh_token.as_bytes())?;
+        let protected = secrets::protect(account.refresh_token.as_bytes(), platform).map_err(not_saved)?;
         let entry = StoredAccount {
             account_id: account.account_id.clone(),
             display_name: account.display_name.clone(),
@@ -228,7 +258,7 @@ impl AccountStore {
         expected_connected_at: u64,
         account: &StoreAccount,
     ) -> Result<bool, String> {
-        let protected = secrets::protect(account.refresh_token.as_bytes())?;
+        let protected = secrets::protect(account.refresh_token.as_bytes(), platform).map_err(not_saved)?;
         let entry = StoredAccount {
             account_id: account.account_id.clone(),
             display_name: account.display_name.clone(),
@@ -300,12 +330,13 @@ impl AccountStore {
             .map(|(platform, stored)| {
                 let display_name = stored.display_name.clone();
                 let connected_at = stored.connected_at;
-                let needs_sign_in = stored.decode_account().is_none();
+                let session = stored.decode_account(&platform);
                 AccountSummary {
                     platform,
                     display_name,
                     connected_at,
-                    needs_sign_in,
+                    needs_sign_in: session == Ok(None),
+                    is_locked: session.is_err(),
                 }
             })
             .collect()
@@ -315,6 +346,8 @@ impl AccountStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::Os;
+    use crate::secrets::testing::with_the_keychain_locked;
 
     fn account(token: &str) -> StoreAccount {
         StoreAccount {
@@ -374,6 +407,7 @@ mod tests {
                 display_name: "Player One".into(),
                 connected_at: 1_700_000_000_000,
                 needs_sign_in: false,
+                is_locked: false,
             }]
         );
 
@@ -413,13 +447,15 @@ mod tests {
         assert!(store.summaries().is_empty());
 
         // A token that is not base64, and one protected with a scheme this build does not use
-        let other = if secrets::SCHEME == Scheme::Dpapi { "plain" } else { "dpapi" };
+        let name = |scheme: Scheme| serde_json::to_value(scheme).unwrap().as_str().unwrap().to_string();
+        let other = [Scheme::Dpapi, Scheme::Plain].into_iter().find(|scheme| *scheme != secrets::SCHEME);
         fs::write(
             &path,
             format!(
                 r#"{{"epic":{{"accountId":"a","displayName":"A","token":"***","scheme":"{}","connectedAt":1}},
-                    "gog":{{"accountId":"b","displayName":"B","token":"dG9rZW4=","scheme":"{other}","connectedAt":2}}}}"#,
-                if secrets::SCHEME == Scheme::Dpapi { "dpapi" } else { "plain" },
+                    "gog":{{"accountId":"b","displayName":"B","token":"dG9rZW4=","scheme":"{}","connectedAt":2}}}}"#,
+                name(secrets::SCHEME),
+                name(other.unwrap()),
             ),
         )
         .unwrap();
@@ -427,9 +463,46 @@ mod tests {
         assert_eq!(store.load("gog"), None);
         assert!(store.summaries().iter().all(|summary| summary.needs_sign_in));
 
+        // A session that will never be read again is over, not locked
+        assert_eq!(store.session("gog"), Ok(None));
+        assert!(!store.summaries().iter().any(|summary| summary.is_locked));
+
         // Saving over a damaged file starts afresh
         fs::write(&path, "[]").unwrap();
         store.save("epic", &account("eg1~new")).unwrap();
         assert_eq!(store.load("epic").unwrap().refresh_token, "eg1~new");
+    }
+
+    #[test]
+    fn a_keychain_that_does_not_open_signs_nobody_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AccountStore::new(dir.path());
+        store.save("epic", &account("eg1~token")).unwrap();
+        store.save("ea", &account(SESSION_IN_WINDOW_PROFILE)).unwrap();
+        store.mark_session_refused("ea").unwrap();
+        let written = fs::read_to_string(dir.path().join(ACCOUNTS_FILE)).unwrap();
+
+        with_the_keychain_locked(|| {
+            assert_eq!(store.load("epic"), None);
+            assert_eq!(store.session("epic"), Err(KeyUnavailable));
+            let summaries = store.summaries();
+            let of = |platform: &str| summaries.iter().find(|summary| summary.platform == platform).unwrap();
+            assert!(of("epic").is_locked && !of("epic").needs_sign_in);
+            // What is known without the key is still told
+            assert!(!of("ea").is_locked && of("ea").needs_sign_in);
+            assert_eq!(store.session("ea"), Ok(None));
+            assert_eq!(store.session("gog"), Ok(None));
+
+            // A sign-in that cannot be kept says why, and leaves what is there alone
+            let refused = store.save("epic", &account("eg1~other")).unwrap_err();
+            assert!(T::KeychainLocked.all_on(Os::HERE).iter().any(|text| refused.starts_with(text)), "{refused}");
+            assert!(store.save_if_same_session("epic", 1_700_000_000_000, &account("eg1~other")).is_err());
+        });
+        assert_eq!(fs::read_to_string(dir.path().join(ACCOUNTS_FILE)).unwrap(), written);
+        assert_eq!(store.load("epic"), Some(account("eg1~token")));
+
+        // Signing out needs no key
+        with_the_keychain_locked(|| store.remove("epic").unwrap());
+        assert_eq!(store.session("epic"), Ok(None));
     }
 }

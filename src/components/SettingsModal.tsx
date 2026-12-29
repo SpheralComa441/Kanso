@@ -42,7 +42,6 @@ import {
   APP_VERSION,
   DEFAULT_EXPORT_COLUMNS,
   EXPORT_COLUMNS,
-  SCANNABLE_PLATFORMS,
   deleteTheme,
   exportBackupToFile,
   exportCollectionsToFile,
@@ -50,7 +49,6 @@ import {
   importBackupFromFile,
   importCollectionsFromFile,
   importThemeFromFile,
-  isAbsoluteLocalPath,
   isRunningInTauri,
   listAutoBackupSnapshots,
   normalizePathKey,
@@ -97,7 +95,10 @@ import type {
 } from "../types/game";
 import { SCREENSAVER_CHOICES } from "../lib/bigPicture";
 import { CARD_INFO_CHOICES } from "../lib/cardInfo";
+import { useFeatures } from "../lib/features";
+import { isMac, SCANNABLE_PLATFORMS } from "../lib/platform";
 import { platformLabel } from "../lib/platforms";
+import { isLocalPathHere, isProgramPath } from "../lib/programPaths";
 import { DlssSettings } from "./DlssSettings";
 import { KansoMark } from "./KansoMark";
 import { NewsSettings } from "./NewsSettings";
@@ -204,6 +205,8 @@ interface SettingsModalProps {
   updateCheck: UpdateCheckResult | null;
   isCheckingUpdate: boolean;
   updateCheckError: string | null;
+  /** Grows each time the menu bar of a Mac asks for updates: the answer is brought in view. */
+  updatesAsked: number;
   onCheckForUpdate: () => void;
   onOpenUpdate: () => void;
   /** Called after importing a full `.kanso-backup.json` archive so the shell refreshes everything. */
@@ -212,7 +215,9 @@ interface SettingsModalProps {
   isTopmost?: boolean;
 }
 
-const SKIPPED_EXE_PATTERNS = "unins, crash, redist, dxsetup, vc_redist, launcher";
+const SKIPPED_EXE_PATTERNS = isMac
+  ? "unins, crash, redist, setup, updater, launcher"
+  : "unins, crash, redist, dxsetup, vc_redist, launcher";
 
 export function SettingsModal({
   isOpen,
@@ -235,12 +240,15 @@ export function SettingsModal({
   updateCheck,
   isCheckingUpdate,
   updateCheckError,
+  updatesAsked,
   onCheckForUpdate,
   onOpenUpdate,
   onBackupImported,
   isTopmost = true,
 }: SettingsModalProps) {
   const { t, relativePast } = useI18n();
+  const features = useFeatures();
+  const sections = SECTIONS.filter((entry) => entry.id !== "dlss" || features.dlss);
   const [section, setSection] = useState<SettingsSection>("general");
   const formRef = useRef<HTMLFormElement>(null);
   // Changes each time the dialog opens or closes: a save that ends after that (the scan it
@@ -404,12 +412,25 @@ export function SettingsModal({
   useEffect(() => {
     if (!isOpen || !isTopmost) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeWithoutSaving();
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      closeWithoutSaving();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, isTopmost]);
+
+  const updatesShown = useRef(0);
+  useEffect(() => {
+    if (!isOpen || updatesShown.current === updatesAsked) return;
+    if (section !== "general") {
+      setSection("general");
+      return;
+    }
+    updatesShown.current = updatesAsked;
+    document.getElementById("settings-check-updates-button")?.scrollIntoView({ block: "center" });
+  }, [isOpen, section, updatesAsked]);
 
   if (!isOpen) return null;
 
@@ -421,16 +442,16 @@ export function SettingsModal({
 
   /** Arrow keys walk the categories, as in any list of tabs. */
   const moveAmongSections = (e: ReactKeyboardEvent, from: SettingsSection) => {
-    const index = SECTIONS.findIndex((entry) => entry.id === from);
+    const index = sections.findIndex((entry) => entry.id === from);
     const target =
       e.key === "ArrowDown" || e.key === "ArrowRight"
-        ? SECTIONS[(index + 1) % SECTIONS.length]
+        ? sections[(index + 1) % sections.length]
         : e.key === "ArrowUp" || e.key === "ArrowLeft"
-          ? SECTIONS[(index + SECTIONS.length - 1) % SECTIONS.length]
+          ? sections[(index + sections.length - 1) % sections.length]
           : e.key === "Home"
-            ? SECTIONS[0]
+            ? sections[0]
             : e.key === "End"
-              ? SECTIONS[SECTIONS.length - 1]
+              ? sections[sections.length - 1]
               : null;
     if (!target) return;
     e.preventDefault();
@@ -673,7 +694,7 @@ export function SettingsModal({
       setErrorMsg(t("addExe.uncError"));
       return false;
     }
-    if (!isAbsoluteLocalPath(trimmed)) {
+    if (!isLocalPathHere(trimmed)) {
       setErrorMsg(t("settings.folderInvalidPath"));
       return false;
     }
@@ -711,13 +732,7 @@ export function SettingsModal({
       setErrorMsg(t("addExe.uncError"));
       return false;
     }
-    const fileName = trimmed.split(/[\\/]/).pop() ?? "";
-    if (
-      trimmed.length > 520 ||
-      !isAbsoluteLocalPath(trimmed) ||
-      !/\.exe$/i.test(fileName) ||
-      fileName.slice(0, -4).trim().length === 0
-    ) {
+    if (!isProgramPath(trimmed)) {
       setErrorMsg(t("addExe.invalidPath"));
       return false;
     }
@@ -861,7 +876,7 @@ export function SettingsModal({
             aria-label={t("settings.categories")}
             className="settings-nav scroll-area flex shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-oled-border p-3"
           >
-            {SECTIONS.map(({ id, icon: Icon, label }) => {
+            {sections.map(({ id, icon: Icon, label }) => {
               const selected = section === id;
               return (
                 <button
@@ -1120,21 +1135,23 @@ export function SettingsModal({
                       className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
                     />
                   </label>
-                  <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
-                    <span>
-                      <span className="block">{t("big.guideButton")}</span>
-                      <span className="block text-2xs leading-relaxed text-zinc-500">
-                        {t("big.guideButtonNote")} {t("settings.guideButtonHelp")}
+                  {features.guideButton && (
+                    <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
+                      <span>
+                        <span className="block">{t("big.guideButton")}</span>
+                        <span className="block text-2xs leading-relaxed text-zinc-500">
+                          {t("big.guideButtonNote")} {t("settings.guideButtonHelp")}
+                        </span>
                       </span>
-                    </span>
-                    <input
-                      id="big-picture-guide-checkbox"
-                      type="checkbox"
-                      checked={bigPicture.guideButton}
-                      onChange={(e) => setBigPicture({ ...bigPicture, guideButton: e.target.checked })}
-                      className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
-                    />
-                  </label>
+                      <input
+                        id="big-picture-guide-checkbox"
+                        type="checkbox"
+                        checked={bigPicture.guideButton}
+                        onChange={(e) => setBigPicture({ ...bigPicture, guideButton: e.target.checked })}
+                        className="h-4 w-4 shrink-0 rounded border-zinc-600 bg-oled-surface accent-accent"
+                      />
+                    </label>
+                  )}
                   <label className="flex items-center justify-between gap-4 text-xs text-zinc-300">
                     <span>{t("big.screensaver")}</span>
                     <select
@@ -1752,14 +1769,16 @@ export function SettingsModal({
               />
             </Panel>
 
-            <Panel id="dlss" active={section === "dlss"} title={t("dlss.title")} description={t("settings.cat.dlssHelp")}>
-              <DlssSettings
-                active={isOpen && section === "dlss"}
-                enabled={dlssUpdates}
-                onEnabledChange={setDlssUpdates}
-                saved={initialConfig.dlssUpdates}
-              />
-            </Panel>
+            {features.dlss && (
+              <Panel id="dlss" active={section === "dlss"} title={t("dlss.title")} description={t("settings.cat.dlssHelp")}>
+                <DlssSettings
+                  active={isOpen && section === "dlss"}
+                  enabled={dlssUpdates}
+                  onEnabledChange={setDlssUpdates}
+                  saved={initialConfig.dlssUpdates}
+                />
+              </Panel>
+            )}
 
             <Panel
               id="accessibility"
@@ -2036,7 +2055,7 @@ export function SettingsModal({
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                  {SCANNABLE_PLATFORMS.map((scannerId) => {
+                  {SCANNABLE_PLATFORMS.filter((id) => features.scanners.includes(id)).map((scannerId) => {
                     const checked = !disabledScanners.includes(scannerId);
                     const label =
                       scannerId === "emulators"
@@ -2513,11 +2532,12 @@ export function SettingsModal({
               <section id="settings-accounts" className="space-y-2.5">
                 <StoreAccountsSettings isOpen={isOpen} onSignedIn={onStoreSignedIn} />
                 {/* Nothing tells Kanso about a Game Pass subscription: the user does */}
-                {(
-                  [
-                    ["game-pass-catalog-checkbox", "accounts.gamePassCatalog", gamePassCatalog, setGamePassCatalog],
-                    ["game-pass-checkbox", "accounts.gamePass", hasGamePass, setHasGamePass],
-                  ] as const
+                {(features.gamePass
+                  ? ([
+                      ["game-pass-catalog-checkbox", "accounts.gamePassCatalog", gamePassCatalog, setGamePassCatalog],
+                      ["game-pass-checkbox", "accounts.gamePass", hasGamePass, setHasGamePass],
+                    ] as const)
+                  : []
                 ).map(([id, key, checked, setChecked]) => (
                   <div
                     key={id}

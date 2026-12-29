@@ -1,10 +1,12 @@
 //! Big Picture, the full-screen view for a controller and a TV: the window, starting in it,
 //! and coming back to the front when a game started from it closes.
 
+#[cfg(target_os = "macos")]
+use crate::mac;
 use crate::{guide, lock_db, show_main_window, AppState, SharedDb};
 use kanso_core::playtime::{path_key, FollowStep, GameFollower, ProcessLister, ProcessMatcher};
 use kanso_core::power::{self, PowerAction};
-use kanso_core::{now_timestamp_ms, T};
+use kanso_core::{now_timestamp_ms, Os, T};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,6 +35,8 @@ pub(crate) struct BigPicture {
     /// The emulators the games started from here run in: the id of the game, the path of the
     /// executable.
     emulators: Mutex<HashMap<String, String>>,
+    /// The window was in full screen before Big Picture, as a Mac lets it be, and stays so after.
+    was_full_screen: AtomicBool,
 }
 
 pub(crate) type SharedBigPicture = Arc<BigPicture>;
@@ -40,6 +44,25 @@ pub(crate) type SharedBigPicture = Arc<BigPicture>;
 impl BigPicture {
     pub(crate) fn is_on(&self) -> bool {
         self.on.load(Ordering::Acquire)
+    }
+
+    /// Big Picture is asked for, in a window that already `is_full_screen` or not.
+    fn begins_in(&self, is_full_screen: bool) {
+        if !self.is_on() {
+            self.was_full_screen.store(is_full_screen, Ordering::Release);
+        }
+    }
+
+    /// Whether the window is to be in full screen with Big Picture on, or off.
+    fn wants_full_screen(&self, enabled: bool) -> bool {
+        enabled || self.was_full_screen.load(Ordering::Acquire)
+    }
+
+    /// The window left full screen by itself. Answers whether it was Big Picture's.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn leave(&self) -> bool {
+        self.was_full_screen.store(false, Ordering::Release);
+        self.on.swap(false, Ordering::AcqRel)
     }
 
     /// Whether a later game took the place of `launch`: one that was seen open or, while this
@@ -65,18 +88,33 @@ fn switch(app: &AppHandle, big_picture: &BigPicture, enabled: bool) -> Result<()
         .ok_or_else(|| T::OperationFailed.s().to_string())?;
     if enabled {
         // Full screen asked of a window that is minimized or in the tray would not show
+        #[cfg(target_os = "macos")]
+        mac::before_showing(app);
         let _ = window.show();
         let _ = window.unminimize();
+        // Only a Mac's window can be in full screen without Big Picture
+        if Os::HERE.is_mac() {
+            big_picture.begins_in(window.is_fullscreen().unwrap_or(false));
+        }
     }
     window
-        .set_fullscreen(enabled)
+        .set_fullscreen(big_picture.wants_full_screen(enabled))
         .map_err(|e| format!("{}: {e}", T::OperationFailed.s()))?;
     big_picture.on.store(enabled, Ordering::Release);
     if enabled {
         let _ = window.set_focus();
+        #[cfg(target_os = "macos")]
+        mac::insist_on_full_screen(app);
         guide::listen_if_wanted(app);
     }
     Ok(())
+}
+
+/// Kanso in front of whatever is there.
+fn come_back(app: &AppHandle) {
+    show_main_window(app);
+    #[cfg(target_os = "macos")]
+    mac::insist_on_the_front(app);
 }
 
 /// Starts in Big Picture when the settings or the arguments ask for it: before the interface
@@ -92,7 +130,7 @@ pub(crate) fn start_if_asked(app: &AppHandle, big_picture: &BigPicture, start_in
 
 /// A second launch of Kanso: brings the open window back, in Big Picture when asked for.
 pub(crate) fn on_second_launch(app: &AppHandle, arguments: &[String]) {
-    show_main_window(app);
+    come_back(app);
     if !asked_for(arguments.iter().skip(1)) {
         return;
     }
@@ -230,7 +268,7 @@ pub(crate) fn follow_game(app: &AppHandle, state: &AppState, game_id: &str, emul
                         let _ = app.emit(PLAYING_EVENT, None::<&str>);
                         // Left meanwhile, on purpose: the desktop view does not jump forward
                         if big_picture.is_on() {
-                            show_main_window(&app);
+                            come_back(&app);
                         }
                         return;
                     }
@@ -253,6 +291,35 @@ mod tests {
         assert!(asked_for(["C:\\Kanso\\kanso.exe", " --Big-Picture "]));
         assert!(!asked_for(["--big-picture=no", "big-picture", ""]));
         assert!(!asked_for(Vec::<String>::new()));
+    }
+
+    #[test]
+    fn the_window_goes_back_to_what_it_was_when_big_picture_ends() {
+        let big_picture = BigPicture::default();
+        assert!(big_picture.wants_full_screen(true) && !big_picture.wants_full_screen(false));
+
+        // A Mac's window the user had put in full screen stays there
+        big_picture.begins_in(true);
+        assert!(big_picture.wants_full_screen(false));
+        big_picture.begins_in(false);
+        assert!(!big_picture.wants_full_screen(false));
+
+        // Asked for twice: the second time the full screen is Big Picture's own
+        big_picture.on.store(true, Ordering::Release);
+        big_picture.begins_in(true);
+        assert!(!big_picture.wants_full_screen(false));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn full_screen_left_by_the_user_ends_big_picture_once() {
+        let big_picture = BigPicture::default();
+        assert!(!big_picture.leave(), "the desktop view, put in full screen and taken out of it");
+        big_picture.begins_in(true);
+        big_picture.on.store(true, Ordering::Release);
+        assert!(big_picture.leave());
+        assert!(!big_picture.is_on() && !big_picture.wants_full_screen(false));
+        assert!(!big_picture.leave());
     }
 
     #[test]

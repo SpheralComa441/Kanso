@@ -64,6 +64,7 @@ import {
   homeWeather,
   openGameFolder,
   openWeatherSource,
+  quitApp,
   uninstallGame,
   setGameGenres,
   setGameNotes,
@@ -74,10 +75,10 @@ import {
   subscribeToGameUpdates,
   syncLibraryMetadata,
   watchBigPicture,
+  watchMenuBar,
   watchPluginBadges,
   watchRunningGames,
   watchWindowExpanded,
-  windowAction,
   withExportDefaults,
 } from "./lib/backend";
 import {
@@ -120,6 +121,8 @@ import {
 } from "./lib/platforms";
 import { CARD_INFO_DEFAULT } from "./lib/cardInfo";
 import { gamesToUpdate, loadDlssStatus, useDlssStatus } from "./lib/dlss";
+import { loadFeatures, useFeatures } from "./lib/features";
+import { isMac } from "./lib/platform";
 import {
   DEFAULT_ACCESSIBILITY,
   applyTheme,
@@ -257,7 +260,7 @@ export function App() {
     let mounted = true;
     (async () => {
       try {
-        let loaded = await getSettings();
+        let [loaded] = await Promise.all([getSettings(), loadFeatures().catch(() => {})]);
         if (!isLanguageCode(loaded.language)) {
           // First run: remember the detected language so the backend (tray menu, error
           // messages, metadata language) uses it too
@@ -1262,7 +1265,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   // games' folders once, in the background, to say at the top how many games are behind.
   // With it off nothing of this runs until the user opens a place that shows DLSS.
   const dlss = useDlssStatus();
-  const followsDlss = config.dlssUpdates;
+  const followsDlss = useFeatures().dlss && config.dlssUpdates;
   useEffect(() => {
     if (followsDlss) void loadDlssStatus().catch(() => {});
   }, [followsDlss]);
@@ -1741,10 +1744,11 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
     if (bodyRef.current) bodyRef.current.inert = hasBlockingModal;
   }, [hasBlockingModal]);
 
-  // Global Ctrl+K / Cmd+K quick command palette shortcut
+  // Global Ctrl+K / Cmd+K quick command palette shortcut. On a Mac Ctrl+K is left to text
+  // fields, where it deletes to the end of the line
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (!(e.metaKey || (e.ctrlKey && !isMac)) || e.altKey) return;
       const key = e.key.toLowerCase();
       // A layout without Latin letters (Russian, Greek…) names the key by its own letter:
       // there the K of the keyboard counts. A Latin layout keeps its own K, wherever it is,
@@ -1803,6 +1807,34 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   askedForBigPictureRef.current = askedForBigPicture;
   const closeBigPictureRef = useRef(closeBigPicture);
   closeBigPictureRef.current = closeBigPicture;
+  /** When the menu bar last asked for Big Picture: a held shortcut asks again and again. */
+  const askedFromMenuAt = useRef(-Infinity);
+  /** How many times it asked for updates: each time Settings brings the answer in view. */
+  const [updatesAsked, setUpdatesAsked] = useState(0);
+  // What the menu bar of a Mac asks for. Settings, too, do not open over something being
+  // written, and Big Picture makes room for them
+  const showSettingsFromMenu = async (section: SettingsSection | null) => {
+    if (!isSettingsOpen && !canOpenBigPicture) return false;
+    if (isBig) await closeBigPicture();
+    openSettings(section);
+    return true;
+  };
+  const menuBar = {
+    onSettings: () => void showSettingsFromMenu(null),
+    onCheckUpdates: async () => {
+      if (!(await showSettingsFromMenu("general"))) return;
+      setUpdatesAsked((times) => times + 1);
+      await runUpdateCheck(true);
+    },
+    onBigPicture: () => {
+      // The window takes about a second to go in or out of full screen
+      if (isBig === null || performance.now() - askedFromMenuAt.current < 1000) return;
+      askedFromMenuAt.current = performance.now();
+      void (isBig ? closeBigPicture() : openBigPicture());
+    },
+  };
+  const menuBarRef = useRef(menuBar);
+  menuBarRef.current = menuBar;
 
   useEffect(() => {
     let gone = false;
@@ -1812,6 +1844,10 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
       .then((on) => !gone && setIsBig(on));
     watchBigPicture({
       onOpen: () => void askedForBigPictureRef.current(),
+      onLeft: () => {
+        setDetailGameId(null);
+        setIsBig(false);
+      },
       onPlaying: (gameId) => {
         const before = playingRef.current;
         if (gameId === null && before !== null) onGameClosed(before);
@@ -1830,8 +1866,31 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
   }, []);
 
   useEffect(() => {
+    let gone = false;
+    let stop: (() => void) | null = null;
+    watchMenuBar({
+      onSettings: () => menuBarRef.current.onSettings(),
+      onBigPicture: () => menuBarRef.current.onBigPicture(),
+      onCheckUpdates: () => void menuBarRef.current.onCheckUpdates(),
+    })
+      .then((stopWatching) => {
+        if (gone) stopWatching();
+        else stop = stopWatching;
+      })
+      .catch(() => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "F11" || e.ctrlKey || e.altKey || e.metaKey) return;
+      const isF11 = e.key === "F11" && !(e.ctrlKey || e.altKey || e.metaKey);
+      // In the app these keys belong to an item of the menu bar, which the preview has not
+      const isMenuShortcut =
+        isMac && !isRunningInTauri() && e.code === "KeyF" && e.metaKey && e.shiftKey && !(e.ctrlKey || e.altKey);
+      if (!isF11 && !isMenuShortcut) return;
       e.preventDefault();
       if (e.repeat || isBig === null) return;
       if (isBig) void closeBigPictureRef.current();
@@ -2085,8 +2144,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
           onGameClosed={onGameClosed}
           onChangeSettings={(next) => commitInlineConfig({ bigPicture: next })}
           onExit={() => void closeBigPicture()}
-          // Closing the window is how Kanso quits
-          onQuit={() => void windowAction("close").catch(() => {})}
+          onQuit={() => void quitApp().catch(() => {})}
         />
       </Suspense>
     );
@@ -2121,7 +2179,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
         settingsDisabled={themeEditorBase !== null}
         onScan={() => void performScan(true)}
         onOpenSettings={() => openSettings()}
-        dlssUpdates={config.dlssUpdates ? gamesToUpdate(dlss) : 0}
+        dlssUpdates={followsDlss ? gamesToUpdate(dlss) : 0}
         onOpenDlss={() => openSettings("dlss")}
         availableUpdate={availableUpdate}
         onOpenUpdate={openUpdateDialog}
@@ -2643,9 +2701,14 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
               uninstallGame(game)
                 .then(() =>
                   showStatus(
-                    t(uninstallMode(game) === "uninstall" ? "app.uninstallSent" : "app.uninstallOpened", {
-                      client: game.platform === "xbox" ? "Windows" : platformLabel(sourceOf(game), t),
-                    }),
+                    t(
+                      uninstallMode(game) === "uninstall"
+                        ? "app.uninstallSent"
+                        : isMac && game.platform === "gog"
+                          ? "app.uninstallGogOnMac"
+                          : "app.uninstallOpened",
+                      { client: game.platform === "xbox" ? "Windows" : platformLabel(sourceOf(game), t) }
+                    ),
                     "info"
                   )
                 )
@@ -2757,6 +2820,7 @@ function Shell({ config, onConfigChange, settingsLoaded }: ShellProps) {
             updateCheck={updateCheck}
             isCheckingUpdate={isCheckingUpdate}
             updateCheckError={updateCheckError}
+            updatesAsked={updatesAsked}
             onCheckForUpdate={() => void runUpdateCheck(true)}
             onOpenUpdate={openUpdateDialog}
             isTopmost={

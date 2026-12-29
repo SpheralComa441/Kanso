@@ -9,6 +9,7 @@ import {
   INITIAL_REPEAT_MS,
   PadReader,
   padKind,
+  padLabel,
   PadWatch,
   STUCK_MS,
   type PadEvent,
@@ -130,6 +131,24 @@ describe("the kind of controller", () => {
     assert.equal(padKind("Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)"), "nintendo");
     assert.equal(padKind("8BitDo Ultimate (Vendor: 2dc8 Product: 3106)"), "xbox");
     assert.equal(padKind(""), "xbox");
+  });
+
+  it("is told from the names WebKit gives them on a Mac too", () => {
+    assert.equal(padKind("Xbox Wireless Controller Extended Gamepad"), "xbox");
+    assert.equal(padKind("DualSense Wireless Controller Extended Gamepad"), "playstation");
+    assert.equal(padKind("Pro Controller Extended Gamepad"), "nintendo");
+    assert.equal(padKind("54c-ce6-Wireless Controller"), "playstation");
+    assert.equal(padKind("57e-2009-Gamepad"), "nintendo");
+    assert.equal(padKind("154c-57e-Gamepad"), "xbox", "another maker's numbers");
+  });
+
+  it("gives its buttons the signs that are on them", () => {
+    assert.equal(padLabel("playstation", "a", false), padLabel("playstation", "a", true));
+    assert.equal(padLabel("xbox", "a", true), "A");
+    // Windows tells a Nintendo controller's buttons by their place, macOS by their letter
+    assert.deepEqual((["a", "b", "x", "y"] as const).map((one) => padLabel("nintendo", one, false)), ["B", "A", "Y", "X"]);
+    assert.deepEqual((["a", "b", "x", "y"] as const).map((one) => padLabel("nintendo", one, true)), ["A", "B", "X", "Y"]);
+    assert.equal(padLabel("nintendo", "lt", true), "ZL");
   });
 });
 

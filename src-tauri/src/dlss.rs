@@ -7,6 +7,8 @@
 //! library goes into a game only if Windows says NVIDIA signed it, and the game's original is
 //! kept beside it so that it can be put back. Which folders are read and written is decided
 //! from the library, never taken from the webview.
+//!
+//! These are files of Windows games: on a Mac there is nothing to read, and nothing is written.
 
 use crate::{game_not_found, load_config, lock_db, resolve_app_data_dir, AppState};
 use kanso_core::authenticode::signature_of;
@@ -15,6 +17,7 @@ use kanso_core::dlss::{
     NvidiaDlss, NVIDIA_DLSS_PAGE,
 };
 use kanso_core::pe_version::{file_version, FileVersion};
+use kanso_core::platform::{features, Os};
 use kanso_core::{now_timestamp_ms, DetectedGame, GamePlatform, T};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -93,6 +96,23 @@ pub(crate) enum DlssSource {
 
 fn failed(error: impl std::fmt::Display) -> String {
     format!("{}: {error}", T::OperationFailed.s())
+}
+
+/// What is known of DLSS where no game carries it: nothing, without looking or asking anyone.
+fn nothing_to_know(os: Os) -> Option<DlssStatus> {
+    (!features(os).dlss).then(|| DlssStatus {
+        online: false,
+        latest: None,
+        checked_at: None,
+        downloaded: Vec::new(),
+        games: Vec::new(),
+        error: None,
+    })
+}
+
+/// Stops what would download or write a library where no game carries one.
+fn refuse_without_dlss(os: Os) -> Result<(), String> {
+    if features(os).dlss { Ok(()) } else { Err(T::DlssNothingOlder.s().to_string()) }
 }
 
 /// Whether a game has files of its own on this PC to look DLSS up in.
@@ -184,6 +204,9 @@ fn latest_version(cache: &DlssCache, refresh: bool) -> Result<(u64, FileVersion)
 /// Reconstruction), read from the files in its folder. Only reads; contacts nobody.
 #[tauri::command]
 pub(crate) async fn game_dlss(state: State<'_, AppState>, game_id: String) -> Result<Vec<DlssLibrary>, String> {
+    if !features(Os::HERE).dlss {
+        return Ok(Vec::new());
+    }
     let game = lock_db(&state.db)
         .get_game(&game_id)?
         .ok_or_else(|| game_not_found(&game_id))?;
@@ -242,6 +265,9 @@ fn status(cache: &DlssCache, downloads: &Path, online: bool, refresh: bool, game
 /// are looked through once per run of Kanso, or again with `refresh`.
 #[tauri::command]
 pub(crate) async fn dlss_status(app: AppHandle, state: State<'_, AppState>, refresh: bool) -> Result<DlssStatus, String> {
+    if let Some(nothing) = nothing_to_know(Os::HERE) {
+        return Ok(nothing);
+    }
     let online = load_config(&app).dlss_updates;
     let downloads = downloads_dir(&app)?;
     let cache = Arc::clone(&state.dlss_cache);
@@ -283,6 +309,7 @@ pub(crate) async fn dlss_status(app: AppHandle, state: State<'_, AppState>, refr
 /// that version and Windows says NVIDIA signed it; older downloads are removed.
 #[tauri::command]
 pub(crate) async fn dlss_download(app: AppHandle, state: State<'_, AppState>) -> Result<DlssStatus, String> {
+    refuse_without_dlss(Os::HERE)?;
     if !load_config(&app).dlss_updates {
         return Err(T::DlssUpdatesOff.s().to_string());
     }
@@ -322,6 +349,7 @@ pub(crate) async fn dlss_update(
     game_id: String,
     source: DlssSource,
 ) -> Result<DlssChange, String> {
+    refuse_without_dlss(Os::HERE)?;
     let (game, other) = {
         let db = lock_db(&state.db);
         let game = db.get_game(&game_id)?.ok_or_else(|| game_not_found(&game_id))?;
@@ -426,6 +454,7 @@ pub(crate) async fn dlss_update(
 /// Puts back the libraries a game shipped with, wherever Kanso replaced one.
 #[tauri::command]
 pub(crate) async fn dlss_restore(state: State<'_, AppState>, game_id: String) -> Result<DlssChange, String> {
+    refuse_without_dlss(Os::HERE)?;
     let game = lock_db(&state.db)
         .get_game(&game_id)?
         .ok_or_else(|| game_not_found(&game_id))?;
@@ -452,4 +481,24 @@ pub(crate) async fn dlss_restore(state: State<'_, AppState>, game_id: String) ->
 #[tauri::command]
 pub(crate) fn open_dlss_source(app: AppHandle) -> Result<(), String> {
     app.opener().open_url(NVIDIA_DLSS_PAGE, None::<&str>).map_err(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mac_has_no_dlss_to_show_and_refuses_to_write_any() {
+        let nothing = nothing_to_know(Os::MacOs).expect("known without looking");
+        assert_eq!(
+            serde_json::to_value(nothing).unwrap(),
+            serde_json::json!({ "online": false, "latest": null, "checkedAt": null, "downloaded": [], "games": [], "error": null }),
+            "the answer the interface reads"
+        );
+        assert!(refuse_without_dlss(Os::MacOs).is_err());
+        for os in [Os::Windows, Os::Other] {
+            assert!(nothing_to_know(os).is_none(), "looked for as ever");
+            assert_eq!(refuse_without_dlss(os), Ok(()));
+        }
+    }
 }

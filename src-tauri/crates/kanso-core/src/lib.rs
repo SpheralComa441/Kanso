@@ -4,9 +4,12 @@ pub const USER_AGENT: &str = concat!("KansoLauncher/", env!("CARGO_PKG_VERSION")
 
 pub mod accounts;
 pub mod achievements;
+#[cfg(target_os = "macos")]
+mod apple_event;
 pub mod art;
 pub mod authenticode;
 pub mod backup;
+pub mod battery;
 pub mod battlenet_account;
 pub mod cleaner;
 pub mod config;
@@ -21,6 +24,12 @@ pub mod gamepass;
 pub mod gog_account;
 pub mod guide_button;
 pub mod i18n;
+pub mod launch;
+#[cfg(target_os = "macos")]
+pub mod mac_app;
+pub mod mac_bundle;
+#[cfg(target_os = "macos")]
+pub mod mac_update;
 pub mod metadata;
 pub mod models;
 pub mod network;
@@ -28,6 +37,7 @@ pub mod news;
 pub mod open_game;
 pub mod owned;
 pub mod pe_version;
+pub mod platform;
 pub mod playtime;
 pub mod plugins;
 pub mod power;
@@ -70,11 +80,12 @@ pub use metadata::{
     SteamAppSummary, SteamStoreLookup, SteamStoreMetadata, METADATA_RETRY_INTERVAL_MS,
 };
 pub use models::{
-    is_absolute_local_path, is_allowed_profile_env_key, is_unc_path_str, now_timestamp_ms,
+    is_absolute_local_path, is_allowed_profile_env_key, is_native_local_path, is_unc_path_str, now_timestamp_ms,
     sanitize_launch_profiles, sanitize_launch_uri, split_launch_args, DetectedGame,
     GameManualUpdate, GamePlatform, GameStatus, LaunchProfile, PlaySession, ScanReport,
     SgdbGameMatch, SourceScanOutput, MAX_LAUNCH_PROFILES,
 };
+pub use platform::{Os, PlatformFeatures};
 pub use scanner::{find_emulators, scan_all_installed_games, scan_library};
 pub use store::{standalone_ids_orphaned_by_config_change, LibraryStore};
 pub use theme::Theme;

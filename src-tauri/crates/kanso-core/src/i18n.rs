@@ -3,6 +3,7 @@
 //! The language is a process-wide setting (one user, one window): the desktop shell sets it at
 //! startup and whenever the settings change, and every message built afterwards uses it.
 
+use crate::platform::Os;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Languages the interface is available in.
@@ -126,6 +127,9 @@ pub enum T {
     NotAFolder,
     CustomExeMissing,
     NotAnExecutable,
+    /// Followed by ": <path>".
+    MadeForWindows,
+    ClientMissing,
     LocalGame,
     AppDataUnavailable,
     ScanFailed,
@@ -137,6 +141,10 @@ pub enum T {
     /// Follows "RetroArch: <n> ".
     RetroArchNoCore,
     RetroArchCoreMissing,
+    /// Follows "<emulator>: ", followed by " (<folder>)".
+    FolderRefused,
+    /// Follows "<could not launch> \"<app>\": ".
+    NeedsRosetta,
     EmulatorNotFound,
     ThemeInvalid,
     ThemeNotFound,
@@ -167,13 +175,40 @@ pub enum T {
     BrowserSignInTimedOut,
     BrowserSignInDone,
     BrowserSignInRefused,
+    /// Only on a Mac. Followed by " (<what the keychain said>)".
+    KeychainLocked,
     LibraryNotListed,
     ClientGames,
     AccountGames,
     AccountSubscriptionGames,
     AccountGamesLeftOut,
+    /// Only on a Mac: it has not let Kanso ask for a restart.
+    PowerNotAllowed,
     TrayOpen,
     TrayQuit,
+    MenuAbout,
+    MenuSettings,
+    MenuCheckForUpdates,
+    MenuServices,
+    MenuHide,
+    MenuHideOthers,
+    MenuShowAll,
+    MenuQuit,
+    MenuEdit,
+    MenuUndo,
+    MenuRedo,
+    MenuCut,
+    MenuCopy,
+    MenuPaste,
+    MenuSelectAll,
+    MenuView,
+    MenuWindow,
+    MenuMinimize,
+    MenuZoom,
+    MenuCloseWindow,
+    MenuBringAllToFront,
+    MenuHelp,
+    MenuProjectPage,
     UpdateCheckFailed,
     UpdateRateLimited,
     UpdateDownloadFailed,
@@ -185,12 +220,18 @@ pub enum T {
     UpdateInProgress,
     UpdateVersionMismatch,
     UpdateWindowsOnly,
+    UpdateMoveToApplications,
+    /// `{folder}` is replaced by where Kanso is.
+    UpdateNotAllowed,
+    /// `{version}` is replaced by the oldest version of macOS that will do.
+    UpdateNeedsNewerMacOs,
     BackupInvalid,
 }
 
 impl T {
-    /// The text in every language, in [`Lang::ALL`] order.
-    pub fn all(self) -> [&'static str; 4] {
+    /// The text in every language, in [`Lang::ALL`] order, before what a Mac says differently
+    /// (see [`Self::all_on`]).
+    fn all(self) -> [&'static str; 4] {
         match self {
             T::CannotRead => ["Impossibile leggere", "Cannot read", "No se puede leer", "Не удалось прочитать"],
             T::CannotSave => ["Impossibile salvare", "Cannot save", "No se puede guardar", "Не удалось сохранить"],
@@ -317,6 +358,18 @@ impl T {
                 "La ruta seleccionada no es un archivo .exe válido",
                 "Выбранный путь не является действительным файлом .exe",
             ],
+            T::MadeForWindows => [
+                "Questo programma è fatto per Windows: su un Mac non si può avviare",
+                "This program is made for Windows: it cannot run on a Mac",
+                "Este programa está hecho para Windows: no se puede iniciar en un Mac",
+                "Эта программа создана для Windows: на Mac её запустить нельзя",
+            ],
+            T::ClientMissing => [
+                "{client} non è installato su questo PC",
+                "{client} is not installed on this PC",
+                "{client} no está instalado en este PC",
+                "{client} не установлен на этом компьютере",
+            ],
             T::LocalGame => ["Gioco locale", "Local game", "Juego local", "Локальная игра"],
             T::AppDataUnavailable => [
                 "Impossibile risolvere la cartella dati dell'app",
@@ -366,6 +419,18 @@ impl T {
                 "RetroArch has no core assigned to this game: start it once from RetroArch",
                 "RetroArch no tiene un núcleo asignado a este juego: inícialo una vez desde RetroArch",
                 "В RetroArch этой игре не назначено ядро: запустите её один раз из RetroArch",
+            ],
+            T::FolderRefused => [
+                "macOS non permette a Kanso di leggere la cartella dei giochi: consentilo in Impostazioni di Sistema → Privacy e sicurezza → File e cartelle",
+                "macOS does not let Kanso read the folder of its games: allow it in System Settings → Privacy & Security → Files & Folders",
+                "macOS no permite a Kanso leer la carpeta de los juegos: permítelo en Ajustes del Sistema → Privacidad y seguridad → Archivos y carpetas",
+                "macOS не даёт Kanso читать папку с играми: разрешите это в «Системные настройки» → «Конфиденциальность и безопасность» → «Файлы и папки»",
+            ],
+            T::NeedsRosetta => [
+                "è fatto per i Mac con processore Intel e ha bisogno di Rosetta, che su questo Mac non è installata. Aprilo una volta dal Finder e macOS proporrà di installarla, oppure scrivi nel Terminale: softwareupdate --install-rosetta",
+                "it is made for Macs with an Intel processor and needs Rosetta, which is not installed on this Mac. Open it once from the Finder and macOS will offer to install it, or type in the Terminal: softwareupdate --install-rosetta",
+                "está hecho para los Mac con procesador Intel y necesita Rosetta, que no está instalado en este Mac. Ábrelo una vez desde el Finder y macOS propondrá instalarlo, o escribe en el Terminal: softwareupdate --install-rosetta",
+                "программа создана для Mac с процессором Intel, и ей нужна Rosetta, которой на этом Mac нет. Откройте её один раз из Finder, и macOS предложит установить Rosetta, или введите в Терминале: softwareupdate --install-rosetta",
             ],
             T::EmulatorNotFound => [
                 "Emulatore non trovato: controllalo nelle Impostazioni",
@@ -465,6 +530,12 @@ impl T {
                 "El inicio de sesión no se completó. Puedes cerrar esta pestaña y volver a intentarlo desde Kanso.",
                 "Вход не завершён. Можно закрыть эту вкладку и повторить попытку из Kanso.",
             ],
+            T::KeychainLocked => [
+                "Il portachiavi del Mac, che custodisce la chiave degli accessi salvati, non si è aperto. Gli accessi salvati sono intatti: sbloccalo e riprova tra qualche minuto",
+                "The Mac's keychain, which holds the key to the saved sign-ins, did not open. The saved sign-ins are intact: unlock it and try again in a few minutes",
+                "El llavero del Mac, que guarda la clave de los inicios de sesión guardados, no se ha abierto. Los inicios de sesión guardados están intactos: desbloquéalo y vuelve a intentarlo en unos minutos",
+                "Связка ключей Mac, в которой хранится ключ к сохранённым входам, не открылась. Сохранённые входы целы: разблокируйте её и повторите попытку через несколько минут",
+            ],
             T::LibraryNotListed => [
                 "Accesso riuscito, ma lo store non ha dato l'elenco dei giochi",
                 "Signed in, but the store did not list the games",
@@ -490,8 +561,38 @@ impl T {
                 "{n} omitidos por no ser para PC ({platforms})",
                 "{n} пропущено: не для ПК ({platforms})",
             ],
+            T::PowerNotAllowed => [
+                "macOS non permette a Kanso di riavviare o spegnere il Mac. Consentilo in Impostazioni di Sistema → Privacy e sicurezza → Automazione",
+                "macOS does not let Kanso restart or shut down the Mac. Allow it in System Settings → Privacy & Security → Automation",
+                "macOS no permite que Kanso reinicie o apague el Mac. Permítelo en Ajustes del Sistema → Privacidad y seguridad → Automatización",
+                "macOS не разрешает Kanso перезагружать и выключать Mac. Разрешите это в Системных настройках → Конфиденциальность и безопасность → Автоматизация",
+            ],
             T::TrayOpen => ["Apri Kanso", "Open Kanso", "Abrir Kanso", "Открыть Kanso"],
             T::TrayQuit => ["Esci", "Quit", "Salir", "Выход"],
+            // The menu bar of a Mac, in the words of macOS itself
+            T::MenuAbout => ["Informazioni su Kanso", "About Kanso", "Acerca de Kanso", "О приложении Kanso"],
+            T::MenuSettings => ["Impostazioni…", "Settings…", "Ajustes…", "Настройки…"],
+            T::MenuCheckForUpdates => ["Verifica aggiornamenti…", "Check for Updates…", "Buscar actualizaciones…", "Проверить обновления…"],
+            T::MenuServices => ["Servizi", "Services", "Servicios", "Службы"],
+            T::MenuHide => ["Nascondi Kanso", "Hide Kanso", "Ocultar Kanso", "Скрыть Kanso"],
+            T::MenuHideOthers => ["Nascondi altre", "Hide Others", "Ocultar otras apps", "Скрыть остальные"],
+            T::MenuShowAll => ["Mostra tutte", "Show All", "Mostrar todo", "Показать все"],
+            T::MenuQuit => ["Esci da Kanso", "Quit Kanso", "Salir de Kanso", "Завершить Kanso"],
+            T::MenuEdit => ["Modifica", "Edit", "Edición", "Правка"],
+            T::MenuUndo => ["Annulla", "Undo", "Deshacer", "Отменить"],
+            T::MenuRedo => ["Ripristina", "Redo", "Rehacer", "Повторить"],
+            T::MenuCut => ["Taglia", "Cut", "Cortar", "Вырезать"],
+            T::MenuCopy => ["Copia", "Copy", "Copiar", "Скопировать"],
+            T::MenuPaste => ["Incolla", "Paste", "Pegar", "Вставить"],
+            T::MenuSelectAll => ["Seleziona tutto", "Select All", "Seleccionar todo", "Выбрать все"],
+            T::MenuView => ["Vista", "View", "Visualización", "Вид"],
+            T::MenuWindow => ["Finestra", "Window", "Ventana", "Окно"],
+            T::MenuMinimize => ["Contrai", "Minimize", "Minimizar", "Убрать в Dock"],
+            T::MenuZoom => ["Ridimensiona", "Zoom", "Zoom", "Изменить масштаб"],
+            T::MenuCloseWindow => ["Chiudi finestra", "Close Window", "Cerrar ventana", "Закрыть окно"],
+            T::MenuBringAllToFront => ["Porta tutto in primo piano", "Bring All to Front", "Traer todo al frente", "Все окна — на передний план"],
+            T::MenuHelp => ["Aiuto", "Help", "Ayuda", "Справка"],
+            T::MenuProjectPage => ["Kanso su GitHub", "Kanso on GitHub", "Kanso en GitHub", "Kanso на GitHub"],
             T::UpdateCheckFailed => [
                 "Impossibile verificare gli aggiornamenti",
                 "Could not check for updates",
@@ -558,6 +659,24 @@ impl T {
                 "La instalación automática de actualizaciones solo está disponible en Windows",
                 "Автоматическая установка обновлений доступна только в Windows",
             ],
+            T::UpdateMoveToApplications => [
+                "Kanso è aperto da un posto che non si può modificare, come l'immagine disco in cui è arrivato: trascinalo nella cartella Applicazioni, riaprilo da lì e riprova",
+                "Kanso is running from a place that cannot be changed, such as the disk image it came in: drag it to the Applications folder, open it from there and try again",
+                "Kanso está abierto desde un lugar que no se puede modificar, como la imagen de disco en la que llegó: arrástralo a la carpeta Aplicaciones, ábrelo desde allí y vuelve a intentarlo",
+                "Kanso запущен из места, которое нельзя изменить, например с образа диска: перетащите его в папку «Программы», откройте оттуда и повторите попытку",
+            ],
+            T::UpdateNotAllowed => [
+                "macOS non permette a questo account di sostituire Kanso in {folder}: scarica la nuova versione da GitHub e mettila lì a mano, con la password di un amministratore se viene chiesta",
+                "macOS does not let this account replace Kanso in {folder}: download the new version from GitHub and put it there by hand, with an administrator's password if it is asked for",
+                "macOS no permite que esta cuenta reemplace Kanso en {folder}: descarga la nueva versión desde GitHub y colócala allí a mano, con la contraseña de un administrador si se pide",
+                "macOS не позволяет этой учётной записи заменить Kanso в {folder}: скачайте новую версию с GitHub и поместите её туда вручную, с паролем администратора, если он потребуется",
+            ],
+            T::UpdateNeedsNewerMacOs => [
+                "La nuova versione di Kanso richiede macOS {version} o successivo",
+                "The new version of Kanso needs macOS {version} or later",
+                "La nueva versión de Kanso necesita macOS {version} o posterior",
+                "Для новой версии Kanso нужна macOS {version} или новее",
+            ],
             T::BackupInvalid => [
                 "File di backup non valido",
                 "Invalid backup file",
@@ -567,8 +686,85 @@ impl T {
         }
     }
 
+    /// The text in every language for the texts that a Mac says in other words, in
+    /// [`Lang::ALL`] order: a Mac has apps where Windows has `.exe` files, and is not a PC.
+    fn on_a_mac(self) -> Option<[&'static str; 4]> {
+        Some(match self {
+            T::CustomExeMissing => [
+                "L'app del gioco non esiste o non è raggiungibile",
+                "The game's app does not exist or cannot be reached",
+                "La aplicación del juego no existe o no es accesible",
+                "Приложение игры не существует или недоступно",
+            ],
+            T::NotAnExecutable => [
+                "Il percorso selezionato non è un'app (.app) valida",
+                "The selected path is not a valid app (.app)",
+                "La ruta seleccionada no es una aplicación (.app) válida",
+                "Выбранный путь не является действительным приложением (.app)",
+            ],
+            T::NoLaunchTarget => [
+                "Nessuna app o URI di avvio configurata per",
+                "No app or launch URI configured for",
+                "No hay aplicación ni URI de inicio configurada para",
+                "Не задано приложение или URI запуска для",
+            ],
+            T::ExeNotFound => [
+                "App non trovata sul disco",
+                "App not found on disk",
+                "Aplicación no encontrada en el disco",
+                "Приложение не найдено на диске",
+            ],
+            T::ClientMissing => [
+                "{client} non è installato su questo Mac",
+                "{client} is not installed on this Mac",
+                "{client} no está instalado en este Mac",
+                "{client} не установлен на этом Mac",
+            ],
+            T::SignInPortBusy => [
+                "Un altro programma sta usando la porta {port} di questo Mac, che serve per ricevere la risposta di Microsoft: chiudilo e riprova",
+                "Another program is using port {port} of this Mac, which is needed to receive Microsoft's answer: close it and try again",
+                "Otro programa está usando el puerto {port} de este Mac, necesario para recibir la respuesta de Microsoft: ciérralo y vuelve a intentarlo",
+                "Другая программа занимает порт {port} этого Mac, нужный для получения ответа Microsoft: закройте её и повторите попытку",
+            ],
+            T::DlssNothingOlder => [
+                "Le librerie DLSS sono file dei giochi per Windows: su un Mac non c'è nulla da aggiornare",
+                "DLSS libraries are files of Windows games: on a Mac there is nothing to update",
+                "Las bibliotecas DLSS son archivos de los juegos para Windows: en un Mac no hay nada que actualizar",
+                "Библиотеки DLSS — это файлы игр для Windows: на Mac обновлять нечего",
+            ],
+            T::AccountGamesLeftOut => [
+                "{n} lasciati fuori perché non per Mac ({platforms})",
+                "{n} left out as not for Mac ({platforms})",
+                "{n} omitidos por no ser para Mac ({platforms})",
+                "{n} пропущено: не для Mac ({platforms})",
+            ],
+            // There is no installer on a Mac: Kanso replaces itself
+            T::UpdateInstallFailed => [
+                "Impossibile installare l'aggiornamento",
+                "Could not install the update",
+                "No se pudo instalar la actualización",
+                "Не удалось установить обновление",
+            ],
+            T::UpdateNoInstaller => [
+                "Questa versione non contiene un file per il Mac",
+                "This release has no file for the Mac",
+                "Esta versión no incluye ningún archivo para Mac",
+                "В этом выпуске нет файла для Mac",
+            ],
+            _ => return None,
+        })
+    }
+
+    /// The text in every language, in the words of the system it is read on.
+    pub fn all_on(self, os: Os) -> [&'static str; 4] {
+        match os {
+            Os::MacOs => self.on_a_mac().unwrap_or_else(|| self.all()),
+            Os::Windows | Os::Other => self.all(),
+        }
+    }
+
     pub fn in_lang(self, lang: Lang) -> &'static str {
-        self.all()[lang.index()]
+        self.all_on(Os::HERE)[lang.index()]
     }
 
     /// The text in the current UI language.
@@ -601,7 +797,18 @@ mod tests {
         assert_eq!(T::TrayQuit.in_lang(Lang::En), "Quit");
         assert_eq!(T::TrayQuit.in_lang(Lang::Es), "Salir");
         assert_eq!(T::TrayQuit.in_lang(Lang::Ru), "Выход");
-        for text in [T::GameNotFound, T::SgdbKeyInvalid, T::LaunchFailed, T::LibraryDbSetAside] {
+        for text in [
+            T::GameNotFound,
+            T::SgdbKeyInvalid,
+            T::LaunchFailed,
+            T::LibraryDbSetAside,
+            T::KeychainLocked,
+            T::PowerNotAllowed,
+            T::MenuSettings,
+            T::MenuHideOthers,
+            T::MenuBringAllToFront,
+            T::MenuProjectPage,
+        ] {
             let all = text.all();
             assert!(all.iter().all(|s| !s.trim().is_empty()));
             // No language silently reuses another one's text
@@ -610,6 +817,46 @@ mod tests {
                     assert_ne!(all[i], all[j], "{text:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_mac_says_app_where_windows_says_exe() {
+        for (lang, windows) in Lang::ALL.into_iter().zip(T::NotAnExecutable.all_on(Os::Windows)) {
+            let mac = T::NotAnExecutable.all_on(Os::MacOs)[lang.index()];
+            assert!(windows.contains(".exe") && !mac.contains(".exe") && mac.contains(".app"), "{mac}");
+        }
+        // What a Mac says, it says in every language, with the same places to fill in
+        for text in [
+            T::CustomExeMissing,
+            T::ExeNotFound,
+            T::ClientMissing,
+            T::SignInPortBusy,
+            T::AccountGamesLeftOut,
+            T::DlssNothingOlder,
+        ] {
+            let (windows, mac) = (text.all_on(Os::Windows), text.all_on(Os::MacOs));
+            for i in 0..4 {
+                assert_ne!(windows[i], mac[i], "{text:?}");
+                assert_eq!(windows[i].matches('{').count(), mac[i].matches('{').count(), "{text:?}");
+                assert!((0..i).all(|j| mac[i] != mac[j]), "{text:?}");
+            }
+        }
+        // The rest is the same everywhere
+        assert_eq!(T::TrayQuit.all_on(Os::MacOs), T::TrayQuit.all_on(Os::Windows));
+    }
+
+    #[test]
+    fn a_mac_updates_without_talking_of_installers() {
+        for text in [T::UpdateInstallFailed, T::UpdateNoInstaller] {
+            let (windows, mac) = (text.all_on(Os::Windows), text.all_on(Os::MacOs));
+            for i in 0..4 {
+                assert_ne!(windows[i], mac[i], "{text:?}");
+                assert!((0..i).all(|j| mac[i] != mac[j]), "{text:?}");
+            }
+        }
+        for (text, place) in [(T::UpdateNotAllowed, "{folder}"), (T::UpdateNeedsNewerMacOs, "{version}")] {
+            assert!(text.all_on(Os::MacOs).iter().all(|s| s.matches(place).count() == 1), "{text:?}");
         }
     }
 }

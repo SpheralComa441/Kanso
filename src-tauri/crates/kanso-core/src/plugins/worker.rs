@@ -13,7 +13,8 @@
 //! stop the script swallowed, a full heap, a request a host holds) ends with it. A worker whose
 //! call ended waits for the next call of its plugin, and is ended after [`IDLE_TIME`] without
 //! one. A worker whose standard input closes, because Kanso was quit or died, stops at once,
-//! even in the middle of a call; on Windows it is also in a job that Windows ends with Kanso.
+//! even in the middle of a call; on Windows it is also in a job that Windows ends with Kanso, and
+//! on a Mac it watches Kanso's process and ends with it.
 
 use super::http::{HttpTransport, UreqTransport};
 use super::runtime::{
@@ -107,10 +108,50 @@ pub fn serve_if_asked() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
     let asked = args.next().is_some_and(|flag| flag == WORKER_FLAG) && args.next().is_none();
     asked.then(|| {
+        #[cfg(target_os = "macos")]
+        end_with_parent();
         serve(BufReader::new(std::io::stdin()), std::io::stdout(), |app_version: &str| {
             Arc::new(UreqTransport::new(&format!("Kanso/{app_version}"))) as Arc<dyn HttpTransport>
         })
     })
+}
+
+/// Ends this process with the one that started it, whatever it is doing. A worker hears Kanso quit
+/// by its input closing, but a game started in the instant its pipe was made may hold the other end.
+#[cfg(target_os = "macos")]
+fn end_with_parent() {
+    // SAFETY: a question without arguments.
+    let parent = unsafe { libc::getppid() };
+    let watch = move || {
+        // SAFETY: plain calls; both structures live for the whole of them, and zero is a value for
+        // every field.
+        unsafe {
+            let queue = libc::kqueue();
+            let mut end: libc::kevent = std::mem::zeroed();
+            end.ident = parent as usize;
+            end.filter = libc::EVFILT_PROC;
+            end.flags = libc::EV_ADD | libc::EV_ONESHOT;
+            end.fflags = libc::NOTE_EXIT;
+            let is_watched =
+                queue >= 0 && libc::kevent(queue, &end, 1, std::ptr::null_mut(), 0, std::ptr::null()) == 0;
+            // Gone before it was watched: the first process of the system takes its place
+            if parent <= 1 || libc::getppid() != parent {
+                libc::_exit(0);
+            }
+            // Its input still tells
+            if !is_watched {
+                return;
+            }
+            let mut told: libc::kevent = std::mem::zeroed();
+            while libc::kevent(queue, std::ptr::null(), 0, &mut told, 1, std::ptr::null()) < 0 {
+                if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                    return;
+                }
+            }
+            libc::_exit(0);
+        }
+    };
+    let _ = std::thread::Builder::new().name("kanso-worker-parent".to_string()).spawn(watch);
 }
 
 /// Serves the calls read on `input`, one at a time, writing on `output`, until `input` ends or
@@ -1270,13 +1311,15 @@ pub(crate) mod tests {
 
     /// Not a test: a worker that says it is one and then reads nothing, in the Kanso of
     /// [`a_worker_ends_with_kanso_even_when_it_reads_nothing`].
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     const DEAF: &str = "plugins::worker::tests::says_it_is_a_worker_and_reads_nothing_when_started_as_one";
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn says_it_is_a_worker_and_reads_nothing_when_started_as_one() {
         if started_as(DEAF) {
+            #[cfg(target_os = "macos")]
+            end_with_parent();
             println!(r#"{{"kansoPluginWorker":{PROTOCOL}}}"#);
             std::thread::sleep(Duration::from_secs(600));
             std::process::exit(0);
@@ -1285,21 +1328,24 @@ pub(crate) mod tests {
 
     /// Not a test: the Kanso of [`a_worker_ends_with_kanso_even_when_it_reads_nothing`], which
     /// starts a worker, says which, and waits.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     const KANSO: &str = "plugins::worker::tests::starts_a_worker_and_waits_when_started_as_one";
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn starts_a_worker_and_waits_when_started_as_one() {
         if started_as(KANSO) {
-            use windows_sys::Win32::System::Threading::GetProcessId;
             let program = test_program(DEAF);
             let pool = WorkerPool::new(Ok(program.clone()));
             let worker = pool
                 .start(&program, &RunLimits::default(), Instant::now() + Duration::from_secs(30))
                 .expect("a worker");
             // SAFETY: an open handle of this process
-            println!("worker:{}", unsafe { GetProcessId(worker.process.raw()) });
+            #[cfg(windows)]
+            let id = unsafe { windows_sys::Win32::System::Threading::GetProcessId(worker.process.raw()) };
+            #[cfg(not(windows))]
+            let id = worker.process.0.id();
+            println!("worker:{id}");
             std::thread::sleep(Duration::from_secs(600));
             std::process::exit(0);
         }
@@ -1339,6 +1385,37 @@ pub(crate) mod tests {
             ended
         };
         assert_eq!(ended, WAIT_OBJECT_0, "the worker went on after its Kanso ended");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_worker_ends_with_kanso_even_when_it_reads_nothing() {
+        use crate::playtime::program_of;
+        use std::process::{Command, Stdio};
+        let program = test_program(KANSO);
+        let mut kanso = Command::new(&program.path)
+            .args(&program.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let said = BufReader::new(kanso.stdout.take().unwrap());
+        let id: u32 = said
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|line| line.strip_prefix("worker:").and_then(|id| id.trim().parse().ok()))
+            .expect("the worker's id");
+        assert!(program_of(id).is_some(), "the worker runs");
+        // Ended as by the Activity Monitor. The worker reads nothing, so it does not hear its input
+        // close: only the watch on its Kanso can end it
+        kanso.kill().unwrap();
+        kanso.wait().unwrap();
+        let begun = Instant::now();
+        while program_of(id).is_some() {
+            assert!(begun.elapsed() < Duration::from_secs(10), "the worker went on after its Kanso ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

@@ -1,0 +1,131 @@
+name: macOS app
+
+# Tests Kanso on a Mac and builds it: one app for Apple silicon and Intel. Called by
+# build-windows.yml on every push and by release.yml, so that a release is built the way every
+# change already was. It leaves an artifact with two files:
+#   Kanso_<version>_universal.dmg          for people
+#   Kanso_<version>_universal.app.tar.gz   for Kanso's own updater (mac_update.rs)
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: Name of the artifact to leave
+        required: true
+        type: string
+      retention-days:
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  app:
+    name: Kanso.app, universal
+    runs-on: macos-26
+    env:
+      TARGET: universal-apple-darwin
+      BUNDLE: src-tauri/target/universal-apple-darwin/release/bundle
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Both halves of the app: a missing one shows only after the other has been built
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run workspace unit tests on macOS (kanso-core & src-tauri)
+        run: cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Lint workspace on macOS
+        run: cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D clippy::correctness -D clippy::suspicious
+
+      # Builds the interface too, once for the two halves
+      - name: Build the universal program
+        run: |
+          rm -rf "$BUNDLE"
+          npx tauri build --ci --target "$TARGET" --no-bundle -- --locked
+
+      # Apart from the build, to be tried again without compiling anything: hdiutil, which makes
+      # the disk image, now and then answers "Resource busy" on these machines.
+      - name: Bundle (.app & .dmg)
+        run: |
+          for attempt in 1 2 3; do
+            if npx tauri bundle --ci --target "$TARGET" --bundles app,dmg; then exit 0; fi
+            echo "::warning::Bundling failed (attempt $attempt)."
+            sleep 10
+          done
+          exit 1
+
+      # A downloaded app whose signature is broken cannot be opened, not even with "Open Anyway", and
+      # the updater refuses one with another name or version. The signature is "ad hoc" (see
+      # docs/DEVELOPMENT.md, Signing on a Mac), so Gatekeeper's own check, spctl, would say no.
+      - name: Check the app
+        run: |
+          app="$BUNDLE/macos/Kanso.app"
+          expect() {
+            if [ "$2" != "$3" ]; then
+              echo "::error::$1 is \"$2\" and should be \"$3\"."
+              exit 1
+            fi
+            echo "$1: $2"
+          }
+          info() { plutil -extract "$1" raw "$app/Contents/Info.plist"; }
+          config() { node -p "require('./src-tauri/tauri.conf.json').$1"; }
+          codesign --verify --deep --strict --verbose=2 "$app"
+          expect "Version" "$(info CFBundleShortVersionString)" "$(config version)"
+          expect "Identifier" "$(info CFBundleIdentifier)" "$(config identifier)"
+          expect "Oldest macOS" "$(info LSMinimumSystemVersion)" "14.0"
+          program="$app/Contents/MacOS/$(info CFBundleExecutable)"
+          expect "Processors" "$(lipo -archs "$program" | tr ' ' '\n' | sort | xargs)" "arm64 x86_64"
+
+      - name: See that it starts
+        run: |
+          app="$BUNDLE/macos/Kanso.app"
+          "$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")" &
+          kanso=$!
+          sleep 20
+          if ! kill "$kanso"; then
+            echo "::error::Kanso ended by itself within 20 seconds."
+            exit 1
+          fi
+
+      - name: Collect the files
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          mkdir release unpacked
+          cp "$BUNDLE/dmg/Kanso_${version}_universal.dmg" release/
+          archive="release/Kanso_${version}_universal.app.tar.gz"
+          # Without the "._" files tar would add for the attributes only a Mac has
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$BUNDLE/macos" Kanso.app
+          tar -xzf "$archive" -C unpacked
+          codesign --verify --deep --strict unpacked/Kanso.app
+          ls -l release
+
+      - name: Upload the macOS files (.dmg & .app.tar.gz)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+          path: release/*

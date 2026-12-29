@@ -4,7 +4,8 @@ Kanso ha una sezione **Emulatori**: una scheda per ogni emulatore presente sul P
 l'elenco dei giochi di quell'emulatore. Un gioco emulato si comporta come ogni altro (copertina,
 scheda, preferito, stato, tempo di gioco) e si avvia nel suo emulatore, ma resta nella sua
 sezione: non compare in *Tutti i giochi* o nei tag della libreria, mentre compare tra i *Preferiti*,
-negli stati, in *Nascosti* e nella scheda *Emulatori* di *Generi*.
+negli stati, in *Nascosti* e nella scheda *Emulatori* di *Generi*. Su un Mac è lo stesso, ma
+emulatori e impostazioni stanno in altri posti: vedi [Su Mac](#su-mac).
 
 ## Che cosa fa Kanso, e che cosa no
 
@@ -119,6 +120,61 @@ Note:
 - **Tempo di gioco**: un gioco emulato non è un processo a sé. Kanso conta il tempo finché
   resta aperto l'emulatore che ha avviato per quel gioco, e smette quando l'emulatore si chiude.
 
+## Su Mac
+
+Valgono i giochi, gli argomenti di avvio e le chiavi lette dalle impostazioni della tabella qui
+sopra. Nessun emulatore vero è stato ancora avviato da Kanso su un Mac: i nomi dei programmi vengono
+quasi tutti dalle versioni pubblicate, lette e non eseguite, i posti delle impostazioni dal loro
+codice. Che cosa resta da provare è nelle [prove manuali](MANUAL-TESTS.md#su-mac).
+
+**Come vengono trovati.** Un emulatore è un'app, e Kanso lo riconosce dal programma che c'è dentro,
+non dal nome dell'app: `PCSX2-v2.8.2.app` è PCSX2. Le ricerche sono tre:
+
+1. **Aggiunti da te**, come su Windows: scegli l'app, e Kanso conserva il programma al suo interno.
+2. **A ogni scansione** la cartella *Applicazioni* e quella del tuo utente (`~/Applications`), fino a
+   tre livelli, e i giochi delle librerie di Steam, che ha anche RetroArch.
+3. **Solo quando lo chiedi tu**, con *Scansiona* o *Cerca sul Mac*, anche Scrivania, Documenti e
+   Download, fino a tre livelli: la prima volta macOS ti chiede il permesso per ognuna. Quello che
+   trova resta in `emulators.json`.
+
+Di shadPS4 è riconosciuto anche il programma `shadps4` senza app attorno. Gli emulatori installati
+come soli comandi, per esempio da Homebrew in `/opt/homebrew/bin`, vanno aggiunti a mano.
+
+**Dove sono le impostazioni.** `AS` sta per `~/Library/Application Support`, `CONF` per `~/.config` (o
+la cartella di `$XDG_CONFIG_HOME`). «Portatile» indica che cosa Kanso cerca prima, accanto all'app.
+
+| Emulatore | Impostazioni lette da | Portatile |
+|---|---|---|
+| RetroArch | `AS/RetroArch/config/retroarch.cfg`; le playlist in `~/Documents/RetroArch/playlists` | `portable.txt`, e la copia di Steam: `config/` e `playlists/` |
+| Dolphin | `AS/Dolphin/Config/Dolphin.ini` | `portable.txt`: `User/Config/` |
+| PCSX2 | `AS/PCSX2/inis/PCSX2.ini` | `portable.ini` o `portable.txt`: `inis/` |
+| DuckStation | `AS/DuckStation/settings.ini` | dentro l'app, in `Contents/MacOS` |
+| RPCS3 | `AS/rpcs3/games.yml` | `portable/games.yml` |
+| shadPS4 | `AS/shadPS4/config.json` (prima della 0.16 `config.toml`) | `user/` |
+| PPSSPP | `~/.config/ppsspp/PSP/SYSTEM/ppsspp.ini`, o la memory stick che hai scelto in PPSSPP | — |
+| Cemu | `AS/Cemu/settings.xml` | `portable/` |
+| Ryujinx | `AS/Ryujinx/Config.json` | dentro l'app, in `Contents/MacOS`, poi `portable/` |
+| yuzu, suyu, Eden, Citron, Sudachi | `CONF/<nome>/qt-config.ini` | `user/config/` |
+| Azahar, Lime3DS, Citra | `CONF/<nome>-emu/qt-config.ini`, poi `AS/<Nome>/config/` | `user/config/` |
+| xemu | `AS/xemu/xemu/xemu.toml` | `xemu.toml` |
+| Flycast | `~/.flycast/emu.cfg` se quella cartella c'è, altrimenti `AS/Flycast/emu.cfg` | — |
+| melonDS | `~/Library/Preferences/melonDS/melonDS.toml` | `portable/` |
+| mGBA | `CONF/mgba/qt.ini` | `portable.ini` |
+| Snes9x, Mesen, Xenia | — (aggiungi una cartella) | — |
+
+- **Xenia** non esiste per Mac: al suo posto è riconosciuto XeniOS. Di **Citron** e **Sudachi** il
+  nome del programma su Mac è supposto, non letto da una versione pubblicata.
+- **Le cartelle troppo grandi** non vengono lette: la tua cartella Inizio, quelle che la contengono e
+  un intero disco. Aggiungi la cartella dei giochi vera e propria.
+- **Se rispondi di no a macOS** per una cartella di giochi, la scansione avvisa invece di darla per
+  vuota. Si cambia in *Impostazioni di Sistema → Privacy e sicurezza → File e cartelle*. Capita
+  anche con RetroArch, che tiene le playlist in *Documenti*.
+- **Gli emulatori fatti solo per Intel** su un Mac Apple Silicon hanno bisogno di Rosetta, di Apple.
+  Se manca, Kanso lo dice e spiega come installarla.
+- **L'avvio** è del programma dentro l'app, dalla cartella in cui sta l'app. **Azahar** è aperto da
+  macOS: avviato da un altro programma mostra un avviso, e il gioco aspetta finché qualcuno
+  risponde.
+
 ## Non ancora supportati
 
 Emulatori che non avviano un file ma un nome o un titolo installato, e che quindi richiedono
@@ -135,6 +191,7 @@ argomenti che avevi scritto, nome ed estensioni diventano quelli dell'emulatore.
 - `src-tauri/crates/kanso-core/src/emulators/mod.rs`: l'elenco degli emulatori, come si trovano
   e come si avvia un gioco.
 - `…/emulators/find.rs`: la ricerca degli emulatori sul PC.
+- `…/emulators/bundle.rs`: gli emulatori su un Mac, dove sono app.
 - `…/emulators/own_settings.rs`: la lettura delle cartelle dei giochi dalle impostazioni di
   ciascun emulatore.
 - `…/emulators/roms.rs`: quali file sono giochi e come si chiamano.

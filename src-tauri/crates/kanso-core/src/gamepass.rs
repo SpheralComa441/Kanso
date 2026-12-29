@@ -272,7 +272,7 @@ pub(crate) mod tests {
         assert_eq!(forza.platform, GamePlatform::Xbox);
         assert!(!forza.is_installed);
         assert_eq!(forza.platform_app_id.as_deref(), Some("9NBLGGH4R2R6"));
-        assert_eq!(forza.install_uri().as_deref(), Some("msxbox://game/?productId=9NBLGGH4R2R6"));
+        assert_eq!(forza.install_uri_on(crate::Os::Windows).as_deref(), Some("msxbox://game/?productId=9NBLGGH4R2R6"));
         assert_eq!(
             forza.cover_path.as_deref(),
             Some("https://store-images.s-microsoft.com/image/apps.49800.13718773309227929.bebdcc0e-1ed5-4778-8732-f4ef65a2f445?mode=scale&q=90&h=900&w=600")

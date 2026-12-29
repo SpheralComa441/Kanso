@@ -11,6 +11,7 @@ import type {
   BigPictureArt,
   BigPictureConfig,
   PcStatus,
+  PlatformFeatures,
   PcVolume,
   PowerAction,
   AutoBackupEntry,
@@ -77,6 +78,7 @@ import {
   PREVIEW_MOCK_EMULATORS,
   PREVIEW_MOCK_GAMES,
   PREVIEW_PLUGIN_LIBRARY_GAMES,
+  withMacPaths,
 } from "./previewData";
 import {
   previewAchievements,
@@ -96,6 +98,8 @@ import {
   type ThemeInput,
 } from "./themes";
 import type { WeatherNow } from "./ambience";
+import { featuresOf, isMac, SCANNABLE_PLATFORMS } from "./platform";
+import { gameFolder, isAbsoluteLocalPath, isProgramPath, isUncPath, suggestTitle } from "./programPaths";
 import { CARD_INFO_DEFAULT, withCardInfo } from "./cardInfo";
 
 const BROWSER_STORAGE_KEY = "kanso.browser_preview.config";
@@ -110,23 +114,6 @@ const PREVIEW_HOME_PARTS_KEY = "kanso.browser_preview.home_parts";
 
 /** Version of this build of Kanso (kept in sync with package.json & tauri.conf.json). */
 export const APP_VERSION: string = packageJson.version;
-
-export const SCANNABLE_PLATFORMS = [
-  "steam",
-  "epic",
-  "gog",
-  "ubisoft",
-  "ea",
-  "Battle.net",
-  "xbox",
-  "amazon",
-  "rockstar",
-  "riot",
-  "hoyoplay",
-  "emulators",
-  "customFolders",
-  "customExecutables",
-] as const;
 
 export const EXPORT_COLUMNS = [
   "title",
@@ -151,17 +138,6 @@ export const DEFAULT_EXPORT_COLUMNS = [
   "genres",
   "lastPlayed",
 ] as const;
-
-export function isUncPath(path: string): boolean {
-  return /^[\\/]{2}/.test(path.trim());
-}
-
-export function isAbsoluteLocalPath(path: string): boolean {
-  const t = path.trim();
-  if (!t || isUncPath(t) || /[\u0000-\u001F\u007F]/.test(t)) return false;
-  if (/^[A-Za-z]:[\\/]/.test(t)) return true;
-  return t.startsWith("/");
-}
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
@@ -248,116 +224,6 @@ export function isCustomExecutableGame(game: DetectedGame, config: AppConfig): b
       standaloneGameId(entry) === game.id ||
       (gameExeKey !== null && normalizePathKey(entry) === gameExeKey)
   );
-}
-
-const GENERIC_BIN_DIRS = new Set([
-  "bin",
-  "binaries",
-  "win64",
-  "win32",
-  "x64",
-  "x86",
-  "release",
-  "game",
-  "retail",
-]);
-
-const CONTAINER_DIRS = new Set([
-  "desktop",
-  "downloads",
-  "documents",
-  "games",
-  "giochi",
-  "juegos",
-  "program files",
-  "program files (x86)",
-  "programs",
-  "apps",
-  "software",
-  "portable",
-  "indie",
-  "users",
-  "home",
-  "public",
-  "tmp",
-  "temp",
-  "roms",
-]);
-
-const GENERIC_EXE_STEMS = new Set([
-  "game",
-  "launcher",
-  "play",
-  "start",
-  "run",
-  "main",
-  "client",
-  "shipping",
-  "application",
-  "app",
-  "bin",
-  "win64",
-  "win32",
-]);
-
-function prettifyName(name: string): string {
-  const replaced = !name.includes(" ") && name.includes("_") ? name.replace(/_/g, " ") : name;
-  return replaced.trim().split(/\s+/).filter(Boolean).join(" ");
-}
-
-function prettifyExeStem(stem: string): string {
-  let working = stem;
-  for (const suffix of ["-Win64-Shipping", "-Win32-Shipping", "_Win64_Shipping"]) {
-    if (
-      working.length > suffix.length &&
-      working.toLowerCase().endsWith(suffix.toLowerCase())
-    ) {
-      working = working.slice(0, working.length - suffix.length);
-      break;
-    }
-  }
-  return prettifyName(working);
-}
-
-export function suggestTitleFromExePath(exePath: string): string {
-  const parts = exePath.trim().split(/[\\/]+/).filter(Boolean);
-  if (parts.length === 0) return "";
-  const file = parts[parts.length - 1];
-  const stem = file.toLowerCase().endsWith(".exe") ? file.slice(0, -4) : file;
-  const prettyStem = prettifyExeStem(stem);
-
-  let dirIdx = parts.length - 2;
-  while (dirIdx >= 0 && GENERIC_BIN_DIRS.has(parts[dirIdx].toLowerCase())) {
-    dirIdx -= 1;
-  }
-  const candidateDir =
-    dirIdx >= 0 && !/^[a-zA-Z]:$/.test(parts[dirIdx]) ? parts[dirIdx] : "";
-  const safeDirName =
-    candidateDir && !CONTAINER_DIRS.has(candidateDir.toLowerCase()) ? candidateDir : "";
-
-  if (!prettyStem || GENERIC_EXE_STEMS.has(prettyStem.toLowerCase())) {
-    if (safeDirName) {
-      const prettyDir = prettifyName(safeDirName);
-      if (prettyDir) return prettyDir;
-    }
-  }
-  return prettyStem || safeDirName;
-}
-
-function deriveSafeInstallDirPreview(exePath: string): string {
-  const normalized = exePath.trim().replace(/\\/g, "/");
-  const parts = normalized.split("/").filter(Boolean);
-  let dirIdx = parts.length - 2;
-  while (dirIdx >= 0 && GENERIC_BIN_DIRS.has(parts[dirIdx].toLowerCase())) {
-    dirIdx -= 1;
-  }
-  if (dirIdx < 0) return "";
-  const folderName = parts[dirIdx];
-  if (/^[a-zA-Z]:$/.test(folderName) || CONTAINER_DIRS.has(folderName.toLowerCase())) {
-    return "";
-  }
-  const prefix = normalized.startsWith("/") ? "/" : "";
-  return prefix + parts.slice(0, dirIdx + 1).join(exePath.includes("\\") ? "\\" : "/");
 }
 
 export function withDisabledScanners(raw: unknown): string[] {
@@ -637,9 +503,9 @@ function withPluginDefaults(raw: unknown): Record<string, PluginState> {
  */
 function previewLibrary(): DetectedGame[] {
   const supplied = (globalThis as { __KANSO_PREVIEW_GAMES__?: unknown }).__KANSO_PREVIEW_GAMES__;
-  return Array.isArray(supplied)
-    ? (supplied as DetectedGame[])
-    : [...PREVIEW_MOCK_GAMES, ...PREVIEW_MOCK_EMULATED_GAMES];
+  if (Array.isArray(supplied)) return supplied as DetectedGame[];
+  const samples = [...PREVIEW_MOCK_GAMES, ...PREVIEW_MOCK_EMULATED_GAMES];
+  return isMac ? withMacPaths(samples) : samples;
 }
 
 // Same ordering the desktop backend applies to a real scan
@@ -650,7 +516,7 @@ const BUILTIN_PREVIEW_GAME_IDS = new Set(previewGamesState.map((g) => g.id));
 
 function buildPreviewCustomExeGame(exePath: string, explicitTitle?: string): DetectedGame {
   const trimmed = exePath.trim();
-  const derived = suggestTitleFromExePath(trimmed) || "Local game";
+  const derived = suggestTitle(trimmed) || "Local game";
   const cleanedExplicit = explicitTitle
     ? explicitTitle
         .replace(/[\u0000-\u001F\u007F]/g, "")
@@ -667,7 +533,7 @@ function buildPreviewCustomExeGame(exePath: string, explicitTitle?: string): Det
     cleanTitle: title,
     platform: "standalone",
     platformAppId: null,
-    installDir: deriveSafeInstallDirPreview(trimmed),
+    installDir: gameFolder(trimmed),
     executablePath: trimmed,
     launchUri: null,
     steamgriddbId: null,
@@ -936,14 +802,7 @@ export async function addCustomExecutable(
   }
 
   const trimmed = exePath.trim();
-  const fileName = trimmed.split(/[\\/]/).pop() ?? "";
-  if (
-    !trimmed ||
-    trimmed.length > 520 ||
-    !isAbsoluteLocalPath(trimmed) ||
-    !/\.exe$/i.test(fileName) ||
-    fileName.slice(0, -4).trim().length === 0
-  ) {
+  if (!isProgramPath(trimmed)) {
     throw new Error("Invalid executable path");
   }
 
@@ -1518,7 +1377,7 @@ export async function setGameLocalCover(
       imagePath,
     });
   }
-  throw new Error("Selezione file locale disponibile nell'app Windows.");
+  throw new Error("Selezione file locale disponibile nell'app desktop.");
 }
 
 export async function setGameFavorite(
@@ -1758,7 +1617,7 @@ export async function launchGame(
   }
 
   throw new Error(
-    `Avvio disponibile nell'applicazione desktop Windows (${game.title}).`
+    `Avvio disponibile nell'app desktop (${game.title}).`
   );
 }
 
@@ -1805,7 +1664,7 @@ export async function installGame(game: DetectedGame): Promise<void> {
     await invoke<void>("install_game", { gameId: game.id });
     return;
   }
-  throw new Error(`Installazione disponibile nell'app Windows (${game.title}).`);
+  throw new Error(`Installazione disponibile nell'app desktop (${game.title}).`);
 }
 
 /** Stored emulator settings read back: well-formed entries only. */
@@ -1839,7 +1698,8 @@ export async function listEmulators(): Promise<EmulatorInfo[]> {
   // before the app loaded (an empty list: a PC with none), as for the games
   const supplied = (globalThis as { __KANSO_PREVIEW_EMULATORS__?: unknown })
     .__KANSO_PREVIEW_EMULATORS__;
-  const found = Array.isArray(supplied) ? (supplied as EmulatorInfo[]) : PREVIEW_MOCK_EMULATORS;
+  const samples = isMac ? withMacPaths(PREVIEW_MOCK_EMULATORS) : PREVIEW_MOCK_EMULATORS;
+  const found = Array.isArray(supplied) ? (supplied as EmulatorInfo[]) : samples;
   const config = await getSettings();
   const added: EmulatorInfo[] = config.emulators
     .filter((setting) => !found.some((known) => known.id === setting.id))
@@ -1861,7 +1721,7 @@ export async function launchEmulator(emulator: EmulatorInfo): Promise<void> {
     await invoke<void>("launch_emulator", { emulatorId: emulator.id });
     return;
   }
-  throw new Error(`Avvio disponibile nell'applicazione desktop Windows (${emulator.name}).`);
+  throw new Error(`Avvio disponibile nell'app desktop (${emulator.name}).`);
 }
 
 /** What Kanso recognises an executable as; `null` for a program it does not know. */
@@ -1876,12 +1736,18 @@ export async function identifyEmulator(exePath: string): Promise<EmulatorIdentit
   return null;
 }
 
+/** What the dialogs let the user pick as a program. A Mac app is a folder, but one that is picked as a file. */
+const PROGRAM_FILTERS = isMac
+  ? [{ name: "macOS", extensions: ["app"] }]
+  : [{ name: "Windows", extensions: ["exe"] }];
+
 export async function pickEmulatorExecutable(): Promise<string | null> {
   if (!isTauri()) return null;
   const selected = await open({
     directory: false,
     multiple: false,
-    filters: [{ name: "Windows", extensions: ["exe"] }],
+    // On a Mac some emulators are an app and some a bare program: anything can be picked
+    filters: isMac ? undefined : PROGRAM_FILTERS,
   });
   return typeof selected === "string" && selected.trim().length > 0 ? selected : null;
 }
@@ -1905,7 +1771,7 @@ export async function pickExecutableFile(): Promise<string | null> {
   const selected = await open({
     directory: false,
     multiple: false,
-    filters: [{ name: "Windows", extensions: ["exe"] }],
+    filters: PROGRAM_FILTERS,
   });
 
   return typeof selected === "string" && selected.trim().length > 0
@@ -2381,6 +2247,52 @@ export async function watchWindowExpanded(
   return appWindow.onResized(sync);
 }
 
+/**
+ * Reports whether the window is in full screen, now and whenever that changes: a Mac takes the
+ * buttons of the window away there. Resolves to the function that stops watching.
+ */
+export async function watchFullScreen(onChange: (isFullScreen: boolean) => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const appWindow = getCurrentWindow();
+  const sync = () => {
+    appWindow
+      .isFullscreen()
+      .then(onChange)
+      .catch(() => {});
+  };
+  sync();
+  return appWindow.onResized(sync);
+}
+
+/** Quits Kanso, once the games being played are written down. */
+export async function quitApp(): Promise<void> {
+  if (isTauri()) await invoke("quit_app");
+}
+
+/** What this system can do; the preview answers for the one it shows. */
+export async function getPlatformFeatures(): Promise<PlatformFeatures> {
+  if (isTauri()) return invoke<PlatformFeatures>("platform_features");
+  return featuresOf(isMac ? "mac" : "windows");
+}
+
+/**
+ * Reports what is chosen in the menu bar of a Mac: its items belong to the backend, what they
+ * open is here. Resolves to the function that stops watching.
+ */
+export async function watchMenuBar(handlers: {
+  onSettings: () => void;
+  onBigPicture: () => void;
+  onCheckUpdates: () => void;
+}): Promise<() => void> {
+  if (!isTauri() || !isMac) return () => {};
+  const stops = await Promise.all([
+    listen("menu:settings", () => handlers.onSettings()),
+    listen("menu:big-picture", () => handlers.onBigPicture()),
+    listen("menu:check-updates", () => handlers.onCheckUpdates()),
+  ]);
+  return () => stops.forEach((stop) => stop());
+}
+
 /* ------------------------------------------------------------ big picture */
 
 /**
@@ -2414,7 +2326,7 @@ let previewVolume: PcVolume = { percent: 45, muted: false };
 /** How loud the PC is and how it is connected. */
 export async function getPcStatus(): Promise<PcStatus> {
   if (isTauri()) return invoke<PcStatus>("pc_status");
-  return { volume: previewVolume, network: "wired" };
+  return { volume: previewVolume, network: "wired", battery: isMac ? { percent: 76, charging: false } : null };
 }
 
 /** Sets the volume of the PC; resolves to what it became. */
@@ -2445,17 +2357,19 @@ export async function closeGame(gameId: string, byForce: boolean): Promise<boole
 }
 
 /**
- * Reports that Big Picture was asked for from outside (a shortcut, another program), and
- * which game started from it is open, `null` once it closes. Resolves to the function that
- * stops watching.
+ * Reports that Big Picture was asked for from outside (a shortcut, another program), that the
+ * window left it by itself (on a Mac, a gesture of the system ends full screen), and which game
+ * started from it is open, `null` once it closes. Resolves to the function that stops watching.
  */
 export async function watchBigPicture(handlers: {
   onOpen: () => void;
+  onLeft: () => void;
   onPlaying: (gameId: string | null) => void;
 }): Promise<() => void> {
   if (!isTauri()) return () => {};
   const stops = await Promise.all([
     listen("big-picture:open", () => handlers.onOpen()),
+    listen("big-picture:left", () => handlers.onLeft()),
     listen<string | null>("big-picture:playing", (ev) => handlers.onPlaying(ev.payload)),
   ]);
   return () => stops.forEach((stop) => stop());
@@ -2949,8 +2863,8 @@ function previewSampleUpdate(): AppUpdateInfo | null {
       ].join("\n"),
       publishedAt: new Date().toISOString(),
       releaseUrl: "https://github.com/SpheralComa441/Kanso/releases",
-      installerKind: "nsis",
-      assetName: `Kanso_${next}_x64-setup.exe`,
+      installerKind: isMac ? "app" : "nsis",
+      assetName: `Kanso_${next}_${isMac ? "universal.app.tar.gz" : "x64-setup.exe"}`,
       assetSize: 7_450_000,
     };
   }
@@ -2971,7 +2885,8 @@ export async function checkForUpdate(force = false): Promise<UpdateCheckResult> 
 
 /**
  * Downloads, verifies (SHA-256), and starts the installer for `version`.
- * On Windows, Kanso exits once the installer launches and reopens on the new version.
+ * Kanso exits once the installer launches (on a Mac, once the new app is in place) and reopens
+ * on the new version.
  */
 export async function installAppUpdate(version: string): Promise<void> {
   if (isTauri()) {

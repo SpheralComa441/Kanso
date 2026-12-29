@@ -28,6 +28,7 @@
 //! The layout of the envelope follows the open-source "Ubisoft Connect cache importer" for
 //! Playnite. If the client changes its format again, this reader simply finds no games.
 
+use super::proto::{ProtoReader, ProtoValue};
 use crate::cleaner::clean_game_title;
 use crate::models::GamePlatform;
 use crate::owned::OwnedGame;
@@ -393,93 +394,10 @@ fn read_product(configuration: &str) -> Option<Product> {
     })
 }
 
-/// A value of a protocol-buffers field, as far as this file needs to tell them apart.
-enum ProtoValue<'a> {
-    Number(u64),
-    Bytes(&'a [u8]),
-    /// A fixed-width number: nothing here uses one.
-    Other,
-}
-
-/// Walks the fields of one protocol-buffers message, never reading past its end.
-struct ProtoReader<'a> {
-    data: &'a [u8],
-    position: usize,
-}
-
-impl<'a> ProtoReader<'a> {
-    fn new(data: &'a [u8]) -> Self {
-        Self { data, position: 0 }
-    }
-
-    /// The next field as (number, value). `None`: the message is over. `Some(None)`: what
-    /// follows is not a well-formed field.
-    fn next_field(&mut self) -> Option<Option<(u64, ProtoValue<'a>)>> {
-        if self.position >= self.data.len() {
-            return None;
-        }
-        Some(self.read_field())
-    }
-
-    fn read_field(&mut self) -> Option<(u64, ProtoValue<'a>)> {
-        let key = self.varint()?;
-        let number = key >> 3;
-        let value = match key & 7 {
-            0 => ProtoValue::Number(self.varint()?),
-            1 => {
-                self.take(8)?;
-                ProtoValue::Other
-            }
-            2 => {
-                let length = usize::try_from(self.varint()?).ok()?;
-                ProtoValue::Bytes(self.take(length)?)
-            }
-            5 => {
-                self.take(4)?;
-                ProtoValue::Other
-            }
-            _ => return None,
-        };
-        (number != 0).then_some((number, value))
-    }
-
-    fn varint(&mut self) -> Option<u64> {
-        let mut value: u64 = 0;
-        for shift in (0..64).step_by(7) {
-            let byte = *self.data.get(self.position)?;
-            self.position += 1;
-            value |= u64::from(byte & 0x7f) << shift;
-            if byte & 0x80 == 0 {
-                return Some(value);
-            }
-        }
-        None
-    }
-
-    fn take(&mut self, length: usize) -> Option<&'a [u8]> {
-        let end = self.position.checked_add(length)?;
-        let slice = self.data.get(self.position..end)?;
-        self.position = end;
-        Some(slice)
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::super::proto::testing::{field, varint};
     use super::*;
-
-    fn varint(mut value: u64) -> Vec<u8> {
-        let mut out = Vec::new();
-        loop {
-            let byte = (value & 0x7f) as u8;
-            value >>= 7;
-            if value == 0 {
-                out.push(byte);
-                return out;
-            }
-            out.push(byte | 0x80);
-        }
-    }
 
     fn entry(product_id: u64, install_id: u64, configuration: &str) -> Vec<u8> {
         let mut message = Vec::new();
@@ -559,7 +477,7 @@ localizations:
         assert!(!odyssey.is_installed);
         assert_eq!(odyssey.install_dir, "");
         assert_eq!(odyssey.launch_uri.as_deref(), Some("uplay://launch/5059/0"));
-        assert_eq!(odyssey.install_uri().as_deref(), Some("uplay://launch/5059/0"));
+        assert_eq!(odyssey.install_uri_on(crate::Os::Windows).as_deref(), Some("uplay://launch/5059/0"));
         // Name and artwork were keys of the localization table
         assert_eq!(
             odyssey.cover_path.as_deref(),
@@ -589,13 +507,6 @@ localizations:
         assert_eq!(games.len(), 3);
         // A length that runs past the end of the file
         assert!(parse_ubisoft_cache(&[0x0a, 0xff, 0xff, 0x03, 0x08, 0x01]).is_none());
-    }
-
-    fn field(number: u8, payload: &[u8]) -> Vec<u8> {
-        let mut out = vec![(number << 3) | 2];
-        out.extend(varint(payload.len() as u64));
-        out.extend(payload);
-        out
     }
 
     const KEY_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -699,7 +610,7 @@ localizations:
         assert!(read_owned_ubisoft_games(&cache).is_empty());
 
         // The same key, protected by Windows for this user as the client does
-        let protected = crate::secrets::protect(&KEY).unwrap();
+        let protected = crate::secrets::protect(&KEY, "").unwrap();
         std::fs::write(store.join(format!("{KEY_ID}.bin")), protected).unwrap();
         assert_eq!(read_owned_ubisoft_games(&cache).len(), 3);
     }

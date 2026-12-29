@@ -8,9 +8,10 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { commandKey, commandOfKey, commandOfPad, type BigCommand } from "../../lib/bigPicture";
+import { commandKey, commandOfKey, commandOfPad, isKeyOfOthers, type BigCommand } from "../../lib/bigPicture";
 import { ECHO_MS, EchoFilter, PadReader, padKind, PadWatch, type PadEvent, type PadKind } from "../../lib/gamepad";
 import type { BigSound } from "../../lib/bigPictureSounds";
+import { isMac } from "../../lib/platform";
 import { findSpatialNext, focusableIn, focusedElement, isVisible } from "../../lib/spatialFocus";
 
 /**
@@ -253,8 +254,7 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
     let waiting: KeyboardEvent[] = [];
     let keyTimer = 0;
     const onKeyDown = (event: KeyboardEvent) => {
-      // The full-screen key belongs to who opened Big Picture, and the ones with Alt to Windows
-      if (event.key === "F11" || event.altKey) return;
+      if (isKeyOfOthers(event, isMac)) return;
       if (SYSTEM_KEYS.test(event.key)) {
         activity.current?.();
         return;
@@ -347,6 +347,12 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
       event.preventDefault();
       event.stopImmediatePropagation();
     };
+    // The webview of a Mac moves the focus to a button that is clicked only when the page gave it
+    // a tabindex: without one the focus is lost, and Home does not know what was chosen
+    const letFocusFollow = (event: MouseEvent) => {
+      const button = event.target instanceof Element ? event.target.closest("button") : null;
+      if (button && !button.hasAttribute("tabindex")) button.tabIndex = 0;
+    };
     const onWheel = (event: WheelEvent) => {
       if (isPadBusy() || watch.isNudged(performance.now())) event.preventDefault();
     };
@@ -360,6 +366,7 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
     // Before anything on the page hears of it
     window.addEventListener("pointerdown", onPointerDown, { capture: true });
     clicks.forEach((type) => window.addEventListener(type, onClick, { capture: true }));
+    if (isMac) window.addEventListener("mousedown", letFocusFollow, { capture: true });
     window.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("mousemove", onPointer, { passive: true });
     window.addEventListener("mousedown", onPointer, { passive: true });
@@ -375,6 +382,7 @@ export function BigInputProvider({ children, pageCommands, onActivity, onSound }
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointerdown", onPointerDown, { capture: true });
       clicks.forEach((type) => window.removeEventListener(type, onClick, { capture: true }));
+      window.removeEventListener("mousedown", letFocusFollow, { capture: true });
       window.removeEventListener("wheel", onWheel);
       window.removeEventListener("mousemove", onPointer);
       window.removeEventListener("mousedown", onPointer);

@@ -20,6 +20,7 @@ import {
 import { useI18n, type I18n } from "../i18n";
 import { formatGameCard, getPlaySessions, resolveCoverUrl } from "../lib/backend";
 import { GAME_STATUSES, genreKey } from "../lib/library";
+import { isMac } from "../lib/platform";
 import { addDays } from "../lib/stats";
 import { PLATFORM_META, canInstall, platformLabel, uninstallMode, sourceOf } from "../lib/platforms";
 import { useBrokenCovers } from "../lib/useBrokenCovers";
@@ -438,7 +439,9 @@ function Actions({
       ? "detail.uninstallHelp"
       : game.platform === "xbox"
         ? "detail.uninstallInWindows"
-        : "detail.uninstallInClient",
+        : isMac && game.platform === "gog"
+          ? "detail.uninstallGogOnMac"
+          : "detail.uninstallInClient",
     { client: platformLabel(sourceOf(game), t) }
   );
   const secondary =
@@ -1779,7 +1782,9 @@ export function GameDetail({ game: openGame, layout, compact = false, isTopmost,
   useEffect(() => {
     if (!gameId || !isTopmost) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) onClose();
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);

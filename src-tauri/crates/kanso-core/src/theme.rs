@@ -1815,6 +1815,12 @@ fn stem_to_theme_id(stem: &str) -> String {
     id
 }
 
+/// `._dracula.json`, which a Mac leaves beside `dracula.json` when it copies it to a disk of
+/// another system, is no theme: and its name would make it the same one.
+fn is_hidden_file(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| crate::plugins::registry::is_hidden_name(&name.to_string_lossy()))
+}
+
 fn find_user_theme_files(themes_dir: &Path, id: &str) -> Vec<PathBuf> {
     let mut matches = Vec::new();
     let canonical = theme_path(themes_dir, id);
@@ -1825,7 +1831,7 @@ fn find_user_theme_files(themes_dir: &Path, id: &str) -> Vec<PathBuf> {
     }
     if let Ok(entries) = fs::read_dir(themes_dir) {
         for path in entries.flatten().map(|entry| entry.path()) {
-            if path == canonical || !path.is_file() {
+            if path == canonical || !path.is_file() || is_hidden_file(&path) {
                 continue;
             }
             let is_json = path
@@ -1864,7 +1870,7 @@ pub fn list_user_themes(themes_dir: &Path) -> (Vec<Theme>, Vec<String>) {
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        if !is_json || !path.is_file() {
+        if !is_json || !path.is_file() || is_hidden_file(&path) {
             continue;
         }
         // A file dropped in by hand may have any name: derive a safe id from it
@@ -2799,6 +2805,20 @@ mod tests {
         let exported = tmp.path().join("share.json");
         export_theme_file(&saved, &exported).unwrap();
         assert_eq!(Theme::from_json(&fs::read_to_string(&exported).unwrap()).unwrap().colors.accent, "#00ff00");
+    }
+
+    #[test]
+    fn what_a_mac_leaves_beside_a_theme_is_not_taken_for_one() {
+        let tmp = tempdir().unwrap();
+        fs::write(tmp.path().join("nord-night.json"), NORD).unwrap();
+        fs::write(tmp.path().join("._nord-night.json"), b"\x00\x05\x16\x07").unwrap();
+        let (themes, warnings) = list_user_themes(tmp.path());
+        assert_eq!(themes.len(), 1);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // Nor does it go, or stay, in place of the theme
+        delete_user_theme(tmp.path(), "nord-night").unwrap();
+        assert!(!tmp.path().join("nord-night.json").exists());
+        assert!(delete_user_theme(tmp.path(), "nord-night").is_err());
     }
 
     #[test]

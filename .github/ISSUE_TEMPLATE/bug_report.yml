@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thank you for taking the time. Please leave out anything personal: account names,
-        e-mail addresses, API keys, and the name of your Windows user in folder paths.
+        e-mail addresses, API keys, and the name of your Windows or Mac user in folder paths.
   - type: textarea
     id: what
     attributes:
@@ -18,14 +18,15 @@ body:
     id: version
     attributes:
       label: Kanso version
-      description: The version of the installer you used (for example 0.4.0).
+      description: The version of the file you installed (for example 0.4.0).
     validations:
       required: true
   - type: input
-    id: windows
+    id: system
     attributes:
-      label: Windows version
-      placeholder: Windows 11 24H2
+      label: Windows or macOS version
+      description: For a Mac, also whether it has an Apple or an Intel processor.
+      placeholder: Windows 11 24H2, or macOS 26.2 on Apple silicon
   - type: dropdown
     id: area
     attributes:
@@ -39,7 +40,8 @@ body:
         - Themes
         - Plugins
         - Emulators
-        - DLSS
+        - DLSS (Windows)
+        - Installing, opening or updating Kanso itself
         - Something else
   - type: textarea
     id: more

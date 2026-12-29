@@ -67,6 +67,12 @@ pub fn bundled_plugins() -> Vec<Plugin> {
         .collect()
 }
 
+/// Whether a file or folder with this name is not the user's own doing: a hidden one, among them
+/// the `._name` a Mac writes beside a file on the disks of others, or what it adds to an archive.
+pub(crate) fn is_hidden_name(name: &str) -> bool {
+    name.starts_with('.') || name.eq_ignore_ascii_case("__MACOSX")
+}
+
 /// Every available plugin: the shipped ones (unless replaced) followed by the user's, by name.
 /// The second value lists the folders that could not be loaded, one message each.
 pub fn load_plugins(user_dir: &Path) -> (Vec<Plugin>, Vec<String>) {
@@ -74,7 +80,14 @@ pub fn load_plugins(user_dir: &Path) -> (Vec<Plugin>, Vec<String>) {
     let mut user_plugins: Vec<Plugin> = Vec::new();
 
     let mut folders: Vec<PathBuf> = fs::read_dir(user_dir)
-        .map(|entries| entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|e| !is_hidden_name(&e.file_name().to_string_lossy()))
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
         .unwrap_or_default();
     folders.sort();
     for folder in folders {
@@ -203,6 +216,20 @@ mod tests {
         )
         .unwrap();
         fs::write(folder.join(ENTRY_FILE), "kanso.plugin({ gameDetails: () => null });").unwrap();
+    }
+
+    #[test]
+    fn the_folders_a_mac_adds_to_an_archive_are_not_plugins() {
+        let tmp = tempdir().unwrap();
+        write_plugin(&tmp.path().join("my-plugin"), "my-plugin", "1.0.0");
+        write_plugin(&tmp.path().join("__MACOSX"), "my-plugin", "1.0.0");
+        write_plugin(&tmp.path().join(".git"), "hidden", "1.0.0");
+        fs::create_dir_all(tmp.path().join("__MACOSX/my-plugin")).unwrap();
+        let (plugins, warnings) = load_plugins(tmp.path());
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mine: Vec<&str> =
+            plugins.iter().filter(|p| p.source != PluginSource::Bundled).map(|p| p.manifest.id.as_str()).collect();
+        assert_eq!(mine, ["my-plugin"]);
     }
 
     #[test]

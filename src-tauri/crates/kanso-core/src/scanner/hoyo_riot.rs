@@ -1,8 +1,9 @@
-//! Riot Client & HoYoPlay installed-game scanners (Windows read-only).
+//! Riot Client & HoYoPlay installed-game scanners (read-only).
 //!
 //! - **Riot Client (`GamePlatform::Riot`)**: reads `%PROGRAMDATA%\Riot Games\Metadata\*\*.product_settings.yaml`
 //!   and `%PROGRAMDATA%\Riot Games\RiotClientInstalls.json`, falling back to Riot `Uninstall` registry keys
-//!   while skipping the Riot Client and Riot Vanguard entries.
+//!   while skipping the Riot Client and Riot Vanguard entries. On a Mac the same files are in
+//!   `/Users/Shared/Riot Games`, and a game is an app (`League of Legends.app`).
 //! - **HoYoPlay (`GamePlatform::HoYoPlay`)**: reads `HKCU\Software\Cognosphere\HYP*` / `HKCU\Software\miHoYo\HYP*`
 //!   (`GameInstallPath`) and HoYoPlay `Uninstall` entries (`HYP_*` / Cognosphere / HoYoverse / miHoYo)
 //!   while skipping the HoYoPlay launcher itself.
@@ -12,7 +13,9 @@ use super::registry::{
     read_registry_subkeys, read_uninstall_entries, RegistryEntry, RegistryHive,
 };
 use crate::cleaner::clean_game_title;
+use crate::mac_bundle;
 use crate::models::{DetectedGame, GamePlatform, SourceScanOutput};
+use crate::platform::Os;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -29,9 +32,9 @@ const HOYO_REGISTRY_KEYS: &[(RegistryHive, &str)] = &[
 ];
 
 pub fn scan_riot_installed() -> SourceScanOutput {
-    let metadata_root = default_riot_metadata_root();
+    let metadata_root = riot_root(Os::HERE).map(|root| root.join("Metadata"));
     let entries = read_uninstall_entries();
-    scan_riot_from_sources(metadata_root.as_deref(), &entries)
+    scan_riot_from_sources(Os::HERE, metadata_root.as_deref(), &entries)
 }
 
 pub fn scan_hoyoplay_installed() -> SourceScanOutput {
@@ -66,18 +69,26 @@ struct RiotClientInstallsJson {
     rc_beta: Option<String>,
 }
 
-/// Locates `RiotClientServices.exe` via `%PROGRAMDATA%\Riot Games\RiotClientInstalls.json`
-/// so the Windows launcher can pass `--launch-product=... --launch-patchline=...`.
+/// The Riot client's program, which starts a game when it is handed `--launch-product=...
+/// --launch-patchline=...`: the `RiotClientServices.exe` that `RiotClientInstalls.json` names.
+///
+/// On a Mac it is the program inside the client's app, to be started directly: the app opened
+/// the way the Finder does it would not hand the arguments to a client that is already running.
 pub fn find_riot_client_exe() -> Option<PathBuf> {
-    let pd = std::env::var_os("PROGRAMDATA")?;
-    let installs_file = PathBuf::from(pd)
-        .join("Riot Games")
-        .join("RiotClientInstalls.json");
-    find_riot_client_exe_from_file(&installs_file)
+    find_riot_client_in(Os::HERE, &riot_root(Os::HERE)?)
+}
+
+fn find_riot_client_in(os: Os, root: &Path) -> Option<PathBuf> {
+    find_riot_client_exe_from_file(&root.join("RiotClientInstalls.json")).or_else(|| {
+        // Where the client for the Mac always puts itself
+        let usual = root.join("Riot Client.app/Contents/MacOS/RiotClientServices");
+        (os.is_mac() && usual.is_file()).then_some(usual)
+    })
 }
 
 pub fn find_riot_client_exe_from_file(path: &Path) -> Option<PathBuf> {
-    let raw = fs::read_to_string(path).ok()?;
+    // Every user of the Mac can write where this is: a pipe left there would never end
+    let raw = path.is_file().then(|| fs::read_to_string(path).ok())??;
     let parsed: RiotClientInstallsJson = serde_json::from_str(&raw).ok()?;
     for candidate in [parsed.rc_live, parsed.rc_default, parsed.rc_beta]
         .into_iter()
@@ -91,19 +102,47 @@ pub fn find_riot_client_exe_from_file(path: &Path) -> Option<PathBuf> {
         if pb.is_file() {
             return Some(pb);
         }
+        // The client's app, where its program was expected: the program is inside
+        if let Some(program) = mac_bundle::read(&pb).and_then(|app| app.executable) {
+            return Some(program);
+        }
     }
     None
 }
 
-fn default_riot_metadata_root() -> Option<PathBuf> {
-    let pd = std::env::var_os("PROGRAMDATA")?;
-    Some(PathBuf::from(pd).join("Riot Games").join("Metadata"))
+/// Where the Riot client keeps what all the users of the computer share.
+fn riot_root(os: Os) -> Option<PathBuf> {
+    if os.is_mac() {
+        return Some(PathBuf::from("/Users/Shared/Riot Games"));
+    }
+    Some(PathBuf::from(std::env::var_os("PROGRAMDATA")?).join("Riot Games"))
+}
+
+/// The app of a game on a Mac. The client is told by Riot to install each game as one
+/// ("League of Legends.app"), so the path in its settings is the app, or in it; where it is the
+/// folder around it, only an app with the name of the game is taken. That folder may be the one
+/// of all the apps: it never stands for the game.
+fn mac_riot_app(install_path: &Path, title: &str, patchline: &str) -> Option<PathBuf> {
+    // Written the plain way, without a slash at the end
+    let path: PathBuf = install_path.components().collect();
+    let app = mac_bundle::enclosing_app(&path).unwrap_or_else(|| match patchline {
+        "pbe" => path.join(format!("{title} (PBE).app")),
+        _ => path.join(format!("{title}.app")),
+    });
+    (app.is_absolute() && app.is_dir()).then_some(app)
+}
+
+/// What the client for the Mac also keeps settings of and is no game of its own: itself, the
+/// content the League of Legends client downloads for its matches, and the updates.
+fn is_riot_component(product: &str, patchline: &str) -> bool {
+    matches!(product, "riot client" | "league_of_legends_game") || patchline == "game_patch"
 }
 
 fn riot_display_name(product_id: &str) -> String {
     match product_id.trim().to_ascii_lowercase().as_str() {
         "valorant" => "VALORANT".to_string(),
         "league_of_legends" => "League of Legends".to_string(),
+        "teamfighttactics" => "Teamfight Tactics".to_string(),
         "bacon" => "Legends of Runeterra".to_string(),
         "2xko" | "lion" => "2XKO".to_string(),
         other => other
@@ -229,6 +268,7 @@ pub fn is_riot_uninstall_entry(entry: &RegistryEntry) -> bool {
 }
 
 pub fn scan_riot_from_sources(
+    os: Os,
     metadata_root: Option<&Path>,
     uninstall_entries: &[RegistryEntry],
 ) -> SourceScanOutput {
@@ -304,9 +344,21 @@ pub fn scan_riot_from_sources(
                     };
                     let product = yaml_product.unwrap_or(folder_product);
                     let product_lower = product.trim().to_ascii_lowercase();
-                    if product_lower.is_empty() || product_lower.contains("riot_client") {
+                    if product_lower.is_empty()
+                        || product_lower.contains("riot_client")
+                        || os.is_mac() && is_riot_component(&product_lower, &patchline)
+                    {
                         continue;
                     }
+                    let (install_dir, mac_app) = if os.is_mac() {
+                        let title = riot_display_name(&product_lower);
+                        let Some(app) = mac_riot_app(Path::new(&install_dir), &title, &patchline) else {
+                            continue;
+                        };
+                        (app.to_string_lossy().to_string(), Some(app))
+                    } else {
+                        (install_dir, None)
+                    };
                     let install_path = Path::new(&install_dir);
                     if !install_path.is_dir() {
                         continue;
@@ -322,7 +374,9 @@ pub fn scan_riot_from_sources(
                         .get(&dir_key)
                         .cloned()
                         .unwrap_or_else(|| (riot_display_name(&product_lower), None));
-                    let exe = pick_main_executable(install_path, &title)
+                    let version = version.or_else(|| mac_bundle::read(mac_app.as_deref()?)?.version);
+                    let exe = mac_app
+                        .or_else(|| pick_main_executable(install_path, &title))
                         .map(|p| p.to_string_lossy().to_string());
                     let mut game = DetectedGame::new_detected(
                         id,
@@ -644,7 +698,7 @@ mod tests {
             ),
         ];
 
-        let out = scan_riot_from_sources(Some(&metadata_root), &uninstall);
+        let out = scan_riot_from_sources(Os::Windows, Some(&metadata_root), &uninstall);
         assert!(out.warnings.is_empty());
         assert_eq!(out.games.len(), 2);
         assert_eq!(out.games[0].id, "riot:valorant");
@@ -676,6 +730,123 @@ mod tests {
         )
         .unwrap();
         assert_eq!(find_riot_client_exe_from_file(&cfg), Some(rc));
+    }
+
+    /// Writes the settings the Riot client keeps of a product.
+    fn riot_settings(metadata_root: &Path, folder: &str, lines: &str) {
+        let dir = metadata_root.join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        // Quoted text doubles its backslashes, which the paths of Windows are full of
+        fs::write(dir.join(format!("{folder}.product_settings.yaml")), lines.replace('\\', "\\\\")).unwrap();
+    }
+
+    #[test]
+    fn on_a_mac_a_riot_game_is_the_app_its_settings_name() {
+        let dir = tempdir().unwrap();
+        let metadata_root = dir.path().join("Metadata");
+        let applications = dir.path().join("Applications");
+        let info = [("CFBundleExecutable", "LeagueofLegends"), ("CFBundleShortVersionString", "16.24")];
+        let league = mac_bundle::testing::app(&applications, "League of Legends", &info);
+        // This one has not the insides of an app, only its name: the client starts it all the same
+        let tactics = applications.join("Teamfight Tactics.app");
+        fs::create_dir_all(&tactics).unwrap();
+        let folder = applications.to_string_lossy();
+        riot_settings(
+            &metadata_root,
+            "league_of_legends.live",
+            &format!("product_install_full_path: \"{}/\"\nproduct_install_root: \"{folder}/\"\n", league.display()),
+        );
+        // Only the folder around the game is named
+        riot_settings(&metadata_root, "teamfighttactics.live", &format!("product_install_root: \"{folder}\"\n"));
+        // What the client keeps beside the games, even with the path of one
+        for component in ["Riot Client", "riot_client.live", "league_of_legends.live.game_patch", "league_of_legends_game.live"] {
+            riot_settings(&metadata_root, component, &format!("product_install_full_path: \"{}\"\n", tactics.display()));
+        }
+        // A game that is no longer there, and one nothing on the disk confirms
+        riot_settings(&metadata_root, "valorant.live", &format!("product_install_full_path: \"{folder}/VALORANT.app\"\n"));
+        riot_settings(&metadata_root, "bacon.live", &format!("product_install_root: \"{folder}\"\n"));
+
+        let out = scan_riot_from_sources(Os::MacOs, Some(&metadata_root), &[]);
+        let found: Vec<(&str, &str, Option<&str>)> = out
+            .games
+            .iter()
+            .map(|game| (game.id.as_str(), game.title.as_str(), game.platform_app_id.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("riot:league-of-legends", "League of Legends", Some("league_of_legends:live")),
+                ("riot:teamfighttactics", "Teamfight Tactics", Some("teamfighttactics:live")),
+            ]
+        );
+        for (game, app) in out.games.iter().zip([&league, &tactics]) {
+            assert_eq!(game.executable_path.as_deref(), app.to_str());
+            assert_eq!(game.install_dir, app.to_string_lossy(), "never the folder of all the apps");
+        }
+        assert_eq!(out.games[0].version.as_deref(), Some("16.24"));
+        assert_eq!(out.games[1].version, None);
+    }
+
+    #[test]
+    fn on_a_mac_the_test_realm_is_found_by_its_own_name() {
+        let dir = tempdir().unwrap();
+        let metadata_root = dir.path().join("Metadata");
+        fs::create_dir_all(dir.path().join("League of Legends.app")).unwrap();
+        riot_settings(&metadata_root, "league_of_legends.pbe", &format!("product_install_root: \"{}\"\n", dir.path().display()));
+        assert!(scan_riot_from_sources(Os::MacOs, Some(&metadata_root), &[]).games.is_empty(), "that is the live one");
+
+        let pbe = dir.path().join("League of Legends (PBE).app");
+        fs::create_dir_all(pbe.join("Contents/LoL")).unwrap();
+        let inside = format!("product_install_full_path: \"{}/Contents/LoL\"\n", pbe.display());
+        for settings in [None, Some(inside)] {
+            if let Some(settings) = settings {
+                riot_settings(&metadata_root, "league_of_legends.pbe", &settings);
+            }
+            let games = scan_riot_from_sources(Os::MacOs, Some(&metadata_root), &[]).games;
+            assert_eq!(games[0].platform_app_id.as_deref(), Some("league_of_legends:pbe"));
+            assert_eq!(games[0].executable_path.as_deref(), pbe.to_str(), "the app, even when a folder in it is named");
+        }
+    }
+
+    #[test]
+    fn teamfight_tactics_has_its_name_on_windows_too() {
+        let dir = tempdir().unwrap();
+        let metadata_root = dir.path().join("Metadata");
+        let folder = dir.path().join("TFT");
+        fs::create_dir_all(&folder).unwrap();
+        riot_settings(&metadata_root, "teamfighttactics.live", &format!("product_install_full_path: \"{}\"\n", folder.display()));
+        let games = scan_riot_from_sources(Os::Windows, Some(&metadata_root), &[]).games;
+        assert_eq!((games[0].id.as_str(), games[0].title.as_str()), ("riot:teamfighttactics", "Teamfight Tactics"));
+        assert_eq!(games[0].install_dir, folder.to_string_lossy());
+    }
+
+    #[test]
+    fn on_a_mac_the_riot_client_is_the_program_inside_its_app() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("Riot Games");
+        assert_eq!(find_riot_client_in(Os::MacOs, &root), None);
+
+        let info = [("CFBundleExecutable", "RiotClientServices")];
+        let usual = mac_bundle::testing::app(&root, "Riot Client", &info).join("Contents/MacOS/RiotClientServices");
+        assert_eq!(find_riot_client_in(Os::MacOs, &root), Some(usual.clone()), "no list of clients: the usual place");
+        assert_eq!(find_riot_client_in(Os::Windows, &root), None);
+
+        // The list names another, by its program or by its app: it is the program either way
+        let moved = mac_bundle::testing::app(&dir.path().join("Applications"), "Riot Client", &info);
+        let program = moved.join("Contents/MacOS/RiotClientServices");
+        for named in [&program, &moved] {
+            let list = serde_json::json!({ "associated_client": {}, "rc_default": named, "rc_live": named });
+            fs::write(root.join("RiotClientInstalls.json"), list.to_string()).unwrap();
+            assert_eq!(find_riot_client_in(Os::MacOs, &root), Some(program.clone()));
+        }
+        // One that is gone
+        fs::write(root.join("RiotClientInstalls.json"), r#"{"rc_live":"/nowhere/RiotClientServices"}"#).unwrap();
+        assert_eq!(find_riot_client_in(Os::MacOs, &root), Some(usual));
+    }
+
+    #[test]
+    fn the_riot_client_keeps_its_records_in_one_place_on_a_mac() {
+        assert_eq!(riot_root(Os::MacOs), Some(PathBuf::from("/Users/Shared/Riot Games")));
     }
 
     #[test]
@@ -802,7 +973,7 @@ mod tests {
             ),
         ];
 
-        let out = scan_riot_from_sources(Some(&metadata_root), &uninstall);
+        let out = scan_riot_from_sources(Os::Windows, Some(&metadata_root), &uninstall);
         assert_eq!(out.games.len(), 1);
         assert_eq!(out.games[0].id, "riot:valorant");
         assert_eq!(out.games[0].platform_app_id.as_deref(), Some("valorant:live"));

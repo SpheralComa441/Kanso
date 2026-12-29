@@ -18,6 +18,7 @@ pub const STEAM_ROOT_OVERRIDE_ENV: &str = "KANSO_STEAM_ROOT";
 
 /// Reads the Steam installation path from the Windows Registry:
 /// `HKCU\Software\Valve\Steam` -> `SteamPath`, with fallbacks to `HKLM` and standard paths.
+/// On a Mac it is always `~/Library/Application Support/Steam`.
 /// A valid directory in [`STEAM_ROOT_OVERRIDE_ENV`] takes precedence over all of them.
 pub fn detect_steam_root() -> Option<PathBuf> {
     if let Some(overridden) = std::env::var_os(STEAM_ROOT_OVERRIDE_ENV) {
@@ -63,10 +64,24 @@ pub fn detect_steam_root() -> Option<PathBuf> {
         None
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        steam_root_on_a_mac(&super::application_support()?)
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         None
     }
+}
+
+/// The client's folder on a Mac, given `~/Library/Application Support`: below it everything has
+/// the names it has on Windows. `Steam.app` is not it: that is only what downloads the client.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn steam_root_on_a_mac(application_support: &Path) -> Option<PathBuf> {
+    let root = application_support.join("Steam");
+    // Uninstalling Steam, or a game that looks for it, can leave an empty folder behind
+    (root.join("steamapps").is_dir() || root.join("config").is_dir()).then_some(root)
 }
 
 #[cfg(target_os = "windows")]
@@ -678,6 +693,58 @@ mod tests {
         let ids: HashSet<_> = scan.games.iter().map(|g| g.id.as_str()).collect();
         assert!(ids.contains("steam:1091500"));
         assert!(ids.contains("steam:1245620"));
+    }
+
+    #[test]
+    fn steam_on_a_mac_is_in_the_users_library_folder_once_it_has_run() {
+        let support = tempdir().expect("tempdir");
+        let root = support.path().join("Steam");
+        assert_eq!(steam_root_on_a_mac(support.path()), None);
+        fs::create_dir_all(root.join("logs")).unwrap();
+        assert_eq!(steam_root_on_a_mac(support.path()), None, "a folder left behind is not Steam");
+        fs::create_dir_all(root.join("config")).unwrap();
+        assert_eq!(steam_root_on_a_mac(support.path()), Some(root.clone()));
+
+        // Signed in but nothing installed here yet, or the other way round: both are Steam
+        fs::remove_dir(root.join("config")).unwrap();
+        fs::create_dir_all(root.join("steamapps")).unwrap();
+        assert_eq!(steam_root_on_a_mac(support.path()), Some(root));
+    }
+
+    #[test]
+    fn a_library_on_another_disk_of_a_mac_is_scanned_too() {
+        let support = tempdir().expect("tempdir");
+        let disk = tempdir().expect("tempdir");
+        let library = disk.path().join("SteamLibrary");
+        fs::create_dir_all(library.join("steamapps/common/Hades")).unwrap();
+        let steamapps = support.path().join("Steam/steamapps");
+        fs::create_dir_all(&steamapps).unwrap();
+        fs::write(
+            steamapps.join("libraryfolders.vdf"),
+            format!(
+                "\"libraryfolders\"\n{{\n\"0\"\n{{\n\"path\" \"{}\"\n}}\n\"1\"\n{{\n\"path\" \"{}\"\n}}\n}}\n",
+                vdf_path(&support.path().join("Steam")),
+                vdf_path(&library)
+            ),
+        )
+        .unwrap();
+        fs::write(
+            library.join("steamapps/appmanifest_1145360.acf"),
+            "\"AppState\"\n{\n\"appid\" \"1145360\"\n\"name\" \"Hades\"\n\"installdir\" \"Hades\"\n}\n",
+        )
+        .unwrap();
+
+        let out = scan_steam_from_root(&steam_root_on_a_mac(support.path()).unwrap());
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        assert_eq!(out.games.len(), 1);
+        assert_eq!(Path::new(&out.games[0].install_dir), library.join("steamapps/common/Hades"));
+        assert_eq!(out.games[0].launch_uri.as_deref(), Some("steam://rungameid/1145360"));
+        assert_eq!(out.games[0].executable_path, None, "Steam starts it: which app it is, only Steam knows");
+    }
+
+    /// A path as a VDF file writes it.
+    fn vdf_path(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', r"\\")
     }
 
     #[test]

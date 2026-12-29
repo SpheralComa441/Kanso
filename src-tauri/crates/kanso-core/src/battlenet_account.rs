@@ -16,6 +16,8 @@
 use crate::cleaner::clean_game_title;
 use crate::models::GamePlatform;
 use crate::owned::OwnedGame;
+use crate::platform::{self, Os};
+use crate::scanner::battlenet_products::has_mac_build;
 use crate::scanner::exe_pick::slugify;
 use crate::signin::{is_sign_in_page, on_site, script_text, SignInFlow, Step, READ_ANSWER_SCRIPT};
 use serde_json::Value;
@@ -186,7 +188,15 @@ impl SignInFlow for BattleNetFlow {
 /// An account lists a game once per game account (a second World of Warcraft licence, another
 /// region): each game is kept once. A game's id is the one the scanner gives it once
 /// installed, from its name.
+///
+/// Battle.net's games are all made for Windows, and few for the Mac: there the others are left
+/// out, as every store's games for another system are. One the site gives no number for could
+/// be either, and stays.
 pub fn games_in(answer: &str) -> Option<Vec<OwnedGame>> {
+    games_in_on(Os::HERE, answer)
+}
+
+fn games_in_on(os: Os, answer: &str) -> Option<Vec<OwnedGame>> {
     let json: Value = serde_json::from_str(answer).ok()?;
     let accounts = json.get("gameAccounts")?.as_array()?;
     let mut games: Vec<OwnedGame> = Vec::new();
@@ -196,6 +206,9 @@ pub fn games_in(answer: &str) -> Option<Vec<OwnedGame>> {
             continue;
         };
         let code = account.get("titleId").and_then(title_id).and_then(product_code);
+        if os.is_mac() && code.as_deref().is_some_and(|code| !has_mac_build(code)) {
+            continue;
+        }
         match game_named(name, code) {
             Some(game) if !games.iter().any(|known| known.game.id == game.game.id) => games.push(game),
             _ => {}
@@ -253,9 +266,15 @@ const GAME_PASS_GAMES: &[(&str, &str)] = &[
 ];
 
 /// The games of [`GAME_PASS_GAMES`], ready to join the library as not installed. Nothing is
-/// asked to anyone to build them.
+/// asked to anyone to build them. None on a Mac, where Kanso does not offer Game Pass: a
+/// setting that came from a PC in a backup neither adds these games nor takes them away.
 pub fn game_pass_games() -> Vec<OwnedGame> {
-    GAME_PASS_GAMES
+    game_pass_games_on(Os::HERE)
+}
+
+fn game_pass_games_on(os: Os) -> Vec<OwnedGame> {
+    let offered: &[(&str, &str)] = if platform::features(os).game_pass { GAME_PASS_GAMES } else { &[] };
+    offered
         .iter()
         .filter_map(|(code, name)| game_named(name, Some(code.to_string())))
         .collect()
@@ -305,7 +324,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_games_of_game_pass_are_the_same_entries_the_account_would_list() {
-        let games = game_pass_games();
+        let games = game_pass_games_on(Os::Windows);
         assert_eq!(games.len(), GAME_PASS_GAMES.len());
         let mut ids: Vec<&str> = games.iter().map(|owned| owned.game.id.as_str()).collect();
         ids.sort_unstable();
@@ -318,7 +337,7 @@ pub(crate) mod tests {
         }
 
         // A game the account lists too is one entry, whichever comes first
-        let from_account = games_in(GAMES_ANSWER).unwrap();
+        let from_account = games_in_on(Os::Windows, GAMES_ANSWER).unwrap();
         for id in ["battlenet:diablo-iv", "battlenet:diablo-iii"] {
             let listed = from_account.iter().find(|owned| owned.game.id == id).expect(id);
             let offered = games.iter().find(|owned| owned.game.id == id).expect(id);
@@ -330,7 +349,7 @@ pub(crate) mod tests {
 
     #[test]
     fn lists_each_game_of_the_account_once() {
-        let games = games_in(GAMES_ANSWER).expect("the answer lists games");
+        let games = games_in_on(Os::Windows, GAMES_ANSWER).expect("the answer lists games");
         let listed: Vec<(&str, &str, Option<&str>)> = games
             .iter()
             .map(|owned| (owned.game.id.as_str(), owned.game.title.as_str(), owned.game.launch_uri.as_deref()))
@@ -363,6 +382,33 @@ pub(crate) mod tests {
         assert_eq!(product_code(21298).as_deref(), Some("S2"));
         assert_eq!(product_code(87), None, "one letter spells no game");
         assert_eq!(product_code(0x57_2F_57), None, "not letters");
+    }
+
+    #[test]
+    fn on_a_mac_only_the_games_made_for_it_are_listed() {
+        let games = games_in_on(Os::MacOs, GAMES_ANSWER).expect("the answer lists games");
+        let listed: Vec<(&str, Option<String>)> =
+            games.iter().map(|owned| (owned.game.id.as_str(), owned.game.install_uri())).collect();
+        assert_eq!(
+            listed,
+            [
+                ("battlenet:world-of-warcraft", Some("battlenet://WoW".to_string())),
+                ("battlenet:diablo-iii", Some("battlenet://D3".to_string())),
+                // Nothing says what these are made for: listed, with nothing to install them by
+                ("battlenet:unknown-number", None),
+                ("battlenet:no-number", None),
+            ]
+        );
+        // Signed in without a game for the Mac is not the same as not signed in
+        let windows_only = r#"{"gameAccounts":[{"titleId":"4613486","localizedGameName":"Diablo® IV"}]}"#;
+        assert_eq!(games_in_on(Os::MacOs, windows_only).map(|games| games.len()), Some(0));
+        assert!(games_in_on(Os::MacOs, "<html>Log in</html>").is_none());
+    }
+
+    #[test]
+    fn a_mac_neither_adds_nor_takes_away_the_games_of_game_pass() {
+        assert!(game_pass_games_on(Os::MacOs).is_empty());
+        assert_eq!(game_pass_games_on(Os::Other).len(), GAME_PASS_GAMES.len());
     }
 
     #[test]

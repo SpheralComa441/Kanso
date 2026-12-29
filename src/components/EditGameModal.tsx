@@ -16,6 +16,7 @@ import {
   isRunningInTauri,
   pickCoverImageFile,
   pickDirectoryPath,
+  pickEmulatorExecutable,
   pickExecutableFile,
   resolveCoverUrl,
   searchSteamGridDbGames,
@@ -39,15 +40,6 @@ const MAX_PROFILES = 8;
 const MAX_ENV_VARS = 24;
 
 const BLOCKED_ENV_KEYS = new Set([
-  "LD_PRELOAD",
-  "LD_LIBRARY_PATH",
-  "LD_AUDIT",
-  "LD_DEBUG",
-  "LD_DYNAMIC_WEAK",
-  "DYLD_INSERT_LIBRARIES",
-  "DYLD_LIBRARY_PATH",
-  "DYLD_FRAMEWORK_PATH",
-  "DYLD_FALLBACK_LIBRARY_PATH",
   "GLIBC_TUNABLES",
   "GCONV_PATH",
   "HOME",
@@ -92,7 +84,11 @@ const BLOCKED_ENV_KEYS = new Set([
   "SYSTEMDRIVE",
   "TEMP",
   "TMP",
+  "TMPDIR",
+  "CFFIXED_USER_HOME",
 ]);
+/** Whole families, as in the backend: the variables of the loaders of macOS and Linux, and of launchd. */
+const BLOCKED_ENV_PREFIXES = /^(DYLD_|LD_|__XPC_)/;
 
 interface ProfileDraft {
   id: string;
@@ -132,7 +128,8 @@ function parseEnvLines(raw: string): {
     const val = trimmed.slice(eq + 1);
     if (
       !/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key) ||
-      BLOCKED_ENV_KEYS.has(key.toUpperCase())
+      BLOCKED_ENV_KEYS.has(key.toUpperCase()) ||
+      BLOCKED_ENV_PREFIXES.test(key.toUpperCase())
     ) {
       invalidKeys.push(key);
       continue;
@@ -260,7 +257,9 @@ export function EditGameModal({
   useEffect(() => {
     if (!game || !isTopmost) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -342,7 +341,8 @@ export function EditGameModal({
 
   const handleBrowseExe = async () => {
     try {
-      const picked = await pickExecutableFile();
+      // The file of an emulated game is no app: on a Mac the other dialog could not pick it
+      const picked = await (game.platform === "emulator" ? pickEmulatorExecutable() : pickExecutableFile());
       if (picked) {
         setExePath(picked);
         setExeDirty(true);

@@ -33,6 +33,7 @@ import {
   type TabCount,
 } from "./dealPages";
 import { ENDING_SOON_MS, storeLabel, withDealHidden, withLikeToggled } from "./deals";
+import { useFeatures } from "./features";
 import { storePicks } from "./storePicks";
 
 /** The orders offered: Steam and GOG are asked for the ones they can do, the page sorts the rest. */
@@ -117,7 +118,7 @@ export function useDeals({
   firstTab = null,
 }: DealsOptions) {
   const { t, lang, number } = useI18n();
-  const country = detectCountry(lang);
+  const country = detectCountry(lang, useFeatures().region);
   const [pages, setPages] = useState<Partial<Record<DealStore, StorePages>>>({});
   // The tab the user picked; until then, and whenever it is no longer offered, the first one.
   // The pick is forgotten when the Liked tab a theme leaves out goes away with its last deal

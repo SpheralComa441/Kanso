@@ -928,14 +928,14 @@ pub(crate) mod tests {
         // and the cover of the other
         let odyssey = &library.games[0];
         assert_eq!(odyssey.game.cover_path.as_deref(), Some("https://ubiservices.cdn.ubi.com/covers/odyssey.jpg"));
-        assert_eq!(odyssey.game.install_uri().as_deref(), Some("uplay://launch/5059/0"));
+        assert_eq!(odyssey.game.install_uri_on(crate::Os::Windows).as_deref(), Some("uplay://launch/5059/0"));
         assert_eq!(odyssey.other_ids, ["ubisoft:f40e304d-8e8a-4a2b-b4a4-000000000001"]);
 
         let mirage = &library.games[1].game;
         assert_eq!(mirage.platform_app_id.as_deref(), Some("13504"));
         assert_eq!(mirage.clean_title, "Assassin's Creed Mirage");
         assert!(!mirage.is_installed);
-        assert_eq!(mirage.install_uri().as_deref(), Some("uplay://launch/13504/0"), "the launcher can be asked to install it");
+        assert_eq!(mirage.install_uri_on(crate::Os::Windows).as_deref(), Some("uplay://launch/13504/0"), "the launcher can be asked to install it");
         assert_eq!(mirage.cover_path, None, "the subscription names no art: a cover is looked for like any other missing one");
     }
 

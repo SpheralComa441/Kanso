@@ -8,12 +8,14 @@ use crate::cleaner::clean_game_title;
 use crate::config::{sanitize_collections, AppConfig, AutoBackupConfig};
 use crate::db::LibraryDb;
 use crate::i18n::{Lang, T};
+use crate::mac_bundle::is_launchable_on;
 use crate::metadata::{canonical_genre_key, dedup_custom_genres_against, translate_genre};
 use crate::models::{
     is_unc_path_str, now_timestamp_ms, sanitize_game_notes, sanitize_launch_args,
     sanitize_launch_profiles, sanitize_launch_uri, DetectedGame, GamePlatform, PlaySession,
     MAX_LAUNCH_PROFILES,
 };
+use crate::platform::Os;
 use crate::store::LibraryStore;
 use crate::theme::{list_user_themes, save_user_theme, Theme};
 use serde::{Deserialize, Serialize};
@@ -272,6 +274,19 @@ pub fn import_backup_file(
     themes_dir: &Path,
     active_lang: Lang,
 ) -> Result<BackupImportReport, String> {
+    import_backup_file_on(Os::HERE, source, config_path, db, themes_dir, active_lang)
+}
+
+/// [`import_backup_file`] on `os`. The paths of another system are kept as they are, in the games
+/// and in their launch profiles: they mean nothing here, but the library may go back there.
+fn import_backup_file_on(
+    os: Os,
+    source: &Path,
+    config_path: &Path,
+    db: &mut LibraryDb,
+    themes_dir: &Path,
+    active_lang: Lang,
+) -> Result<BackupImportReport, String> {
     if is_unc_path(source) {
         return Err(format!("{} {}", T::CannotRead.s(), source.display()));
     }
@@ -385,7 +400,7 @@ pub fn import_backup_file(
             return false;
         }
         let path = Path::new(trimmed);
-        path.is_absolute() && path.is_file() && crate::scanner::standalone::is_exe_path(path)
+        path.is_absolute() && crate::scanner::standalone::is_custom_executable(os, path)
     }));
     merged_config.custom_executables = combined_executables;
 
@@ -402,7 +417,7 @@ pub fn import_backup_file(
         let incoming_exe_ok = !incoming_emu.exe_path.is_empty()
             && !is_unc_path_str(&incoming_emu.exe_path)
             && Path::new(&incoming_emu.exe_path).is_absolute()
-            && Path::new(&incoming_emu.exe_path).is_file();
+            && is_launchable_on(os, Path::new(&incoming_emu.exe_path));
         if !incoming_exe_ok {
             incoming_emu.exe_path = local_entry.map(|e| e.exe_path.clone()).unwrap_or_default();
         }
@@ -588,7 +603,7 @@ pub fn import_backup_file(
                         !trimmed.is_empty()
                             && !is_unc_path_str(trimmed)
                             && Path::new(trimmed).is_absolute()
-                            && Path::new(trimmed).is_file()
+                            && is_launchable_on(os, Path::new(trimmed))
                     });
                 incoming.is_installed = dir_exists || exe_exists;
                 if !incoming.is_installed {
@@ -612,7 +627,7 @@ pub fn import_backup_file(
                 || incoming
                     .executable_path
                     .as_deref()
-                    .is_none_or(|p| !Path::new(p).is_file())
+                    .is_none_or(|p| !is_launchable_on(os, Path::new(p)))
             {
                 incoming.custom_launch = false;
             }
@@ -1091,7 +1106,8 @@ mod tests {
         fs::write(&backup_path, payload.to_string()).unwrap();
 
         let mut db = LibraryDb::open_in_memory().unwrap();
-        let report = import_backup_file(&backup_path, &cfg_path, &mut db, &themes_dir, Lang::En).unwrap();
+        let report =
+            import_backup_file_on(Os::Windows, &backup_path, &cfg_path, &mut db, &themes_dir, Lang::En).unwrap();
         assert_eq!(
             report.config.custom_executables,
             vec![
@@ -1113,6 +1129,73 @@ mod tests {
         assert!(!imported.is_installed, "relative installDir '.' must not resolve against CWD");
         assert_eq!(imported.cover_path, None, "non-https cover paths from backup must be dropped");
         assert_eq!(imported.metadata_attempted_at, 0);
+    }
+
+    #[test]
+    fn a_library_goes_from_a_pc_to_a_mac_and_back_without_losing_anything() {
+        use crate::models::LaunchProfile;
+        let dir = tempdir().unwrap();
+        let themes_dir = dir.path().join("themes");
+        let app = crate::mac_bundle::testing::app(dir.path(), "Celeste", &[("CFBundleExecutable", "Celeste")]);
+        let app = app.to_string_lossy().into_owned();
+        let payload = serde_json::json!({
+            "kansoBackup": 1,
+            "config": {
+                "customFolders": [r"D:\Games\Indie"],
+                "customExecutables": [app, r"D:\Games\Hades\Hades.exe"]
+            },
+            "games": [
+                {
+                    "id": "standalone:mac", "title": "Celeste", "cleanTitle": "Celeste", "platform": "standalone",
+                    "installDir": app, "executablePath": app, "isInstalled": true, "customLaunch": true
+                },
+                {
+                    "id": "standalone:pc", "title": "Hades", "cleanTitle": "Hades", "platform": "standalone",
+                    "installDir": r"D:\Games\Hades", "executablePath": r"D:\Games\Hades\Hades.exe",
+                    "isInstalled": true, "isFavorite": true, "playtimeMinutes": 90, "notes": "Again!",
+                    "launchProfiles": [{
+                        "id": "mods", "name": "Mods", "executablePath": r"D:\Games\Hades\Mods.exe",
+                        "workingDir": r"D:\Games\Hades"
+                    }],
+                    "activeLaunchProfile": "mods"
+                }
+            ]
+        });
+        let backup = dir.path().join("pc.kanso-backup.json");
+        fs::write(&backup, payload.to_string()).unwrap();
+
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        let cfg_path = dir.path().join("config.json");
+        let report = import_backup_file_on(Os::MacOs, &backup, &cfg_path, &mut db, &themes_dir, Lang::En).unwrap();
+        assert_eq!(report.games_imported, 2);
+        assert_eq!(report.config.custom_executables, [app.as_str()], "the app is still one of the user's games");
+        assert!(report.config.custom_folders.is_empty(), "a folder of the PC would never be found");
+
+        let celeste = db.get_game("standalone:mac").unwrap().unwrap();
+        assert!(celeste.is_installed && celeste.custom_launch);
+        let as_on_the_pc = |hades: &DetectedGame| {
+            assert_eq!(hades.executable_path.as_deref(), Some(r"D:\Games\Hades\Hades.exe"));
+            assert_eq!(hades.install_dir, r"D:\Games\Hades");
+            assert_eq!((hades.is_favorite, hades.playtime_minutes), (true, Some(90)));
+            assert_eq!(hades.notes.as_deref(), Some("Again!"));
+            assert_eq!(hades.active_launch_profile.as_deref(), Some("mods"));
+            let mods: &LaunchProfile = &hades.launch_profiles[0];
+            assert_eq!(mods.executable_path.as_deref(), Some(r"D:\Games\Hades\Mods.exe"));
+            assert_eq!(mods.working_dir.as_deref(), Some(r"D:\Games\Hades"));
+        };
+        let hades = db.get_game("standalone:pc").unwrap().unwrap();
+        assert!(!hades.is_installed, "its program is on the PC");
+        as_on_the_pc(&hades);
+
+        // Saved on the Mac and read back on a PC, all of it is there again
+        let snapshot = serde_json::json!({ "kansoBackup": 1, "config": {}, "games": db.load_games().unwrap() });
+        fs::write(&backup, snapshot.to_string()).unwrap();
+        let mut pc = LibraryDb::open_in_memory().unwrap();
+        let pc_config = dir.path().join("pc-config.json");
+        import_backup_file_on(Os::Windows, &backup, &pc_config, &mut pc, &themes_dir, Lang::En).unwrap();
+        as_on_the_pc(&pc.get_game("standalone:pc").unwrap().unwrap());
+        // An app is a folder: no PC can start it
+        assert!(!pc.get_game("standalone:mac").unwrap().unwrap().custom_launch);
     }
 
     #[test]
