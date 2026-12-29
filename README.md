@@ -27,7 +27,7 @@
   <a href="README.it.md">Italiano</a>
 </p>
 
-<p align="center"><sub>The Mac version comes with the releases after 0.7.1.</sub></p>
+<p align="center"><sub>The Mac version comes with Kanso 0.8.0.</sub></p>
 
 ![Kanso on Windows, open on its Home, and in front of it Kanso on a Mac, open on the library under the Aurora theme](docs/screenshots/windows-and-mac.webp)
 
@@ -104,12 +104,12 @@ plugins and statistics are all in the one you download.
 
 ## What's new
 
-- **Kanso on the Mac** (in the releases after 0.7.1): Steam, Epic Games, GOG, the EA app,
+- **Kanso on the Mac** (0.8.0): Steam, Epic Games, GOG, the EA app,
   Battle.net and the Riot Client in one library, with the Store, the themes, the plugins and Big
   Picture, from macOS 14. [How to install it, and what changes](#on-a-mac).
-- **A backup that changes system** (in the releases after 0.7.1): play time, statuses, favourites,
+- **A backup that changes system** (0.8.0): play time, statuses, favourites,
   notes and edits go from a PC to a Mac and back, in one file with no keys in it.
-- **Epic's new launcher** (in the releases after 0.7.1): a preview for now, it writes down the
+- **Epic's new launcher** (0.8.0): a preview for now, it writes down the
   games it installs in a new place, and Kanso finds them there too. With that launcher alone, the
   games you have not installed are listed once you sign in to Epic.
 - **Deals in the store's own app** (0.7.1): with Steam, the Epic Games Launcher, GOG Galaxy or the
@@ -264,7 +264,7 @@ Signing is on its way: see the [code signing policy](#code-signing-policy).
 
 ### On a Mac
 
-The Mac version comes with the releases after 0.7.1. Get `Kanso_…_universal.dmg` from the
+The Mac version comes with Kanso 0.8.0. Get `Kanso_…_universal.dmg` from the
 [Releases page](https://github.com/SpheralComa441/Kanso/releases), from the most recent release that
 has it (a release can be for Windows alone): one file for Apple silicon and Intel, for macOS 14 or
 later. Open it and drag Kanso to the *Applications* folder; from there it can also update itself.

@@ -2,7 +2,7 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
-## Unreleased
+## 0.8.0
 
 - **Kanso on the Mac.** One app for Apple silicon and Intel, from macOS 14, with the same library, Store, News, statistics, themes, plugins and Big Picture as on Windows, in the same four languages. Apple has not checked it (*notarized* it), so the first time macOS has to be told to open it: the steps, and the reason, are in the [README](https://github.com/SpheralComa441/Kanso/blob/main/README.md#on-a-mac). It is new: its automated tests pass on a Mac, but nobody has seen it yet with the stores' real apps, a controller or a TV. What is still to be tried is in the [manual tests](https://github.com/SpheralComa441/Kanso/blob/main/docs/MANUAL-TESTS.md).
 - **On a Mac: the six stores that have an app there.** Steam, Epic Games, GOG (from GOG Galaxy or from GOG's own installers), the EA app, Battle.net and the Riot Client. Of the games you own and have not installed, those of Epic, GOG, EA and Battle.net are listed only if they are made for the Mac, as far as the store or Kanso can tell; those of Steam are all listed, because what Kanso reads of them does not say it. Ubisoft Connect, the Xbox app with Game Pass, Amazon Games, Rockstar Games Launcher and HoYoPlay are not offered: none of them exists for the Mac.
