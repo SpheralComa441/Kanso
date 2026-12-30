@@ -2083,6 +2083,27 @@ mod tests {
             }
         }
 
+        // Two emulated games, which go by their file, the ids in the opposite order
+        let roms = |one: &str, two: &str, minutes: [Option<u32>; 2]| {
+            [(one, "Alba", minutes[0]), (two, "Braid", minutes[1])].map(|(id, title, minutes)| {
+                let mut game = titled_game(id, GamePlatform::Emulator, title);
+                (game.playtime_minutes, game.executable_path) = (minutes, Some(format!("/roms/{title}.bin")));
+                game
+            })
+        };
+        let mut db = library_of(&roms("emu:builtin:2", "emu:builtin:1", [None, None]), &[]);
+        for time in ["first", "second"] {
+            restore(
+                &mut db,
+                BACKUP_MADE_AT,
+                &roms("emu:custom:1", "emu:custom:2", [Some(600), Some(5)]),
+                &[timed_session("emu:custom:1", -20, 600), timed_session("emu:custom:2", -20, 5)],
+            );
+            assert_eq!(ids_of(&db), ["emu:builtin:1", "emu:builtin:2"], "restored for the {time} time");
+            assert_eq!(minutes_of(&db, "emu:builtin:2"), Some(600), "restored for the {time} time");
+            assert_eq!(minutes_of(&db, "emu:builtin:1"), Some(5), "restored for the {time} time");
+        }
+
         // Two editions that run together, the ids in the opposite order
         let editions = |one: &str, two: &str| [timed(one, "Alba", 60), timed(two, "Alba Remastered", 1)];
         let both = |one: &str, two: &str| [timed_session(one, -20, 60), timed_session(two, -20, 1)];

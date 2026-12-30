@@ -172,7 +172,7 @@ fn has_a_past(game: &DetectedGame) -> bool {
 }
 
 /// The minutes of a game that no session of `measured` accounts for: those of before Kanso kept the
-/// sessions. Playing does not change them.
+/// sessions. Playing on this PC does not change them.
 fn minutes_without_sessions(game: &DetectedGame, measured: &HashMap<&str, u32>) -> u32 {
     let measured = measured.get(game.id.as_str()).copied().unwrap_or(0);
     game.playtime_minutes.unwrap_or(0).saturating_sub(measured)
@@ -501,9 +501,10 @@ impl LibraryStore {
         let may_be_one = |game: &DetectedGame, entry: &DetectedGame| {
             !are_numbered_apart(game, entry) && (is_catalog_entry(game) || !is_catalog_entry(entry))
         };
-        let same_name = |game: &DetectedGame, entry: &DetectedGame| {
-            game.platform == GamePlatform::Emulator
-                || (may_be_one(game, entry) && title_key(&game.title) == title_key(&entry.title))
+        let same_key = |game: &DetectedGame, entry: &DetectedGame| key_beyond_id(game) == key_beyond_id(entry);
+        let same_name = |game: &DetectedGame, entry: &DetectedGame| match game.platform {
+            GamePlatform::Emulator => same_key(game, entry),
+            _ => may_be_one(game, entry) && title_key(&game.title) == title_key(&entry.title),
         };
         // A scan or an earlier restore may have given what one has to the other
         let (measured_here, measured_there) = (measured_minutes(history), measured_minutes(sessions));
@@ -526,7 +527,7 @@ impl LibraryStore {
         type Rule<'a> = &'a dyn Fn(&DetectedGame, &DetectedGame) -> bool;
         let rules: [(Option<&Played>, Rule); 5] = [
             (Some(&by_session), &same_name),
-            (Some(&by_session), &|game, entry| key_beyond_id(game) == key_beyond_id(entry)),
+            (Some(&by_session), &same_key),
             (Some(&by_lone_session), &|_, _| true),
             (None, &same_name),
             (None, &same_but_for_the_edition),
