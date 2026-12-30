@@ -5,8 +5,8 @@
 // The pages are React components turned into plain HTML: what reaches the browser is that, two
 // small scripts and no React. What the site shows of Kanso is Kanso's own: the themes come from
 // src/lib/themes.ts, the logo from src/components/, the fonts from src/fonts.css, the pictures
-// from docs/screenshots/.
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// from docs/screenshots/ and, the one at the top, from the app itself (site/screens.mjs).
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
@@ -32,11 +32,9 @@ function webpSize(file) {
 }
 
 const fontStack = (name) => (name ? `"${name}", system-ui, sans-serif` : null);
-/** The corners of the "cut" cards, on covers of 3:4 (`.game-card` in src/index.css). */
-const CUT_CORNERS = "polygon(8% 0, 92% 0, 100% 6%, 100% 94%, 92% 100%, 8% 100%, 0 94%, 0 6%)";
 
 /** What a theme of Kanso says, as the variables that style.css reads. */
-function themeVariables({ colors: c, colorScheme, fontFamily, typography: type, layout, cards, shapes, effects, icons }) {
+function themeVariables({ colors: c, colorScheme, fontFamily, typography: type, shapes, effects }) {
   const body = fontStack(fontFamily) ?? "system-ui, sans-serif";
   const gradient = effects.backgroundGradient;
   return {
@@ -55,8 +53,6 @@ function themeVariables({ colors: c, colorScheme, fontFamily, typography: type, 
     "--accent-hover": c.accentHover,
     "--on-accent": c.onAccent,
     "--accent-2": c.accentSecondary,
-    "--nav-heading": layout.navHeadings === "secondary" ? c.accentSecondary : c.accent,
-    "--nav-page": layout.navPages === "accent" ? c.accent : c.accentSecondary,
     "--font-body": body,
     "--font-heading": fontStack(type.headingFont) ?? body,
     "--font-label": fontStack(type.labelFont) ?? body,
@@ -66,9 +62,6 @@ function themeVariables({ colors: c, colorScheme, fontFamily, typography: type, 
     "--radius-control": `${shapes.controlRadius}px`,
     "--radius-panel": `${shapes.panelRadius}px`,
     "--radius-chip": `${shapes.chipRadius}px`,
-    "--radius-card": cards.shape === "rounded" ? `${layout.cardRadius}px` : "0px",
-    "--card-clip": cards.shape === "cut" ? CUT_CORNERS : "none",
-    "--icon-stroke": icons.strokeWidth,
   };
 }
 
@@ -127,14 +120,19 @@ try {
   const rules = BUILTIN_THEMES.map((theme) => {
     const slug = theme.id.split(":")[1];
     const body = Object.entries(themeVariables(theme)).map(([name, value]) => `  ${name}: ${value};`);
-    return `[data-theme="${slug}"],\n[data-swatch="${slug}"] {\n${body.join("\n")}\n}`;
+    const screens = ["en", "it"].map((lang) => {
+      const picture = `screens/${slug}-${lang}.webp`;
+      if (!existsSync(from("site", picture))) throw new Error(`site/${picture} is missing: node site/screens.mjs takes it`);
+      cpSync(from("site", picture), to(picture));
+      return `[data-theme="${slug}"]:lang(${lang}) .screen div {\n  background-image: url("${picture}");\n}`;
+    });
+    return [`[data-theme="${slug}"],\n[data-swatch="${slug}"] {\n${body.join("\n")}\n}`, ...screens].join("\n\n");
   });
   writeFileSync(to("themes.css"), [...siteFonts(families), ...rules].join("\n\n") + "\n");
 } finally {
   await vite.close();
 }
 
-cpSync(from("site/covers"), to("covers"), { recursive: true });
 for (const name of ["style.css", "theme.js", "main.js", "social-en.jpg", "social-it.jpg"]) cpSync(from("site", name), to(name));
 cpSync(from("src-tauri/icons/32x32.png"), to("icon-32.png"));
 cpSync(from("src-tauri/icons/128x128@2x.png"), to("icon-256.png"));

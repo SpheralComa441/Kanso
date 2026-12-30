@@ -305,9 +305,14 @@ npx vite preview --outDir dist-site
   the buttons lead to the releases.
 - **What the site shows of Kanso is Kanso's own.** The nine themes come from `src/lib/themes.ts`, the
   logo from `KansoMark.tsx`, the fonts from `src/fonts.css`, the pictures from `docs/screenshots/`. A
-  new theme or a new picture reaches the site by itself. The covers of the small library at the top
-  (`site/covers/`) are cut out of those pictures, and `social-*.jpg`, what a link to the site shows
-  in a chat, is a picture of the top of the page: those are made by hand.
+  change to one of them reaches the site by itself.
+- **The window at the top is the real interface**, in the size it opens with: `site/screens.mjs`
+  starts the browser preview with an invented library (the covers are in `site/covers/`) and
+  photographs it in every theme, in English and in Italian. It adds the window buttons, which only
+  the desktop has. Run it again, with the two commands at its top, after a change to the look of the
+  library, and for a new built-in theme: the site is not built without its pictures.
+- **`social-*.jpg`**, what a link to the site shows in a chat, is a picture of the top of the page,
+  made by hand.
 - **The words are in `text.en.tsx` and `text.it.tsx`**, with the same parts or it does not compile.
   They say what the two READMEs say: a change there belongs here too.
 - **No version is written in it.** The page asks GitHub for the latest release and links its files; if
