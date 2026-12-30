@@ -1,5 +1,6 @@
 use crate::cleaner::{clean_game_title, is_placeholder_title};
 use crate::db::{sort_games_by_title, LibraryDb};
+use crate::gamepass::is_catalog_entry;
 use crate::i18n::{Lang, T};
 use crate::metadata::{
     canonical_genre_key, dedup_custom_genres_against, remove_existing_cover_variants,
@@ -7,9 +8,9 @@ use crate::metadata::{
 };
 use crate::models::{
     now_timestamp_ms, sanitize_game_notes, sanitize_launch_args, sanitize_launch_profiles,
-    DetectedGame, GameManualUpdate, GamePlatform, GameStatus, ScanReport,
+    DetectedGame, GameManualUpdate, GamePlatform, GameStatus, PlaySession, ScanReport,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -148,6 +149,52 @@ fn normalized_rom_key(path: Option<&str>) -> Option<String> {
         return None;
     }
     Some(raw.replace('\\', "/").to_lowercase())
+}
+
+/// What two entries of the same platform share when they are one game under two ids: the file of an
+/// emulated game, the title of any other. A store account or a client's records can know a game by
+/// a different id than the scanner does, and an emulated game's id moves when a custom emulator
+/// becomes a built-in one. `None` for a game that only its id tells: Steam's, a loose executable, a
+/// plugin's.
+fn key_beyond_id(game: &DetectedGame) -> Option<String> {
+    match game.platform {
+        GamePlatform::Standalone | GamePlatform::Steam | GamePlatform::Plugin => None,
+        GamePlatform::Emulator => normalized_rom_key(game.executable_path.as_deref()),
+        _ => Some(title_key(&game.clean_title)).filter(|title| !title.is_empty()),
+    }
+}
+
+/// Whether the game was played, or written about: what no one could take apart again if it went to
+/// another game.
+fn has_a_past(game: &DetectedGame) -> bool {
+    game.notes.is_some() || game.playtime_minutes.is_some_and(|minutes| minutes > 0)
+}
+
+/// Whether what [`has_a_past`] finds in two entries is one and the same: a scan or an earlier restore
+/// gave it to both.
+fn have_the_same_past(a: &DetectedGame, b: &DetectedGame) -> bool {
+    match (&a.notes, &b.notes) {
+        (Some(notes), Some(others)) => notes == others,
+        _ => a.playtime_minutes == b.playtime_minutes && a.playtime_minutes.is_some_and(|minutes| minutes > 0),
+    }
+}
+
+/// The games each play session is of, by its start and its source. They are more than one when Kanso
+/// found them running at the same look, which gives them the same start.
+fn games_by_session(sessions: &[PlaySession]) -> HashMap<(u64, &str), BTreeSet<&str>> {
+    let mut games: HashMap<(u64, &str), BTreeSet<&str>> = HashMap::new();
+    for session in sessions {
+        games.entry((session.started_at, session.source.trim())).or_default().insert(session.game_id.trim());
+    }
+    games
+}
+
+/// Whether the store numbers the two games, and differently: they are two games then, whatever their
+/// titles say ("BioShock Remastered" and "BioShock" share a `clean_title`).
+fn are_numbered_apart(a: &DetectedGame, b: &DetectedGame) -> bool {
+    is_numeric_app_id(a.platform_app_id.as_deref())
+        && is_numeric_app_id(b.platform_app_id.as_deref())
+        && a.platform_app_id != b.platform_app_id
 }
 
 fn is_unc_path(path: &str) -> bool {
@@ -325,42 +372,22 @@ impl LibraryStore {
             })
             .collect();
 
-        // A game found on disk may already be in the library as not installed under another
-        // id: a store account or a client's records can know it by a different one than the
-        // scanner does, or an emulated game's id can move when a custom emulator becomes a
-        // built-in one. Never merge Steam games or two distinct numeric store appids by
-        // cleaned title (where "BioShock Remastered" and "BioShock" share a clean_title).
+        // A game found on disk may already be in the library as not installed under another id
         let mut taken_over: HashSet<String> = HashSet::new();
         let mut renames: Vec<(String, String)> = Vec::new();
         for scanned in &mut report.games {
-            if matches!(
-                scanned.platform,
-                GamePlatform::Standalone | GamePlatform::Steam | GamePlatform::Plugin
-            ) || existing_by_id.contains_key(&scanned.id)
-            {
+            if existing_by_id.contains_key(&scanned.id) {
                 continue;
             }
-            let twin = if scanned.platform == GamePlatform::Emulator {
-                let rom = normalized_rom_key(scanned.executable_path.as_deref());
-                gone.iter().find(|absent| {
-                    absent.platform == GamePlatform::Emulator
-                        && rom.is_some()
-                        && normalized_rom_key(absent.executable_path.as_deref()) == rom
-                        && !taken_over.contains(&absent.id)
-                })
-            } else {
-                let title = title_key(&scanned.clean_title);
-                let scanned_num = is_numeric_app_id(scanned.platform_app_id.as_deref());
-                gone.iter().find(|absent| {
-                    absent.platform == scanned.platform
-                        && !title.is_empty()
-                        && !(scanned_num
-                            && is_numeric_app_id(absent.platform_app_id.as_deref())
-                            && scanned.platform_app_id != absent.platform_app_id)
-                        && title_key(&absent.clean_title) == title
-                        && !taken_over.contains(&absent.id)
-                })
+            let Some(key) = key_beyond_id(scanned) else {
+                continue;
             };
+            let twin = gone.iter().find(|absent| {
+                absent.platform == scanned.platform
+                    && !are_numbered_apart(absent, scanned)
+                    && !taken_over.contains(&absent.id)
+                    && key_beyond_id(absent).as_ref() == Some(&key)
+            });
             if let Some(twin) = twin {
                 scanned.status = twin.status;
                 scanned.custom_genres = twin.custom_genres.clone();
@@ -416,6 +443,109 @@ impl LibraryStore {
 
         self.games = report.games.clone();
         (report, renames)
+    }
+
+    /// The games of a backup, `games`, that the library has under another id: from the id in the
+    /// backup to the one here. A scan may have moved them since, or this PC may have known them by
+    /// that id from the start. `history` has the play sessions here, `sessions` those of the backup.
+    ///
+    /// Only a game whose id is not here is looked for, and only among those whose id is not in the
+    /// backup: two entries that were already apart on one side stay apart. Going to the wrong game
+    /// is worse than coming back twice, so an edition ("Remastered") goes to another one only if
+    /// nothing says that they are two, or if they have the same past.
+    pub fn ids_of_moved_games(
+        &self,
+        history: &[PlaySession],
+        games: &[DetectedGame],
+        sessions: &[PlaySession],
+    ) -> HashMap<String, String> {
+        let here: HashSet<&str> = self.games.iter().map(|game| game.id.as_str()).collect();
+        let there: HashSet<&str> = games.iter().map(|game| game.id.as_str()).collect();
+        let mut by_id: HashMap<&str, &DetectedGame> = HashMap::new();
+        let mut by_key: HashMap<(&str, String), Vec<&DetectedGame>> = HashMap::new();
+        for game in self.games.iter().filter(|game| !there.contains(game.id.as_str())) {
+            if let Some(key) = key_beyond_id(game) {
+                by_id.insert(&game.id, game);
+                by_key.entry((game.platform.as_str(), key)).or_default().push(game);
+            }
+        }
+        let mut unknown: Vec<(&DetectedGame, String)> = games
+            .iter()
+            .filter(|game| !here.contains(game.id.as_str()))
+            .filter_map(|game| Some((game, key_beyond_id(game)?)))
+            .collect();
+        if by_id.is_empty() || unknown.is_empty() {
+            return HashMap::new();
+        }
+
+        // A hidden entry may be the double of another one: it chooses last, and is chosen last
+        unknown.sort_by_key(|(game, _)| game.is_hidden);
+
+        // Kanso dates a session to the millisecond: one that both sides have is of the same game,
+        // if it is of one game alone. If it is of two, the title has to say which is which
+        let (played_here, played_there) = (games_by_session(history), games_by_session(sessions));
+        type Played<'a> = HashMap<&'a str, Vec<&'a DetectedGame>>;
+        let (mut by_session, mut by_lone_session) = (Played::new(), Played::new());
+        for session in sessions {
+            let start = (session.started_at, session.source.trim());
+            let Some(ids) = played_here.get(&start) else {
+                continue;
+            };
+            let entries = ids.iter().filter_map(|id| by_id.get(id).copied());
+            if ids.len() == 1 && played_there[&start].len() == 1 {
+                by_lone_session.entry(session.game_id.trim()).or_default().extend(entries.clone());
+            }
+            by_session.entry(session.game_id.trim()).or_default().extend(entries);
+        }
+
+        // What the Game Pass catalog brought leaves with it: no place for the hours of a game
+        let may_be_one = |game: &DetectedGame, entry: &DetectedGame| {
+            !are_numbered_apart(game, entry) && (is_catalog_entry(game) || !is_catalog_entry(entry))
+        };
+        let same_name = |game: &DetectedGame, entry: &DetectedGame| {
+            game.platform == GamePlatform::Emulator
+                || (may_be_one(game, entry) && title_key(&game.title) == title_key(&entry.title))
+        };
+        let same_but_for_the_edition = |game: &DetectedGame, entry: &DetectedGame| {
+            may_be_one(game, entry)
+                && (have_the_same_past(game, entry)
+                    || !(game.is_installed && entry.is_installed)
+                        && !(has_a_past(game) && has_a_past(entry))
+                        && game.is_hidden == entry.is_hidden)
+        };
+        // The surest first, so that each entry goes to the game it suits best. Each rule has the
+        // entries it looks among: those with a session in common, or else those with the same key
+        type Rule<'a> = &'a dyn Fn(&DetectedGame, &DetectedGame) -> bool;
+        let rules: [(Option<&Played>, Rule); 4] = [
+            (Some(&by_session), &|game, entry| key_beyond_id(game) == key_beyond_id(entry)),
+            (Some(&by_lone_session), &|_, _| true),
+            (None, &same_name),
+            (None, &same_but_for_the_edition),
+        ];
+
+        let mut moved: HashMap<String, String> = HashMap::new();
+        let mut taken: HashSet<&str> = HashSet::new();
+        for (played, is_same) in rules {
+            for (game, key) in &unknown {
+                if moved.contains_key(&game.id) {
+                    continue;
+                }
+                let entries = match played {
+                    Some(played) => played.get(game.id.as_str()),
+                    None => by_key.get(&(game.platform.as_str(), key.clone())),
+                };
+                let suitable = entries.into_iter().flatten().filter(|entry| {
+                    entry.platform == game.platform
+                        && !taken.contains(entry.id.as_str())
+                        && is_same(game, entry)
+                });
+                if let Some(entry) = suitable.min_by_key(|entry| entry.is_hidden) {
+                    taken.insert(&entry.id);
+                    moved.insert(game.id.clone(), entry.id.clone());
+                }
+            }
+        }
+        moved
     }
 
     pub fn get_game_mut(&mut self, game_id: &str) -> Option<&mut DetectedGame> {

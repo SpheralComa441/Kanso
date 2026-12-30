@@ -591,6 +591,27 @@ impl LibraryDb {
             .map_err(|e| format!("{}: {e}", T::LibraryDbError.s()))
     }
 
+    /// Gives the play sessions of each old id to the game with the new one, which keeps one of each
+    /// it already had (see [`Self::import_play_sessions`]). Returns how many were moved.
+    pub fn move_play_sessions(&mut self, moved: &HashMap<String, String>) -> Result<usize, String> {
+        let left: Vec<PlaySession> = self
+            .load_play_sessions(0)?
+            .into_iter()
+            .filter_map(|session| Some(PlaySession { game_id: moved.get(&session.game_id)?.clone(), ..session }))
+            .collect();
+        if left.is_empty() {
+            return Ok(0);
+        }
+        self.import_play_sessions(&left)?;
+        let db_err = |e: rusqlite::Error| format!("{}: {e}", T::LibraryDbError.s());
+        let tx = self.conn.transaction().map_err(db_err)?;
+        for old_id in moved.keys() {
+            tx.execute("DELETE FROM play_sessions WHERE game_id = ?1", [old_id]).map_err(db_err)?;
+        }
+        tx.commit().map_err(db_err)?;
+        Ok(left.len())
+    }
+
     /// Merges the play sessions of a backup with those already here, and returns how many were
     /// added or made longer. A session is known by its game, its start and its source; of the two
     /// lengths the longer one stays, because either side may have been saved while the game was
