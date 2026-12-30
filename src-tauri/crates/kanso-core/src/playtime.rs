@@ -404,8 +404,24 @@ fn minutes_delta(minutes: u64, credited: u64) -> u32 {
     u32::try_from(minutes.saturating_sub(credited)).unwrap_or(u32::MAX)
 }
 
+/// What a session of `seconds` adds to its game's total once it is over: the nearest minute.
+fn whole_minutes(seconds: u64) -> u64 {
+    seconds.saturating_add(30) / 60
+}
+
+/// The minutes Kanso measured of each game in `sessions`, counted as it adds them to the game's
+/// total. Steam's sessions are left out: their total is Steam's own.
+pub fn measured_minutes<'a>(sessions: impl IntoIterator<Item = &'a PlaySession>) -> HashMap<&'a str, u32> {
+    let mut minutes: HashMap<&str, u32> = HashMap::new();
+    for session in sessions.into_iter().filter(|session| session.source == SOURCE_KANSO) {
+        let total = minutes.entry(session.game_id.as_str()).or_default();
+        *total = total.saturating_add(u32::try_from(whole_minutes(session.seconds)).unwrap_or(u32::MAX));
+    }
+    minutes
+}
+
 fn end_event(game_id: String, session: &OpenSession) -> TrackerEvent {
-    let rounded = (session.seconds + 30) / 60;
+    let rounded = whole_minutes(session.seconds);
     TrackerEvent::Ended {
         game_id,
         started_at: session.started_at,
@@ -887,6 +903,35 @@ mod tests {
             }]
         );
         assert!(tracker.running().is_empty());
+    }
+
+    #[test]
+    fn the_minutes_of_the_sessions_are_those_added_to_the_total() {
+        let mut tracker = SessionTracker::new();
+        let hades = running(&["epic:hades"]);
+        let (mut total, mut sessions, mut now) = (0, Vec::new(), 1_700_000_000_000);
+        // Sessions that end before and after the half minute, and one too short to be kept
+        for polls in [5, 7, 13, 1] {
+            let mut events = Vec::new();
+            for _ in 0..=polls {
+                events.extend(tracker.observe(now, &hades));
+                now += POLL_INTERVAL_SECS * 1000;
+            }
+            events.extend(tracker.finish_all());
+            for event in events {
+                if let TrackerEvent::Progress { add_minutes, .. } = event {
+                    total += add_minutes;
+                } else if let TrackerEvent::Ended { game_id, started_at, session_seconds, add_minutes } = event {
+                    total += add_minutes;
+                    let source = SOURCE_KANSO.to_string();
+                    sessions.push(PlaySession { game_id, started_at, seconds: session_seconds, source });
+                }
+            }
+        }
+        assert_eq!((total, sessions.len()), (6, 4));
+        let of_steam = PlaySession { source: SOURCE_STEAM.to_string(), ..sessions[0].clone() };
+        sessions.push(of_steam);
+        assert_eq!(measured_minutes(&sessions), HashMap::from([("epic:hades", 6)]));
     }
 
     #[test]
