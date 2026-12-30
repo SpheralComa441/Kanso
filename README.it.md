@@ -51,7 +51,7 @@ Migliaia di sconti di Steam, Epic Games, GOG e Microsoft Store in una pagina sol
 
 ![La pagina DLSS delle impostazioni di Kanso: i giochi che contengono DLSS con le versioni che hanno, un pulsante per aggiornare quelli indietro e uno per ripristinare l'originale di quelli già aggiornati](docs/screenshots/dlss.webp)
 
-Kanso vede quale versione di DLSS contiene ogni gioco e, quando glielo chiedi, ne mette una più recente: da un altro tuo gioco, da un file o, se lo accendi, da NVIDIA. Entra solo se Windows conferma che l'ha firmata NVIDIA, e l'originale è sempre conservato. Solo su Windows; [che cosa resta da provare](docs/DLSS.md#not-yet-tried-on-windows).
+Kanso vede quale versione di DLSS contiene ogni gioco e, quando glielo chiedi, ne mette una più recente: da un altro tuo gioco, da un file o, se lo accendi, da NVIDIA. Entra solo se Windows conferma che l'ha firmata NVIDIA, e l'originale è sempre conservato. Solo su Windows; [come funziona](docs/DLSS.md#in-breve).
 
 </td>
 </tr>
@@ -200,8 +200,7 @@ Tutti i comandi, come avviarla insieme a Windows e come convive con Steam:
   Un «mi piace» la tiene da parte e ti avvisa quando sta per finire.
 - **DLSS** (su Windows): la scheda di un gioco mostra le versioni che contiene di Super Resolution,
   Frame Generation e Ray Reconstruction. Su richiesta Kanso le aggiorna, conservando gli originali
-  e accettando solo librerie firmate da NVIDIA. Come funziona, e che cosa resta da provare su un PC
-  vero: [docs/DLSS.md](docs/DLSS.md).
+  e accettando solo librerie firmate da NVIDIA. Come funziona: [docs/DLSS.md](docs/DLSS.md#in-breve).
 - **Libreria**: griglia di copertine o elenco compatto, ordinamento flessibile (titolo,
   attività recente, ore giocate, avvii, obiettivi), ricerca immediata e **Collezioni
   Intelligenti** che si riempiono da sole con le tue regole, rispettandole tutte o almeno una (piattaforme,
@@ -372,8 +371,8 @@ store, il database SQLite locale e i backup portabili in JSON, le Collezioni Int
 in-app, il validatore dei temi e ogni plugin ufficiale, e gli installer per Windows e l'app per
 Mac vengono compilati e testati automaticamente ad ogni release — ma molto di ciò che parla con
 un vero client o con un vero servizio web è stato provato soprattutto su dati registrati o
-costruiti. Tra quello che resta da vedere su un computer vero ci sono l'aggiornamento del DLSS in un
-gioco e la versione per Mac con le vere app degli store. Quello che nessuno ha ancora visto funzionare è elencato, riga per riga, in
+costruiti. Tra quello che resta da vedere su un computer vero c'è la versione per Mac con le vere
+app degli store. Quello che nessuno ha ancora visto funzionare è elencato, riga per riga, in
 [docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md). Se qualcosa non funziona sul tuo PC o Mac, [apri
 una segnalazione](https://github.com/SpheralComa441/Kanso/issues): è la cosa più utile che puoi
 fare per il progetto.

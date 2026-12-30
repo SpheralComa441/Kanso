@@ -51,7 +51,7 @@ Thousands of discounts from Steam, Epic Games, GOG and the Microsoft Store in on
 
 ![The DLSS page of Kanso's settings: the games that carry DLSS with the versions they have, a button to update those behind and one to restore the original of those already updated](docs/screenshots/dlss.webp)
 
-Kanso sees which version of DLSS each game carries and, when you ask, brings in a newer one: from another of your games, from a file or, if you turn it on, from NVIDIA. It goes in only if Windows confirms that NVIDIA signed it, and the original is always kept. On Windows only; [what is still to be tried](docs/DLSS.md#not-yet-tried-on-windows).
+Kanso sees which version of DLSS each game carries and, when you ask, brings in a newer one: from another of your games, from a file or, if you turn it on, from NVIDIA. It goes in only if Windows confirms that NVIDIA signed it, and the original is always kept. On Windows only; [how it works](docs/DLSS.md#in-short).
 
 </td>
 </tr>
@@ -199,8 +199,7 @@ Every command, how to start it with Windows and how it behaves beside Steam:
   have it. Like one to keep it aside, and be told when it is about to end.
 - **DLSS** (on Windows): a game's sheet shows the versions it carries of Super Resolution, Frame
   Generation and Ray Reconstruction. On request Kanso updates them, keeping the originals and
-  accepting only libraries signed by NVIDIA. How it works, and what is still to be tried on a real
-  PC: [docs/DLSS.md](docs/DLSS.md).
+  accepting only libraries signed by NVIDIA. How it works: [docs/DLSS.md](docs/DLSS.md#in-short).
 - **Library**: a grid of covers or a compact list, flexible sorting (title, recent activity,
   playtime, launches, achievements), instant search, **Smart Collections** that fill
   themselves from your rules, matching all of them or any (platforms, statuses, genres, tags,
@@ -366,8 +365,8 @@ parsers, the local SQLite library and portable JSON backups, Smart Collections, 
 updater, the theme validator and every official plugin, while the installers for Windows and
 the app for the Mac are built and tested automatically on every release — yet much of what
 talks to a real store client or a live web service has still been exercised mostly against
-recorded or constructed data. Among what is still to be seen on a real computer are the update of
-DLSS in a game, and the Mac version with the stores' real apps. What nobody has seen working yet is listed, line by line, in
+recorded or constructed data. Among what is still to be seen on a real computer is the Mac
+version with the stores' real apps. What nobody has seen working yet is listed, line by line, in
 [docs/MANUAL-TESTS.md](docs/MANUAL-TESTS.md) (in Italian). If something does not work on your PC or Mac,
 [open an issue](https://github.com/SpheralComa441/Kanso/issues): it is the most useful thing
 you can do for the project.

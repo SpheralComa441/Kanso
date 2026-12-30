@@ -79,7 +79,7 @@ export const it: SiteText = {
           ripristini con un pulsante.
         </p>
         <p className="quiet">
-          Solo su Windows. È una novità: <a href={doc("docs/DLSS.md#not-yet-tried-on-windows")}>che cosa resta da provare</a>.
+          Solo su Windows. <a href={doc("docs/DLSS.md#in-breve")}>Come funziona</a>.
         </p>
       </>
     ),
