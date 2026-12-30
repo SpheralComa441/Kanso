@@ -64,7 +64,7 @@ describe("streaks across New Year", () => {
   });
 
   it("go over a day that a country skipped", () => {
-    const zone = process.env.TZ;
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     process.env.TZ = "Pacific/Apia";
     try {
       // Samoa went from December 29th to the 31st when it crossed the date line
@@ -75,8 +75,8 @@ describe("streaks across New Year", () => {
       assert.deepEqual(streaks(sessions, 2012, [2012, 1, 2]), [5, 5]);
       assert.deepEqual(streaks(sessions, 2011, [2012, 1, 2]), [5, 5]);
     } finally {
-      if (zone === undefined) delete process.env.TZ;
-      else process.env.TZ = zone;
+      // By its name: on Windows, deleting TZ leaves the zone that was set last
+      process.env.TZ = zone;
     }
   });
 

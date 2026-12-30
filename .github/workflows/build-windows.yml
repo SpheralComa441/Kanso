@@ -106,6 +106,10 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --no-audit --no-fund
 
+      # The release runs them on Windows too: here they are seen before it
+      - name: Run frontend unit tests (Store pages, filters, order)
+        run: npm run test:web
+
       - name: Run workspace unit tests on Windows (kanso-core & src-tauri)
         run: cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
 
