@@ -311,7 +311,7 @@ in the app, in a dialog styled to match your active theme. Windows and Mac norma
 come out together, with the same version number: each Kanso takes its own file, and does not offer
 you a version made for the other system alone.
 
-![The in-app update dialog styled to match the active theme, showing the release notes of Kanso 0.7.1 and SHA-256 verification](docs/screenshots/updater.webp)
+![The in-app update dialog styled to match the active theme, showing the release notes of Kanso 0.8.2 and SHA-256 verification](docs/screenshots/updater.webp)
 
 ## Themes and plugins
 
