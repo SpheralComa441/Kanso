@@ -226,6 +226,7 @@ pub enum T {
     /// `{version}` is replaced by the oldest version of macOS that will do.
     UpdateNeedsNewerMacOs,
     BackupInvalid,
+    BackupTooLarge,
 }
 
 impl T {
@@ -682,6 +683,12 @@ impl T {
                 "Invalid backup file",
                 "Archivo de copia de seguridad no válido",
                 "Недопустимый файл резервной копии",
+            ],
+            T::BackupTooLarge => [
+                "Il backup supera {max} MB, il massimo che Kanso può ripristinare: di solito sono i caratteri dentro i temi a occupare spazio",
+                "The backup is over {max} MB, the most Kanso can restore: it is usually the fonts inside the themes that take up the room",
+                "La copia de seguridad supera los {max} MB, el máximo que Kanso puede restaurar: lo que más ocupa suelen ser las fuentes incluidas en los temas",
+                "Резервная копия больше {max} МБ — это предел, который Kanso может восстановить: обычно больше всего места занимают шрифты внутри тем",
             ],
         }
     }

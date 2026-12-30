@@ -18,13 +18,14 @@ import {
   X,
 } from "lucide-react";
 import { useI18n, type I18n } from "../i18n";
-import { formatGameCard, getPlaySessions, resolveCoverUrl } from "../lib/backend";
+import { formatGameCard, resolveCoverUrl } from "../lib/backend";
 import { GAME_STATUSES, genreKey } from "../lib/library";
 import { isMac } from "../lib/platform";
-import { addDays } from "../lib/stats";
+import { firstOfDays, startOfDay } from "../lib/stats";
 import { PLATFORM_META, canInstall, platformLabel, uninstallMode, sourceOf } from "../lib/platforms";
 import { useBrokenCovers } from "../lib/useBrokenCovers";
-import type { DetectedGame, GameStatus, PlaySession, PluginInfo, ThemeDetail } from "../types/game";
+import { usePlaySessions } from "../lib/usePlaySessions";
+import type { DetectedGame, GameStatus, PluginInfo, ThemeDetail } from "../types/game";
 import { Cover } from "./Cover";
 import { DlssTile } from "./DlssTile";
 import { CardRail, PinnedCard, readPinnedCards, writePinnedCards, type DetailCard } from "./CardRail";
@@ -926,12 +927,6 @@ function GameNotesEditor({
 const ACTIVITY_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function startOfDay(timestampMs: number): number {
-  const day = new Date(timestampMs);
-  day.setHours(0, 0, 0, 0);
-  return day.getTime();
-}
-
 interface ActivityDay {
   /** Midnight (local time) the day starts on. */
   start: number;
@@ -939,35 +934,18 @@ interface ActivityDay {
 }
 
 /** The game's play sessions of the last month, as minutes per day. */
-function useActivity(gameId: string | null): ActivityDay[] | null {
-  const [sessions, setSessions] = useState<PlaySession[] | null>(null);
-  const firstDay = useMemo(
-    () => addDays(startOfDay(Date.now()), -(ACTIVITY_DAYS - 1)),
-    // A new game is a new look at the calendar
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [gameId]
-  );
-
-  useEffect(() => {
-    setSessions(null);
-    if (!gameId) return;
-    let alive = true;
-    getPlaySessions(firstDay)
-      .then((all) => alive && setSessions(all.filter((session) => session.gameId === gameId)))
-      .catch(() => alive && setSessions([]));
-    return () => {
-      alive = false;
-    };
-  }, [gameId, firstDay]);
-
+function useActivity(gameId: string): ActivityDay[] | null {
+  const { sessions, now } = usePlaySessions(ACTIVITY_DAYS);
   return useMemo(() => {
     if (!sessions) return null;
+    const firstDay = firstOfDays(ACTIVITY_DAYS, now);
     const days: ActivityDay[] = Array.from({ length: ACTIVITY_DAYS }, (_, index) => ({
       // Midnight by the calendar, not 24 hours later: days are not all as long
       start: startOfDay(firstDay + index * DAY_MS + DAY_MS / 2),
       minutes: 0,
     }));
     for (const session of sessions) {
+      if (session.gameId !== gameId) continue;
       // The last day that had begun when the session started
       for (let index = days.length - 1; index >= 0; index -= 1) {
         if (days[index].start <= session.startedAt) {
@@ -977,7 +955,7 @@ function useActivity(gameId: string | null): ActivityDay[] | null {
       }
     }
     return days;
-  }, [sessions, firstDay]);
+  }, [sessions, now, gameId]);
 }
 
 /**

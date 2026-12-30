@@ -15,6 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Sent with the ids of the games seen running whenever that list changes.
 const RUNNING_GAMES_EVENT: &str = "playtime:running";
+/// Sent whenever play sessions were added, made longer or given to another game: the statistics
+/// on screen read them again.
+pub(crate) const SESSIONS_WRITTEN_EVENT: &str = "playtime:sessions-written";
 
 #[derive(Default)]
 pub(crate) struct ActiveTracker {
@@ -37,10 +40,7 @@ pub(crate) fn flush_sessions(app: &AppHandle) {
         return;
     };
     let ActiveTracker { tracker, rows } = &mut *active;
-    let now = now_timestamp_ms();
-    for event in tracker.finish_all() {
-        record(app, &state.db, rows, event, now);
-    }
+    record_all(app, &state.db, rows, tracker.finish_all(), now_timestamp_ms());
 }
 
 /// The achievements Steam lists for a game, read from its client's cache at this moment.
@@ -130,9 +130,7 @@ pub(crate) fn spawn_tracker(
                     } else {
                         tracker.observe(now, &seen)
                     };
-                    for event in events {
-                        record(&app, &db, rows, event, now);
-                    }
+                    record_all(&app, &db, rows, events, now);
                     tracker.running()
                 };
 
@@ -184,16 +182,33 @@ fn emulated_running(emulated: &EmulatedSessions, executables: &[String], now: u6
         .collect()
 }
 
-/// Writes what a tracker event means to the database and tells the interface.
+/// Writes what the tracker's events mean to the database and tells the interface.
+fn record_all(
+    app: &AppHandle,
+    db: &SharedDb,
+    rows: &mut HashMap<String, i64>,
+    events: Vec<TrackerEvent>,
+    now: u64,
+) {
+    let mut written = false;
+    for event in events {
+        written |= record(app, db, rows, event, now);
+    }
+    if written {
+        let _ = app.emit(SESSIONS_WRITTEN_EVENT, ());
+    }
+}
+
+/// Writes one event, and returns whether a play session was written.
 fn record(
     app: &AppHandle,
     db: &SharedDb,
     rows: &mut HashMap<String, i64>,
     event: TrackerEvent,
     now: u64,
-) {
+) -> bool {
     let (game_id, started_at, seconds, add_minutes, ended) = match event {
-        TrackerEvent::Started { .. } => return,
+        TrackerEvent::Started { .. } => return false,
         TrackerEvent::Progress {
             game_id,
             started_at,
@@ -209,10 +224,8 @@ fn record(
     };
 
     let db = lock_db(db);
-    match rows.get(&game_id) {
-        Some(row) => {
-            let _ = db.set_play_session_seconds(*row, seconds);
-        }
+    let written = match rows.get(&game_id) {
+        Some(row) => db.set_play_session_seconds(*row, seconds).is_ok(),
         // A session shorter than half a minute (a launcher, a crash) leaves no trace
         None if add_minutes > 0 => {
             let session = PlaySession {
@@ -221,12 +234,16 @@ fn record(
                 seconds,
                 source: SOURCE_KANSO.to_string(),
             };
-            if let Ok(row) = db.insert_play_session(&session) {
-                rows.insert(game_id.clone(), row);
+            match db.insert_play_session(&session) {
+                Ok(row) => {
+                    rows.insert(game_id.clone(), row);
+                    true
+                }
+                Err(_) => false,
             }
         }
-        None => {}
-    }
+        None => false,
+    };
     if ended {
         rows.remove(&game_id);
     }
@@ -235,4 +252,5 @@ fn record(
             let _ = app.emit(GAME_UPDATED_EVENT, updated);
         }
     }
+    written
 }

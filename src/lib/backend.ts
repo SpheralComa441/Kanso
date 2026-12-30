@@ -2422,6 +2422,15 @@ export async function getPlaySessions(sinceMs: number): Promise<PlaySession[]> {
   return previewSessions(previewGamesState).filter((s) => s.startedAt >= sinceMs);
 }
 
+/**
+ * Tells whenever play sessions were written: a game is running, a scan read Steam's counter, or a
+ * backup was imported. Resolves to the function that stops watching.
+ */
+export async function watchPlaySessions(onWritten: () => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  return listen("playtime:sessions-written", () => onWritten());
+}
+
 /** The achievements Steam lists for a game; `null` when there is nothing to show. */
 /* ------------------------------------------------------------------- news */
 

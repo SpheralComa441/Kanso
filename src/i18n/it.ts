@@ -789,7 +789,7 @@ export const it = {
   "settings.backupExport": "Esporta backup…",
   "settings.backupImport": "Importa backup…",
   "settings.backupExported": "Backup salvato ({games} giochi, {sessions} sessioni, {themes} temi).",
-  "settings.backupImported": "Backup importato ({games} giochi, {sessions} nuove sessioni, {themes} temi).",
+  "settings.backupImported": "Backup importato ({games} giochi, {sessions} sessioni nuove o aggiornate, {themes} temi).",
   "sort.label": "Ordina",
   "sort.title": "Titolo (A–Z)",
   "sort.recent": "Recenti",

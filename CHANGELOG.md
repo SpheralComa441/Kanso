@@ -2,6 +2,13 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## Unreleased
+
+- **Backups: every one that Kanso writes can be restored.** A backup over 32 MB was saved without a word and then refused as not valid: two themes with all the fonts they may carry were enough. Kanso now restores backups of up to 512 MB, those already saved included. A larger one is not written, because it would be of no use: Kanso says so when you ask for it, and skips the automatic one. Kanso 0.8.0 and older still refuse the ones over 32 MB.
+- **Backups: the whole library comes back.** Restoring stopped at 10,000 games, 100,000 play sessions and 64 themes, and left out the others without saying so. There is no such limit any more. Two readings of Steam's counter with the same start and the same length are no longer taken for one.
+- **Backups: a session keeps its longer time.** A backup made while a game was running has only the first part of that session. Restoring a later one now brings the session to its full length, where before it was skipped because it was already there; an older backup never makes a session shorter.
+- **Statistics: up to date while they are open.** The hours, the weeks, the calendar and the streaks follow the game that is running, Steam's counter and a restored backup, and the day that changes, without leaving the page and coming back. The same goes for Statistics in Big Picture and for the activity of the last month in a game's sheet.
+
 ## 0.8.0
 
 - **Kanso on the Mac.** One app for Apple silicon and Intel, from macOS 14, with the same library, Store, News, statistics, themes, plugins and Big Picture as on Windows, in the same four languages. Apple has not checked it (*notarized* it), so the first time macOS has to be told to open it: the steps, and the reason, are in the [README](https://github.com/SpheralComa441/Kanso/blob/main/README.md#on-a-mac). It is new: its automated tests pass on a Mac, but nobody has seen it yet with the stores' real apps, a controller or a TV. What is still to be tried is in the [manual tests](https://github.com/SpheralComa441/Kanso/blob/main/docs/MANUAL-TESTS.md).

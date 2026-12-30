@@ -6,7 +6,7 @@ import type {
   GameStatus,
   LibrarySort,
 } from "../types/game";
-import { PLATFORM_ORDER, sourceOf } from "./platforms";
+import { PLATFORM_ORDER, sourceOf } from "./platforms.ts";
 
 /**
  * Which slice of the library is shown. Hidden games appear in `hidden` only; every other

@@ -779,7 +779,7 @@ export const ru: Dictionary = {
   "settings.backupExport": "Экспорт копии…",
   "settings.backupImport": "Импорт копии…",
   "settings.backupExported": "Копия сохранена ({games} игр, {sessions} сессий, {themes} тем).",
-  "settings.backupImported": "Копия импортирована ({games} игр, {sessions} новых сессий, {themes} тем).",
+  "settings.backupImported": "Копия импортирована ({games} игр, {sessions} новых или обновлённых сессий, {themes} тем).",
   "sort.label": "Сортировка",
   "sort.title": "По названию (А–Я)",
   "sort.recent": "Недавние",

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type FocusEvent } from "react";
+import { useEffect, useMemo, useRef, type FocusEvent } from "react";
 import { useI18n } from "../../i18n";
-import { getPlaySessions } from "../../lib/backend";
 import { platformLabel } from "../../lib/platforms";
 import { filterSessionsByLibrary, niceCeiling, secondsWithin, summarizeLibrary, weeklyBuckets, type WeekBucket } from "../../lib/stats";
-import type { DetectedGame, PlaySession } from "../../types/game";
+import { usePlaySessions } from "../../lib/usePlaySessions";
+import type { DetectedGame } from "../../types/game";
 import { useBigPicture } from "./bigContext";
 import { focusFirst } from "./bigInput";
 import { BigPanel } from "./BigPanels";
@@ -70,41 +70,24 @@ function Ranking({ rows, format }: { rows: { id: string; label: string; minutes:
 export function BigStats({ games, onError }: { games: DetectedGame[]; onError: (message: string) => void }) {
   const { t, plural, duration, number } = useI18n();
   const { openSheet, still } = useBigPicture();
-  const [now] = useState(() => Date.now());
-  /** `null` until they are read. */
-  const [sessions, setSessions] = useState<PlaySession[] | null>(null);
-  useEffect(() => {
-    let gone = false;
-    getPlaySessions(0)
-      .then((read) => {
-        if (!gone) setSessions(read);
-      })
-      .catch((err) => {
-        if (gone) return;
-        setSessions([]);
-        onError(typeof err === "string" ? err : t("stats.loadError"));
-      });
-    return () => {
-      gone = true;
-    };
-    // The text of the error is not a reason to read again
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // The page is drawn once it is all there: nothing moves under who has already begun to read
-  const pageRef = useRef<HTMLElement>(null);
-  const isReady = sessions !== null;
-  useEffect(() => {
-    if (isReady && document.activeElement === document.body && !document.querySelector("[role=dialog]")) focusFirst(pageRef.current);
-  }, [isReady]);
+  const { sessions, now } = usePlaySessions(null, (err) => onError(typeof err === "string" ? err : t("stats.loadError")));
 
   const stats = useMemo(() => summarizeLibrary(games, TOP), [games]);
   const counted = useMemo(() => filterSessionsByLibrary(sessions ?? [], games, {}), [sessions, games]);
   const buckets = useMemo(() => weeklyBuckets(counted, WEEKS, now), [counted, now]);
+  const hasHistory = buckets.some((bucket) => bucket.seconds > 0);
   const last30 = Math.round(secondsWithin(counted, now - 30 * DAY_MS, now + DAY_MS) / 60);
   /** Long times in whole hours, short ones with their minutes. */
   const compact = (minutes: number) =>
     minutes >= 600 ? t("time.hours", { count: number(Math.round(minutes / 60)) }) : duration(minutes);
+
+  // The page is drawn once it is all there: nothing moves under who has already begun to read. The
+  // first hours played take the place of a line that may have the focus
+  const pageRef = useRef<HTMLElement>(null);
+  const isReady = sessions !== null;
+  useEffect(() => {
+    if (isReady && document.activeElement === document.body && !document.querySelector("[role=dialog]")) focusFirst(pageRef.current);
+  }, [isReady, hasHistory]);
 
   const figures = [
     { label: t("stats.totalHours"), value: compact(stats.totalMinutes) },
@@ -142,7 +125,7 @@ export function BigStats({ games, onError }: { games: DetectedGame[]; onError: (
         </dl>
         <div className="big-part" onFocus={toTop}>
           <h2>{t("stats.activity")}</h2>
-          {buckets.some((bucket) => bucket.seconds > 0) ? (
+          {hasHistory ? (
             <Weeks buckets={buckets} />
           ) : (
             <p tabIndex={0} className="big-note" data-big-first="">
