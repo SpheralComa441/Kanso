@@ -316,7 +316,7 @@ SHA-256 e installare gli aggiornamenti direttamente in app, con una finestra in 
 tema attivo. Windows e Mac di norma escono insieme, con lo stesso numero di versione: ogni Kanso
 prende il suo file, e non ti propone una versione fatta solo per l'altro sistema.
 
-![La finestra di aggiornamento in app coordinata con il tema attivo, con le novità di Kanso 0.7.1 e verifica SHA-256](docs/screenshots/updater.webp)
+![La finestra di aggiornamento in app coordinata con il tema attivo, con le novità di Kanso 0.8.2 e verifica SHA-256](docs/screenshots/updater.webp)
 
 ## Temi e plugin
 
