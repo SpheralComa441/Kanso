@@ -24,19 +24,9 @@ export const it: SiteText = {
     text: "Nove temi sono inclusi. Scegline uno: lo indossa anche questa pagina.",
     guide: <a href={doc("docs/THEMES.md")}>Creane uno tuo</a>,
   },
-  mini: {
-    label: "Una piccola copia della libreria di Kanso, con giochi inventati",
-    search: "Cerca nella libreria...",
-    scan: "Scansiona",
-    tabs: ["Home", "Store", "News", "Statistiche", "Emulatori"],
-    library: "Libreria",
-    all: "Tutti i giochi",
-    platform: "Piattaforma",
-    playTime: "Ore di gioco",
-    never: "mai giocato",
-    play: "Gioca",
-    caption: "Una piccola copia della libreria di Kanso, con giochi inventati.",
-    captionFilter: "Scegli uno store nel pannello laterale.",
+  screen: {
+    alt: "La finestra di Kanso: la libreria come griglia di copertine, con gli store nel pannello laterale",
+    caption: "Kanso come si apre sul tuo computer. I giochi sono inventati.",
   },
 
   stores: {
@@ -249,6 +239,6 @@ export const it: SiteText = {
     ],
     page: "Questa pagina non ha cookie né statistiche. La serve GitHub, e il tuo browser chiede a GitHub qual è l'ultima release.",
     marks:
-      "Kanso non è affiliato a Valve, Epic Games, GOG, Ubisoft, Electronic Arts, Blizzard, Microsoft, Amazon, Rockstar Games, Riot Games, Cognosphere, NVIDIA, Apple, itch.io né ad alcuna altra società di cui legge lo store o il servizio. Nomi e marchi appartengono ai rispettivi proprietari. Le schermate mostrano una libreria inventata, e sono in inglese; l'interfaccia è anche in italiano, spagnolo e russo.",
+      "Kanso non è affiliato a Valve, Epic Games, GOG, Ubisoft, Electronic Arts, Blizzard, Microsoft, Amazon, Rockstar Games, Riot Games, Cognosphere, NVIDIA, Apple, itch.io né ad alcuna altra società di cui legge lo store o il servizio. Nomi e marchi appartengono ai rispettivi proprietari. Le schermate mostrano una libreria inventata e, dopo la prima, sono in inglese; l'interfaccia è anche in italiano, spagnolo e russo.",
   },
 };

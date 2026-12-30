@@ -15,6 +15,19 @@ function showPicked() {
 }
 showPicked();
 
+/** Asks for the picture that the window at the top shows in a theme, so that it is there in time. */
+function screenOf(theme) {
+  const picture = new Image();
+  picture.src = new URL(`screens/${theme}-${root.lang}.webp`, import.meta.url);
+  return picture.decode().catch(() => {});
+}
+for (const kind of ["pointerover", "focusin"]) {
+  themes.addEventListener(kind, ({ target }) => {
+    const input = target.closest("label")?.control;
+    if (input) void screenOf(input.value);
+  });
+}
+
 themes.addEventListener("change", async ({ target }) => {
   const wear = () => {
     root.dataset.theme = themeInputs.find((input) => input.checked).value;
@@ -26,12 +39,13 @@ themes.addEventListener("change", async ({ target }) => {
     // No storage: the choice lasts as long as the page
   }
 
-  // The letters of the new theme first, or the page would jump once they arrive
+  // The letters and the picture of the new theme first, or the page would jump once they arrive
   const style = getComputedStyle(target.parentElement);
   const fonts = ["--font-heading", "--font-body"].map((name) =>
     document.fonts.load(`600 20px ${style.getPropertyValue(name)}`).catch(() => {})
   );
-  await Promise.race([Promise.all(fonts), new Promise((done) => setTimeout(done, 600))]);
+  const ready = Promise.all([...fonts, screenOf(target.value)]);
+  await Promise.race([ready, new Promise((done) => setTimeout(done, 900))]);
 
   if (!document.startViewTransition || calm.matches) return wear();
   const box = target.parentElement.getBoundingClientRect();
@@ -47,17 +61,6 @@ themes.addEventListener("change", async ({ target }) => {
       )
     )
     .catch(() => {});
-});
-
-/* The small library: its side panel filters it by store, as in Kanso. */
-
-const side = document.querySelector(".kanso-side");
-const covers = [...document.querySelectorAll(".kanso-grid li")];
-side.addEventListener("click", (event) => {
-  const pressed = event.target.closest("button");
-  if (!pressed) return;
-  for (const button of side.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button === pressed));
-  for (const cover of covers) cover.hidden = pressed.dataset.store !== "" && cover.dataset.store !== pressed.dataset.store;
 });
 
 /* The other language opens at the same point of the page. */

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { BigPictureView } from "./games";
+import type { BigPictureView } from "./views";
 
 /** Everything the site says. Both languages have this shape, or `npm run site` does not compile. */
 export type SiteText = {
@@ -11,10 +11,7 @@ export type SiteText = {
   nav: Record<"label" | "deals" | "dlss" | "bigPicture" | "plugins" | "privacy" | "download" | "source", string>;
   hero: Record<"title" | "lede" | "windows" | "mac" | "needs" | "firstTime", string>;
   themes: { label: string; text: string; guide: ReactNode };
-  mini: Record<
-    "label" | "search" | "scan" | "library" | "all" | "platform" | "playTime" | "never" | "play" | "caption" | "captionFilter",
-    string
-  > & { tabs: [string, string, string, string, string] };
+  screen: { alt: string; caption: string };
   stores: { title: string; text: ReactNode; both: string; windows: string; loose: string; looseItems: string[] };
   deals: { title: string; text: ReactNode; alt: string };
   dlss: { title: string; text: ReactNode; alt: string };

@@ -1,24 +1,8 @@
-import {
-  ArrowRight,
-  ChartColumn,
-  Download,
-  House,
-  Joystick,
-  LibraryBig,
-  Newspaper,
-  PanelLeftClose,
-  Play,
-  RefreshCw,
-  Search,
-  Settings,
-  Tag,
-  Tv,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowRight, Download } from "lucide-react";
 import type { ReactNode } from "react";
 import { KansoMark } from "../src/components/KansoMark";
 import type { Theme } from "../src/types/game";
-import { BIG_PICTURE_VIEWS, GAMES, STORES } from "./games";
+import { BIG_PICTURE_VIEWS } from "./views";
 import { RELEASES, REPO, SITE } from "./links";
 import type { DownloadText, SiteText } from "./text";
 
@@ -32,7 +16,6 @@ type PageProps = {
 };
 
 const slug = (theme: Theme) => theme.id.split(":")[1];
-const TAB_ICONS: LucideIcon[] = [House, Tag, Newspaper, ChartColumn, Joystick];
 
 export function Page({ text: t, themes, root, sizes }: PageProps) {
   const address = (lang: string) => (lang === "en" ? SITE : `${SITE}${lang}/`);
@@ -131,7 +114,11 @@ export function Page({ text: t, themes, root, sizes }: PageProps) {
                 {t.hero.needs} <a href="#download">{t.hero.firstTime}</a>
               </p>
             </div>
-            <Miniature t={t} root={root} />
+            <figure className="screen">
+              {/* A background, so that it follows the theme: themes.css says which picture each one has */}
+              <div role="img" aria-label={t.screen.alt} />
+              <figcaption>{t.screen.caption}</figcaption>
+            </figure>
             <div className="under-window">
               <form className="themes needs-js" autoComplete="off">
                 <fieldset>
@@ -326,84 +313,5 @@ function System({ id, text }: { id: "windows" | "mac"; text: DownloadText }) {
       </ol>
       <p>{text.why}</p>
     </article>
-  );
-}
-
-/** Kanso's library, drawn with the colours, the fonts and the shapes of the theme in use. */
-function Miniature({ t, root }: { t: SiteText; root: string }) {
-  const count = (store: string) => GAMES.filter((game) => game.store === store).length;
-  return (
-    <figure className="miniature">
-      <div className="kanso" role="group" aria-label={t.mini.label}>
-        <div className="kanso-top" aria-hidden>
-          <PanelLeftClose />
-          <KansoMark decorative />
-          <b>Kanso</b>
-          <span className="kanso-search">
-            <Search />
-            {t.mini.search}
-          </span>
-          <span className="kanso-chip">
-            <RefreshCw />
-            {t.mini.scan}
-          </span>
-          <span className="kanso-chip">
-            <Tv />
-          </span>
-          <span className="kanso-chip">
-            <Settings />
-          </span>
-        </div>
-        <div className="kanso-tabs" aria-hidden>
-          {t.mini.tabs.map((tab, i) => {
-            const Icon = TAB_ICONS[i];
-            return (
-              <span key={tab}>
-                <Icon />
-                {tab}
-              </span>
-            );
-          })}
-        </div>
-        <div className="kanso-body">
-          <div className="kanso-side">
-            <p aria-hidden>{t.mini.library}</p>
-            <button type="button" data-store="" aria-pressed="true">
-              <LibraryBig aria-hidden />
-              {t.mini.all}
-              <i>{GAMES.length}</i>
-            </button>
-            <p aria-hidden>{t.mini.platform}</p>
-            {STORES.map((store) => (
-              <button type="button" key={store} data-store={store} aria-pressed="false">
-                {store}
-                <i>{count(store)}</i>
-              </button>
-            ))}
-          </div>
-          <ul className="kanso-grid">
-            {GAMES.map((game) => (
-              <li key={game.slug} data-store={game.store}>
-                <img src={`${root}covers/${game.slug}.webp`} alt={game.title} width="300" height="400" decoding="async" />
-                <span className="kanso-badge">{game.store}</span>
-                <span className="kanso-info" aria-hidden>
-                  <b>{game.title}</b>
-                  <span>
-                    {t.mini.playTime} <i>{game.hours ? `${game.hours} h` : t.mini.never}</i>
-                  </span>
-                  <em>
-                    <Play />
-                    {t.mini.play}
-                  </em>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-      <figcaption>
-        {t.mini.caption} <span className="needs-js wide-only">{t.mini.captionFilter}</span>
-      </figcaption>
-    </figure>
   );
 }

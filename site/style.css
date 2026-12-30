@@ -223,8 +223,8 @@ html:not(.js) .needs-js {
 
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
-  gap: 24px clamp(32px, 4vw, 64px);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 24px clamp(32px, 3.4vw, 56px);
   padding-block: clamp(20px, 3vw, 44px) clamp(40px, 5vw, 72px);
 }
 .hero-words {
@@ -312,210 +312,23 @@ html[data-system="mac"] .buttons [data-download="mac"] {
   margin-right: 0.4em;
 }
 
-/* The small Kanso: every measure is in em, so that it grows with the space it has */
+/* Kanso's window, whole, reaching towards the edge of the page on a wide screen */
 
-.miniature {
-  container-type: inline-size;
-  margin-right: calc(-1 * var(--gutter));
+.screen {
+  max-width: 1280px;
+  margin-right: calc(24px - var(--gutter));
 }
-.miniature figcaption {
+.screen div {
+  aspect-ratio: 1280 / 800;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface) 0 0 / cover no-repeat;
+  box-shadow: 0 28px 70px -24px rgb(0 0 0 / 0.4);
+}
+.screen figcaption {
   margin-top: 12px;
   font-size: 14px;
   color: var(--muted);
-}
-.kanso {
-  width: 110cqw;
-  height: 38em;
-  font-size: calc(110cqw / 62);
-  line-height: 1.3;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--backdrop) var(--bg);
-  box-shadow: 0 1.6em 4em -1.2em rgb(0 0 0 / 0.55);
-  user-select: none;
-}
-.kanso svg {
-  width: 1.15em;
-  height: 1.15em;
-  flex: none;
-  stroke-width: var(--icon-stroke);
-}
-.kanso-top {
-  display: flex;
-  align-items: center;
-  gap: 0.7em;
-  height: 3.6em;
-  padding: 0 1.2em;
-  color: var(--muted);
-}
-.kanso-top > svg:nth-child(2) {
-  width: 1.8em;
-  height: 1.8em;
-  color: var(--text);
-}
-.kanso-top b {
-  color: var(--text);
-  font: var(--heading-weight) 1.1em/1 var(--font-heading);
-  text-transform: var(--heading-case);
-}
-.kanso-search,
-.kanso-chip {
-  display: flex;
-  align-items: center;
-  gap: 0.6em;
-  height: 2.2em;
-  padding: 0 0.8em;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  font-size: 0.87em;
-  color: var(--text-2);
-}
-.kanso-search {
-  width: 25em;
-  margin: 0 auto;
-  overflow: hidden;
-  white-space: nowrap;
-  color: var(--muted);
-}
-.kanso-tabs {
-  display: flex;
-  justify-content: center;
-  gap: 1.8em;
-  height: 2.5em;
-  padding-right: 4em;
-  font-size: 0.87em;
-  color: color-mix(in srgb, var(--nav-page) 45%, var(--muted));
-}
-.kanso-tabs span {
-  display: flex;
-  align-items: center;
-  gap: 0.5em;
-}
-.kanso-body {
-  display: grid;
-  grid-template-columns: 12.6em minmax(0, 1fr);
-}
-.kanso-side {
-  padding: 0.6em 0.8em;
-}
-.kanso-side p {
-  padding: 0.9em 0.7em 0.35em;
-  font: 700 0.72em/1.4 var(--font-label);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--nav-heading);
-}
-.kanso-side button {
-  display: flex;
-  align-items: center;
-  gap: 0.6em;
-  width: 100%;
-  min-height: 2.1em;
-  padding: 0.2em 0.6em;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: none;
-  color: var(--text-2);
-  font: 0.87em/1.3 var(--font-body);
-  text-align: left;
-  cursor: pointer;
-}
-.kanso-side button:hover {
-  background: var(--surface);
-}
-.kanso-side button[aria-pressed="true"] {
-  background: var(--elevated);
-  color: var(--text);
-  box-shadow: inset 0.2em 0 var(--accent-color);
-}
-.kanso-side i {
-  margin-left: auto;
-  font-style: normal;
-  color: var(--muted);
-}
-.kanso-side button[aria-pressed="true"] i {
-  color: inherit;
-}
-.kanso-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 1em;
-  align-content: start;
-  padding: 0.8em 1.4em 0 0.6em;
-}
-.kanso-grid li {
-  position: relative;
-  aspect-ratio: 3 / 4;
-  overflow: hidden;
-  border-radius: calc(var(--radius-card) * 0.8);
-  clip-path: var(--card-clip);
-  background: var(--surface);
-}
-.kanso-grid li[hidden] {
-  display: none;
-}
-.kanso-grid img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.kanso-badge {
-  position: absolute;
-  top: 0.7em;
-  left: 0.7em;
-  padding: 0.25em 0.75em;
-  border-radius: 9em;
-  background: #0c0d12;
-  color: #f3f4f8;
-  font-size: 0.72em;
-}
-.kanso-info {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 0.6em;
-  padding: 1em;
-  background: color-mix(in srgb, var(--bg) 94%, transparent);
-  color: var(--muted);
-  font-size: 0.8em;
-  opacity: 0;
-  transition: opacity 160ms;
-}
-.kanso-grid li:hover .kanso-info {
-  opacity: 1;
-}
-.kanso-info b {
-  color: var(--text);
-  font: var(--heading-weight) 1.15em/1.15 var(--font-heading);
-  text-transform: var(--heading-case);
-}
-.kanso-info > span {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-}
-.kanso-info i {
-  font-style: normal;
-  color: var(--text);
-}
-.kanso-info em {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4em;
-  min-height: 2.4em;
-  border-radius: var(--radius-control);
-  background: var(--accent-color);
-  color: var(--on-accent);
-}
-.kanso-info em svg {
-  width: 0.9em;
-  height: 0.9em;
-  fill: currentColor;
 }
 
 /* The stores, by name */
@@ -822,6 +635,9 @@ footer li a {
     grid-row: auto;
     max-width: 40em;
   }
+  .screen {
+    margin-right: 0;
+  }
   h1 {
     font-size: clamp(33px, 6vw, 52px);
   }
@@ -874,31 +690,9 @@ footer li a {
   .buttons .button {
     flex: 1 1 100%;
   }
-  /* No side panel, and larger covers */
-  .kanso {
-    width: 118cqw;
-    height: 34em;
-    font-size: calc(118cqw / 34);
-  }
-  .kanso-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .kanso-side {
-    display: none;
-  }
-  .kanso-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    padding: 0.6em 1.2em 0;
-  }
-  .kanso-search {
-    width: 16em;
-  }
-  .kanso-search + .kanso-chip {
-    display: none;
-  }
-  .kanso-tabs {
-    justify-content: flex-start;
-    padding-left: 1.4em;
+  /* Large enough to see what is in it: the rest of the window is past the edge */
+  .screen div {
+    width: 165vw;
   }
   .from-left {
     margin-right: calc(-1 * var(--gutter));

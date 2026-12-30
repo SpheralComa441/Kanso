@@ -24,19 +24,9 @@ export const en: SiteText = {
     text: "Nine themes are built in. Pick one, and this page wears it too.",
     guide: <a href={doc("docs/THEMES.md")}>Make your own</a>,
   },
-  mini: {
-    label: "A small copy of Kanso's library, with invented games",
-    search: "Search the library...",
-    scan: "Scan",
-    tabs: ["Home", "Store", "News", "Statistics", "Emulators"],
-    library: "Library",
-    all: "All games",
-    platform: "Platform",
-    playTime: "Play time",
-    never: "not yet played",
-    play: "Play",
-    caption: "A small copy of Kanso's library, with invented games.",
-    captionFilter: "Pick a store in its side panel.",
+  screen: {
+    alt: "Kanso's window: the library as a grid of covers, with the stores in the side panel",
+    caption: "This is Kanso as it opens. The games are invented.",
   },
 
   stores: {
