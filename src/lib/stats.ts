@@ -180,7 +180,9 @@ export interface YearStatsSummary {
   prevYearSeconds: number;
   yoyDeltaPercent: number | null;
   activeDays: number;
+  /** Days in a row up to today, or to yesterday until something is played; the same for any `year`. */
   currentStreak: number;
+  /** The longest streak with a day in `year`, with its days of the years beside it. */
   longestStreak: number;
   maxDailySeconds: number;
   cells: DayHeatmapCell[];
@@ -259,6 +261,21 @@ function dailySecondsMap(sessions: PlaySession[]): Map<string, number> {
   return byDay;
 }
 
+/** How many days in a row were played, counting `from` and going back (`step` -1) or forward (1). */
+function daysInARow(byDay: Map<string, number>, from: Date, step: 1 | -1): number {
+  let days = 0;
+  let counted = "";
+  for (let offset = 0; ; offset += step) {
+    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + offset);
+    const key = localDateKey(day.getTime());
+    // A country that crosses the date line skips a day, and asking for it gives the one after
+    if (key === counted) continue;
+    if ((byDay.get(key) ?? 0) <= 0) return days;
+    counted = key;
+    days += 1;
+  }
+}
+
 /** Summarizes a full calendar `year` for the 53×7 activity heatmap, daily streaks, and YoY comparison. */
 export function summarizeYearStats(
   sessions: PlaySession[],
@@ -277,7 +294,8 @@ export function summarizeYearStats(
   let activeDays = 0;
   let maxDailySeconds = 0;
   let longestStreak = 0;
-  let runStreak = 0;
+  // A streak is one also across New Year: it begins with its days of the year before...
+  let runStreak = daysInARow(byDay, new Date(year - 1, 11, 31), -1);
 
   for (
     let day = new Date(year, 0, 1), dayOffset = 0;
@@ -315,6 +333,11 @@ export function summarizeYearStats(
     });
   }
 
+  // ...and ends with those of the year after
+  if (runStreak > 0) {
+    longestStreak = Math.max(longestStreak, runStreak + daysInARow(byDay, nextYearStart, 1));
+  }
+
   const ceiling = Math.max(maxDailySeconds, 1800);
   for (const cell of cells) {
     if (cell.seconds <= 0) {
@@ -330,27 +353,14 @@ export function summarizeYearStats(
 
   // Current streak up to `now` (starts today if active, else yesterday if active)
   const nowDate = new Date(now);
-  const todayMidnight = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate());
-  let streakCursor = (byDay.get(localDateKey(todayMidnight.getTime())) ?? 0) > 0
-    ? todayMidnight
-    : new Date(todayMidnight.getFullYear(), todayMidnight.getMonth(), todayMidnight.getDate() - 1);
-  let currentStreak = 0;
-  for (let i = 0; i < 4000; i++) {
-    const key = localDateKey(streakCursor.getTime());
-    if ((byDay.get(key) ?? 0) > 0) {
-      currentStreak += 1;
-      streakCursor = new Date(
-        streakCursor.getFullYear(),
-        streakCursor.getMonth(),
-        streakCursor.getDate() - 1
-      );
-    } else {
-      break;
-    }
-  }
+  const currentYear = nowDate.getFullYear();
+  const today = new Date(currentYear, nowDate.getMonth(), nowDate.getDate());
+  const yesterday = new Date(currentYear, nowDate.getMonth(), nowDate.getDate() - 1);
+  const currentStreak = daysInARow(byDay, today, -1) || daysInARow(byDay, yesterday, -1);
+  // On January 1st, until something is played, the streak still going has no day in this year yet
+  if (year === currentYear) longestStreak = Math.max(longestStreak, currentStreak);
 
   // YoY comparison against the equivalent span of (year - 1) when viewing the current year
-  const currentYear = nowDate.getFullYear();
   const prevStartMs = new Date(year - 1, 0, 1).getTime();
   const prevMonthDays = new Date(year - 1, nowDate.getMonth() + 1, 0).getDate();
   const prevDay = Math.min(nowDate.getDate(), prevMonthDays);
