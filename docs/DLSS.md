@@ -92,13 +92,6 @@ accanto al pulsante, e *Ripristina l'originale* rimette tutto com'era.
 | Comandi dell'app: che cosa è permesso con l'impostazione spenta | `src-tauri/src/dlss.rs` |
 | L'impostazione (`dlssUpdates`, spenta in partenza) | `src-tauri/crates/kanso-core/src/config.rs` |
 
-## Non ancora provato su Windows
-
-Dall'ambiente di sviluppo (Linux) non si è potuto provare: il controllo della firma, che usa
-funzioni di Windows; il download fatto dall'app stessa (gli indirizzi sono stati provati a
-mano, e la libreria scaricata è risultata firmata da NVIDIA); la sostituzione in una cartella
-di gioco vera; un aggiornamento vero del gioco dopo una sostituzione.
-
 ---
 
 ## In short
@@ -165,10 +158,3 @@ It updates nothing on its own; it leaves DLSS 1 alone; it does not replace a cop
 the version offered or newer; it leaves no half-written file (if writing fails the folder
 stays as it was); it follows no links to folders elsewhere and looks no deeper than nine
 levels below the game's folder.
-
-## Not yet tried on Windows
-
-From the development environment (Linux) these could not be tried: the signature check, which
-uses Windows functions; the download made by the app itself (the addresses were tried by
-hand, and the library downloaded was signed by NVIDIA); a replacement in a real game folder;
-a real update of the game after a replacement.

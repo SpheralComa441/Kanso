@@ -78,7 +78,7 @@ export const en: SiteText = {
           It goes in only if Windows confirms that NVIDIA signed it, and the original is always kept, one button away.
         </p>
         <p className="quiet">
-          On Windows only. It is new: <a href={doc("docs/DLSS.md#not-yet-tried-on-windows")}>what is still to be tried</a>.
+          On Windows only. <a href={doc("docs/DLSS.md#in-short")}>How it works</a>.
         </p>
       </>
     ),
