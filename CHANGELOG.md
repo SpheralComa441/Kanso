@@ -5,6 +5,7 @@ What changes from one release of Kanso to the next, most recent first.
 ## Unreleased
 
 - **Backups: the hours of two PCs add up.** Restoring a backup on a PC where you had already played kept, for each game, the larger of the two totals: 14 hours in the backup and 2 on the new PC stayed 14. Now they are 16, and no hour is counted twice, however many times you restore it. If it has already happened to you, make a new backup and restore it at once: the totals are put right and nothing else changes. Only for a game whose hours GOG Galaxy counts too does it take the old backup, which also brings back the notes, the statuses and the settings of that day. Steam's games were never affected, because their hours are Steam's own.
+- **Statistics: a streak across New Year counts whole.** The longest streak of the year stopped at January 1st while the current one went on, so in January the current streak could be longer than the longest. Now a streak has all its days in both years.
 
 ## 0.8.1
 
