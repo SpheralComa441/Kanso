@@ -10,6 +10,7 @@ use crate::models::{
     now_timestamp_ms, sanitize_game_notes, sanitize_launch_args, sanitize_launch_profiles,
     DetectedGame, GameManualUpdate, GamePlatform, GameStatus, PlaySession, ScanReport,
 };
+use crate::playtime::measured_minutes;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
@@ -170,13 +171,11 @@ fn has_a_past(game: &DetectedGame) -> bool {
     game.notes.is_some() || game.playtime_minutes.is_some_and(|minutes| minutes > 0)
 }
 
-/// Whether what [`has_a_past`] finds in two entries is one and the same: a scan or an earlier restore
-/// gave it to both.
-fn have_the_same_past(a: &DetectedGame, b: &DetectedGame) -> bool {
-    match (&a.notes, &b.notes) {
-        (Some(notes), Some(others)) => notes == others,
-        _ => a.playtime_minutes == b.playtime_minutes && a.playtime_minutes.is_some_and(|minutes| minutes > 0),
-    }
+/// The minutes of a game that no session of `measured` accounts for: those of before Kanso kept the
+/// sessions. Playing does not change them.
+fn minutes_without_sessions(game: &DetectedGame, measured: &HashMap<&str, u32>) -> u32 {
+    let measured = measured.get(game.id.as_str()).copied().unwrap_or(0);
+    game.playtime_minutes.unwrap_or(0).saturating_sub(measured)
 }
 
 /// The games each play session is of, by its start and its source. They are more than one when Kanso
@@ -478,7 +477,7 @@ impl LibraryStore {
             return HashMap::new();
         }
 
-        // A hidden entry may be the double of another one: it chooses last, and is chosen last
+        // A hidden entry may be the double of another one: the one in sight chooses first
         unknown.sort_by_key(|(game, _)| game.is_hidden);
 
         // Kanso dates a session to the millisecond: one that both sides have is of the same game,
@@ -506,6 +505,15 @@ impl LibraryStore {
             game.platform == GamePlatform::Emulator
                 || (may_be_one(game, entry) && title_key(&game.title) == title_key(&entry.title))
         };
+        // A scan or an earlier restore may have given what one has to the other
+        let (measured_here, measured_there) = (measured_minutes(history), measured_minutes(sessions));
+        let have_the_same_past = |game: &DetectedGame, entry: &DetectedGame| match (&game.notes, &entry.notes) {
+            (Some(notes), Some(notes_here)) => notes == notes_here,
+            _ => {
+                let minutes = minutes_without_sessions(game, &measured_there);
+                minutes > 0 && minutes == minutes_without_sessions(entry, &measured_here)
+            }
+        };
         let same_but_for_the_edition = |game: &DetectedGame, entry: &DetectedGame| {
             may_be_one(game, entry)
                 && (have_the_same_past(game, entry)
@@ -516,7 +524,8 @@ impl LibraryStore {
         // The surest first, so that each entry goes to the game it suits best. Each rule has the
         // entries it looks among: those with a session in common, or else those with the same key
         type Rule<'a> = &'a dyn Fn(&DetectedGame, &DetectedGame) -> bool;
-        let rules: [(Option<&Played>, Rule); 4] = [
+        let rules: [(Option<&Played>, Rule); 5] = [
+            (Some(&by_session), &same_name),
             (Some(&by_session), &|game, entry| key_beyond_id(game) == key_beyond_id(entry)),
             (Some(&by_lone_session), &|_, _| true),
             (None, &same_name),
@@ -539,7 +548,7 @@ impl LibraryStore {
                         && !taken.contains(entry.id.as_str())
                         && is_same(game, entry)
                 });
-                if let Some(entry) = suitable.min_by_key(|entry| entry.is_hidden) {
+                if let Some(entry) = suitable.min_by_key(|entry| entry.is_hidden != game.is_hidden) {
                     taken.insert(&entry.id);
                     moved.insert(game.id.clone(), entry.id.clone());
                 }

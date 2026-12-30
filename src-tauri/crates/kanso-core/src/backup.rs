@@ -2034,6 +2034,13 @@ mod tests {
                 assert_eq!((game.notes, game.playtime_minutes), (there.notes.clone(), there.playtime_minutes));
             }
 
+            // Playing it does not make it another game
+            db.insert_play_session(&timed_session("epic:new", 24, 60)).unwrap();
+            db.add_playtime("epic:new", 60, BACKUP_MADE_AT).unwrap();
+            restore(&mut db, BACKUP_MADE_AT, std::slice::from_ref(&there), &[]);
+            assert_eq!(ids_of(&db), ["epic:new"]);
+            assert_eq!(minutes_of(&db, "epic:new"), Some(there.playtime_minutes.unwrap_or(0) + 60));
+
             // A scan that gave the edition's past to the game it found, and then the backup
             let mut store = LibraryStore { games: vec![there.clone()] };
             let report = crate::models::ScanReport { games: vec![scanned], warnings: vec![] };
@@ -2076,6 +2083,14 @@ mod tests {
             }
         }
 
+        // Two editions that run together, the ids in the opposite order
+        let editions = |one: &str, two: &str| [timed(one, "Alba", 60), timed(two, "Alba Remastered", 1)];
+        let both = |one: &str, two: &str| [timed_session(one, -20, 60), timed_session(two, -20, 1)];
+        let mut db = library_of(&editions("xbox:y", "xbox:x"), &both("xbox:y", "xbox:x"));
+        restore(&mut db, BACKUP_MADE_AT, &editions("xbox:m", "xbox:n"), &both("xbox:m", "xbox:n"));
+        assert_eq!(ids_of(&db), ["xbox:x", "xbox:y"]);
+        assert_eq!((minutes_of(&db, "xbox:y"), minutes_of(&db, "xbox:x")), (Some(60), Some(1)));
+
         // With the session in common, the title tells them apart even between two editions
         let mut db = library_of(
             &[timed("xbox:z", "Alba Remastered", 660), timed("xbox:a", "Braid", 30)],
@@ -2114,6 +2129,24 @@ mod tests {
             let mut db = library_of(&[game("ubisoft:here", "BioShock", Some(300), !hidden)], &[]);
             restore(&mut db, BACKUP_MADE_AT, &[game("ubisoft:there", "BioShock Remastered", None, hidden)], &[]);
             assert_eq!(hidden_of(&db), [("ubisoft:here".into(), !hidden), ("ubisoft:there".into(), hidden)]);
+        }
+
+        // The same minutes, but each its own: they are in its sessions
+        let mut db = library_of(&[game("ubisoft:here", "BioShock", Some(30), false)], &[timed_session("ubisoft:here", 24, 30)]);
+        let there = [game("ubisoft:there", "BioShock Remastered", Some(30), true)];
+        for _ in 0..2 {
+            restore(&mut db, BACKUP_MADE_AT, &there, &[timed_session("ubisoft:there", -20, 30)]);
+            assert_eq!(hidden_of(&db), [("ubisoft:here".into(), false), ("ubisoft:there".into(), true)]);
+        }
+
+        // Hidden there, and two of the same title here: only one is hidden, however many times
+        for hidden_here in [false, true] {
+            let two = [game("ubisoft:1", "Anno 1800", None, false), game("ubisoft:2", "Anno 1800", None, hidden_here)];
+            let mut db = library_of(&two, &[]);
+            for _ in 0..2 {
+                restore(&mut db, BACKUP_MADE_AT, &[game("ubisoft:there", "Anno 1800", None, true)], &[]);
+                assert_eq!(hidden_of(&db), [("ubisoft:1".into(), !hidden_here), ("ubisoft:2".into(), hidden_here)]);
+            }
         }
 
         // A double that was hidden, on either side: the game goes to the one in sight
