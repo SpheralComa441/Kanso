@@ -2,6 +2,10 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
+## Unreleased
+
+- **Backups: the hours of two PCs add up.** Restoring a backup on a PC where you had already played kept, for each game, the larger of the two totals: 14 hours in the backup and 2 on the new PC stayed 14. Now they are 16, and restoring the same backup again adds nothing. If it has already happened to you, restore that backup once more and the total is put right. Steam's games were never affected, because their hours are Steam's own.
+
 ## 0.8.1
 
 - **Backups: every one that Kanso writes can be restored.** A backup over 32 MB was saved without a word and then refused as not valid: two themes with all the fonts they may carry were enough. Kanso now restores backups of up to 512 MB, those already saved included. A larger one is not written, because it would be of no use: Kanso says so when you ask for it, and skips the automatic one. Kanso 0.8.0 and older still refuse the ones over 32 MB.

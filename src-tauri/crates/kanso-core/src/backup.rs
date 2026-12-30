@@ -16,6 +16,7 @@ use crate::models::{
     MAX_LAUNCH_PROFILES,
 };
 use crate::platform::Os;
+use crate::playtime::measured_minutes;
 use crate::store::LibraryStore;
 use crate::theme::{list_user_themes, save_user_theme, Theme};
 use serde::{Deserialize, Serialize};
@@ -269,6 +270,24 @@ fn merge_custom_genres(
     dedup_custom_genres_against(&merged, store_genres)
 }
 
+/// Minutes of play measured here since the backup was made, by game: its totals cannot have them.
+/// None when it does not say when it was made. What was played here before that is not among them,
+/// even if the backup has no such session: a store's client may have counted it on the other PC too.
+fn minutes_since_backup(
+    db: &LibraryDb,
+    created_at: u64,
+    backup_sessions: &[PlaySession],
+) -> Result<HashMap<String, u32>, String> {
+    if created_at == 0 {
+        return Ok(HashMap::new());
+    }
+    let in_backup: HashSet<(&str, u64)> =
+        backup_sessions.iter().map(|session| (session.game_id.trim(), session.started_at)).collect();
+    let mut since = db.load_play_sessions(created_at)?;
+    since.retain(|session| !in_backup.contains(&(session.game_id.as_str(), session.started_at)));
+    Ok(measured_minutes(&since).into_iter().map(|(id, minutes)| (id.to_string(), minutes)).collect())
+}
+
 /// Restores themes, settings, smart collections, library curations and play sessions from `source`,
 /// merging non-destructively with local credentials and installed games.
 pub fn import_backup_file(
@@ -493,7 +512,13 @@ fn import_backup_file_on(
     let saved_config = merged_config.save_to_file(config_path)?;
     let target_lang = saved_config.lang().unwrap_or(active_lang);
 
-    // 3. Merge games into LibraryStore + SQLite
+    // 3. Merge the play sessions, and with them the hours Kanso measured on the two sides
+    let since_backup = minutes_since_backup(db, parsed.created_at, &parsed.play_sessions)?;
+    let sessions_imported = db.import_play_sessions(&parsed.play_sessions)?;
+    let all_sessions = db.load_play_sessions(0)?;
+    let measured = measured_minutes(&all_sessions);
+
+    // 4. Merge games into LibraryStore + SQLite
     let mut store = LibraryStore::load(db)?;
     let mut games_imported = 0usize;
     // Where each game is in the store: looking for it, or sorting the store again, at every game of
@@ -526,6 +551,10 @@ fn import_backup_file_on(
                 .iter()
                 .find(|p| p.id.eq_ignore_ascii_case(active))
                 .map(|p| p.id.clone());
+        }
+        if incoming.platform != GamePlatform::Steam {
+            let since = since_backup.get(&id).copied().unwrap_or(0);
+            incoming.playtime_minutes = incoming.playtime_minutes.map(|minutes| minutes.saturating_add(since));
         }
 
         if let Some(&position) = positions.get(&id) {
@@ -655,11 +684,17 @@ fn import_backup_file_on(
         }
     }
 
+    // A game was played for at least as long as its sessions say, now that all of them are here
+    let with_sessions: HashSet<&str> = parsed.play_sessions.iter().map(|session| session.game_id.trim()).collect();
+    for game in store.games.iter_mut().filter(|game| game.platform != GamePlatform::Steam) {
+        if with_sessions.contains(game.id.as_str()) {
+            let minutes = measured.get(game.id.as_str()).copied().filter(|minutes| *minutes > 0);
+            game.playtime_minutes = game.playtime_minutes.max(minutes);
+        }
+    }
+
     store.save_all(db)?;
     let _ = crate::owned::translate_cached_genres(db, target_lang);
-
-    // 4. Merge the play sessions
-    let sessions_imported = db.import_play_sessions(&parsed.play_sessions)?;
 
     Ok(BackupImportReport {
         games_imported,
@@ -1563,5 +1598,183 @@ mod tests {
         assert_eq!(db.game_count().unwrap(), GAMES);
         assert_eq!(db.load_play_sessions(0).unwrap(), snapshot.play_sessions);
         assert_eq!(list_user_themes(&new_pc.join("themes")).0.len(), THEMES);
+    }
+
+    /// When the backups of the tests below were made.
+    const BACKUP_MADE_AT: u64 = 1_790_000_000_000;
+
+    fn timed_game(id: &str, platform: GamePlatform, minutes: Option<u32>) -> DetectedGame {
+        let mut game =
+            DetectedGame::new_detected(id.into(), id.into(), id.into(), platform, None, String::new(), None, None);
+        game.playtime_minutes = minutes;
+        game
+    }
+
+    /// A session measured by Kanso, begun `hours` after the backup was made, or before it.
+    fn timed_session(id: &str, hours: i64, minutes: u64) -> PlaySession {
+        PlaySession {
+            game_id: id.into(),
+            started_at: BACKUP_MADE_AT.saturating_add_signed(hours * 3_600_000),
+            seconds: minutes * 60,
+            source: "kanso".into(),
+        }
+    }
+
+    fn library_of(games: &[DetectedGame], sessions: &[PlaySession]) -> LibraryDb {
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        db.upsert_games(games).unwrap();
+        for session in sessions {
+            db.insert_play_session(session).unwrap();
+        }
+        db
+    }
+
+    /// Restores onto `db` a backup of `games` and `sessions` made at `created_at`.
+    fn restore(db: &mut LibraryDb, created_at: u64, games: &[DetectedGame], sessions: &[PlaySession]) {
+        let dir = tempdir().unwrap();
+        let backup = dir.path().join("old-pc.kanso-backup.json");
+        let payload = serde_json::json!({
+            "kansoBackup": 1, "createdAt": created_at, "games": games, "playSessions": sessions
+        });
+        fs::write(&backup, payload.to_string()).unwrap();
+        import_backup_file(&backup, &dir.path().join("config.json"), db, &dir.path().join("themes"), Lang::En).unwrap();
+    }
+
+    fn minutes_of(db: &LibraryDb, id: &str) -> Option<u32> {
+        db.get_game(id).unwrap().expect("the game is in the library").playtime_minutes
+    }
+
+    #[test]
+    fn a_backup_restored_after_playing_on_adds_the_hours_of_the_two_pcs() {
+        const ID: &str = "epic:hades";
+        let old_pc = [timed_game(ID, GamePlatform::Epic, Some(840))];
+        let old_sessions = [timed_session(ID, -50, 600), timed_session(ID, -20, 240)];
+        let mut new_pc =
+            library_of(&[timed_game(ID, GamePlatform::Epic, Some(100))], &[timed_session(ID, 24, 60), timed_session(ID, 48, 40)]);
+
+        restore(&mut new_pc, BACKUP_MADE_AT, &old_pc, &old_sessions);
+        assert_eq!(minutes_of(&new_pc, ID), Some(940));
+
+        // The same backup again, or an older one, has nothing to add
+        restore(&mut new_pc, BACKUP_MADE_AT, &old_pc, &old_sessions);
+        assert_eq!(minutes_of(&new_pc, ID), Some(940));
+        restore(&mut new_pc, BACKUP_MADE_AT - 30 * 3_600_000, &[timed_game(ID, GamePlatform::Epic, Some(600))], &old_sessions[..1]);
+        assert_eq!(minutes_of(&new_pc, ID), Some(940));
+
+        // Back on the old PC, played on in the meantime: a game's hours are the sum there too
+        let mut old_pc = library_of(&old_pc, &old_sessions);
+        old_pc.insert_play_session(&timed_session(ID, 60, 30)).unwrap();
+        old_pc.add_playtime(ID, 30, BACKUP_MADE_AT).unwrap();
+        let brought = collect_backup_snapshot(&new_pc).unwrap();
+        restore(&mut old_pc, BACKUP_MADE_AT + 72 * 3_600_000, &brought.games, &brought.play_sessions);
+        assert_eq!(minutes_of(&old_pc, ID), Some(970));
+    }
+
+    #[test]
+    fn restored_hours_are_never_counted_twice() {
+        const ID: &str = "gog:1207664663";
+        // (what the case is, minutes and sessions here, minutes and sessions in the backup, total)
+        type Side = (Option<u32>, Vec<PlaySession>);
+        let cases: Vec<(&str, Side, Side, Option<u32>)> = vec![
+            (
+                "GOG Galaxy already counts here what was played on the old PC",
+                (Some(6_000), vec![]),
+                (Some(6_000), vec![timed_session(ID, -30, 500)]),
+                Some(6_000),
+            ),
+            (
+                "the same, and played on since",
+                (Some(6_060), vec![timed_session(ID, 24, 60)]),
+                (Some(6_000), vec![timed_session(ID, -30, 500)]),
+                Some(6_060),
+            ),
+            (
+                "the hours of GOG Galaxy are only in the backup",
+                (Some(60), vec![timed_session(ID, 24, 60)]),
+                (Some(6_000), vec![timed_session(ID, -30, 500)]),
+                Some(6_060),
+            ),
+            (
+                "played here before the backup was made: its hours may have those too",
+                (Some(60), vec![timed_session(ID, -24, 60)]),
+                (Some(6_000), vec![timed_session(ID, -30, 500)]),
+                Some(6_000),
+            ),
+            (
+                "the backup was made while the game was running",
+                (Some(90), vec![timed_session(ID, -1, 90)]),
+                (Some(60), vec![timed_session(ID, -1, 60)]),
+                Some(90),
+            ),
+            (
+                "a later backup has the whole of that session",
+                (Some(60), vec![timed_session(ID, -1, 60)]),
+                (Some(90), vec![timed_session(ID, -1, 90)]),
+                Some(90),
+            ),
+            (
+                "an earlier restore had brought the hours and not all the sessions",
+                (Some(840), vec![timed_session(ID, -50, 600)]),
+                (Some(840), vec![timed_session(ID, -50, 600), timed_session(ID, -20, 240)]),
+                Some(840),
+            ),
+            (
+                "an earlier restore had kept the larger total and all the sessions",
+                (Some(840), vec![timed_session(ID, -50, 840), timed_session(ID, 24, 100)]),
+                (Some(840), vec![timed_session(ID, -50, 840)]),
+                Some(940),
+            ),
+            ("never played", (None, vec![]), (None, vec![]), None),
+            ("played only here", (Some(60), vec![timed_session(ID, 24, 60)]), (None, vec![]), Some(60)),
+            ("played only there", (None, vec![]), (Some(60), vec![timed_session(ID, -24, 60)]), Some(60)),
+        ];
+        for (case, here, there, expected) in cases {
+            let mut db = library_of(&[timed_game(ID, GamePlatform::Gog, here.0)], &here.1);
+            let backup = [timed_game(ID, GamePlatform::Gog, there.0)];
+            for time in ["first", "second"] {
+                restore(&mut db, BACKUP_MADE_AT, &backup, &there.1);
+                assert_eq!(minutes_of(&db, ID), expected, "{case}, restored for the {time} time");
+            }
+        }
+    }
+
+    #[test]
+    fn steam_keeps_its_own_total_whatever_the_sessions_say() {
+        const ID: &str = "steam:620";
+        let steam = |session: PlaySession| PlaySession { source: "steam".into(), ..session };
+        let mut db = library_of(&[timed_game(ID, GamePlatform::Steam, Some(900))], &[steam(timed_session(ID, 24, 900))]);
+        restore(
+            &mut db,
+            BACKUP_MADE_AT,
+            &[timed_game(ID, GamePlatform::Steam, Some(840))],
+            &[steam(timed_session(ID, -20, 240))],
+        );
+        assert_eq!(minutes_of(&db, ID), Some(900), "one counter for every PC of the account");
+        assert_eq!(db.load_play_sessions(0).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn hours_are_added_for_games_only_one_of_the_two_lists() {
+        // Taken out of the library here, with its sessions still in the history
+        let mut db = library_of(&[], &[timed_session("ea:sims", 24, 45)]);
+        restore(&mut db, BACKUP_MADE_AT, &[timed_game("ea:sims", GamePlatform::Ea, Some(120))], &[]);
+        assert_eq!(minutes_of(&db, "ea:sims"), Some(165));
+
+        // Taken out of the library there
+        let mut db = library_of(
+            &[timed_game("ea:sims", GamePlatform::Ea, Some(45)), timed_game("ea:other", GamePlatform::Ea, None)],
+            &[timed_session("ea:sims", 24, 45)],
+        );
+        restore(&mut db, BACKUP_MADE_AT, &[], &[timed_session("ea:sims", -24, 120)]);
+        assert_eq!(minutes_of(&db, "ea:sims"), Some(165));
+        assert_eq!(minutes_of(&db, "ea:other"), None, "the backup says nothing of it");
+    }
+
+    #[test]
+    fn a_backup_that_does_not_say_when_it_was_made_never_adds_to_a_client_s_hours() {
+        const ID: &str = "gog:1";
+        let mut db = library_of(&[timed_game(ID, GamePlatform::Gog, Some(60))], &[timed_session(ID, 24, 60)]);
+        restore(&mut db, 0, &[timed_game(ID, GamePlatform::Gog, Some(6_000))], &[]);
+        assert_eq!(minutes_of(&db, ID), Some(6_000));
     }
 }
