@@ -290,6 +290,19 @@ fn minutes_since_backup(
     Ok(measured_minutes(&since).into_iter().map(|(id, minutes)| (id.to_string(), minutes)).collect())
 }
 
+/// Tidies the id and the titles of a game of a backup; `false` when it has none to go by.
+fn is_a_game(game: &mut DetectedGame) -> bool {
+    game.id = game.id.trim().to_string();
+    game.title = game.title.trim().to_string();
+    if game.clean_title.trim().is_empty() {
+        game.clean_title = clean_game_title(&game.title);
+    }
+    !game.id.is_empty()
+        && game.id.len() <= 200
+        && !game.id.chars().any(char::is_control)
+        && !game.title.is_empty()
+}
+
 /// Restores themes, settings, smart collections, library curations and play sessions from `source`,
 /// merging non-destructively with local credentials and installed games.
 pub fn import_backup_file(
@@ -511,38 +524,39 @@ fn import_backup_file_on(
         .len()
         .saturating_sub(existing_col_count);
 
+    // 3. Find the games the library knows by another id: from here on they go by the one they have
+    // here, with their sessions and their place in the queue
+    let mut store = LibraryStore::load(db)?;
+    let mut games = parsed.games;
+    games.retain_mut(is_a_game);
+    let mut play_sessions = parsed.play_sessions;
+    let moved = store.ids_of_moved_games(&db.load_play_sessions(0)?, &games, &play_sessions);
+    let sessions = play_sessions.iter_mut().map(|session| &mut session.game_id);
+    for id in games.iter_mut().map(|game| &mut game.id).chain(sessions).chain(&mut merged_config.home.up_next) {
+        if let Some(id_here) = moved.get(id.trim()) {
+            *id = id_here.clone();
+        }
+    }
+
     let saved_config = merged_config.save_to_file(config_path)?;
     let target_lang = saved_config.lang().unwrap_or(active_lang);
 
-    // 3. Merge the play sessions, and with them the hours Kanso measured on the two sides
-    let since_backup = minutes_since_backup(db, parsed.created_at, &parsed.play_sessions)?;
-    let sessions_imported = db.import_play_sessions(&parsed.play_sessions)?;
+    // 4. Merge the play sessions, and with them the hours Kanso measured on the two sides. The
+    // history here may still have some under an id of the backup: they go to the same game first
+    let sessions_moved = db.move_play_sessions(&moved)?;
+    let since_backup = minutes_since_backup(db, parsed.created_at, &play_sessions)?;
+    let sessions_imported = sessions_moved + db.import_play_sessions(&play_sessions)?;
     let all_sessions = db.load_play_sessions(0)?;
     let measured = measured_minutes(&all_sessions);
 
-    // 4. Merge games into LibraryStore + SQLite
-    let mut store = LibraryStore::load(db)?;
+    // 5. Merge games into LibraryStore + SQLite
     let mut games_imported = 0usize;
     // Where each game is in the store: looking for it, or sorting the store again, at every game of
     // a large library takes far longer than all the rest
     let mut positions: HashMap<String, usize> =
         store.games.iter().enumerate().map(|(position, game)| (game.id.clone(), position)).collect();
 
-    for mut incoming in parsed.games {
-        let id = incoming.id.trim().to_string();
-        let title = incoming.title.trim().to_string();
-        if id.is_empty()
-            || id.len() > 200
-            || id.chars().any(char::is_control)
-            || title.is_empty()
-        {
-            continue;
-        }
-        incoming.id = id.clone();
-        incoming.title = title.clone();
-        if incoming.clean_title.trim().is_empty() {
-            incoming.clean_title = clean_game_title(&title);
-        }
+    for mut incoming in games {
         incoming.notes = sanitize_game_notes(incoming.notes.as_deref());
         incoming.launch_args = sanitize_launch_args(incoming.launch_args.as_deref());
         incoming.launch_profiles = sanitize_launch_profiles(&incoming.launch_profiles);
@@ -554,12 +568,12 @@ fn import_backup_file_on(
                 .find(|p| p.id.eq_ignore_ascii_case(active))
                 .map(|p| p.id.clone());
         }
-        let since = since_backup.get(&id).copied().filter(|minutes| *minutes > 0);
+        let since = since_backup.get(&incoming.id).copied().filter(|minutes| *minutes > 0);
         if let Some(since) = since.filter(|_| incoming.platform != GamePlatform::Steam) {
             incoming.playtime_minutes = Some(incoming.playtime_minutes.unwrap_or(0).saturating_add(since));
         }
 
-        if let Some(&position) = positions.get(&id) {
+        if let Some(&position) = positions.get(&incoming.id) {
             let existing = &mut store.games[position];
             existing.is_favorite |= incoming.is_favorite;
             existing.is_hidden |= incoming.is_hidden;
@@ -680,7 +694,7 @@ fn import_backup_file_on(
                 &incoming.genres,
                 target_lang,
             );
-            positions.insert(id, store.games.len());
+            positions.insert(incoming.id.clone(), store.games.len());
             store.games.push(incoming);
             games_imported += 1;
         }
@@ -688,7 +702,7 @@ fn import_backup_file_on(
 
     // A game was played for at least as long as its sessions say, now that all of them are here.
     // One of which the backup has no session is not its business: its total stays as it was
-    let with_sessions: HashSet<&str> = parsed.play_sessions.iter().map(|session| session.game_id.trim()).collect();
+    let with_sessions: HashSet<&str> = play_sessions.iter().map(|session| session.game_id.trim()).collect();
     for game in store.games.iter_mut().filter(|game| game.platform != GamePlatform::Steam) {
         if with_sessions.contains(game.id.as_str()) {
             let minutes = measured.get(game.id.as_str()).copied().filter(|minutes| *minutes > 0);
@@ -1800,5 +1814,381 @@ mod tests {
         let mut db = library_of(&[timed_game(ID, GamePlatform::Gog, Some(60))], &[timed_session(ID, 24, 60)]);
         restore(&mut db, 0, &[timed_game(ID, GamePlatform::Gog, Some(6_000))], &[]);
         assert_eq!(minutes_of(&db, ID), Some(6_000));
+    }
+
+    fn titled_game(id: &str, platform: GamePlatform, title: &str) -> DetectedGame {
+        let mut game = timed_game(id, platform, None);
+        game.title = title.into();
+        game.clean_title = clean_game_title(title);
+        game.is_installed = false;
+        game
+    }
+
+    /// The ids of the library, in order.
+    fn ids_of(db: &LibraryDb) -> Vec<String> {
+        let mut ids: Vec<String> = db.load_games().unwrap().into_iter().map(|game| game.id).collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn a_game_a_scan_moved_to_another_id_does_not_come_back_beside_itself() {
+        const OLD: &str = "ubisoft:f40e304d-8e8a-4a2b-b4a4-000000000001";
+        const NEW: &str = "ubisoft:5059";
+        let mut before = titled_game(OLD, GamePlatform::Ubisoft, "Assassin's Creed\u{ae} Odyssey");
+        before.playtime_minutes = Some(600);
+        before.notes = Some("The sword is in Phokis".into());
+        before.is_favorite = true;
+        let mut db = library_of(&[before], &[timed_session(OLD, -20, 600)]);
+        let backup = collect_backup_snapshot(&db).unwrap();
+
+        // Installed since: the scan knows it by the number the launcher gives it
+        let mut scanned = titled_game(NEW, GamePlatform::Ubisoft, "Assassin's Creed Odyssey");
+        scanned.platform_app_id = Some("5059".into());
+        scanned.is_installed = true;
+        let mut store = LibraryStore::load(&db).unwrap();
+        let (_, renames) =
+            store.merge_with_scan_tracking_renames(crate::models::ScanReport { games: vec![scanned], warnings: vec![] });
+        assert_eq!(renames, [(OLD.to_string(), NEW.to_string())]);
+        db.replace_all_games_with_renames(&store.games, &renames).unwrap();
+        db.insert_play_session(&timed_session(NEW, 24, 60)).unwrap();
+        db.add_playtime(NEW, 60, BACKUP_MADE_AT).unwrap();
+        let mut played = db.get_game(NEW).unwrap().unwrap();
+        played.notes = None;
+        db.upsert_game(&played).unwrap();
+
+        for time in ["first", "second"] {
+            restore(&mut db, BACKUP_MADE_AT, &backup.games, &backup.play_sessions);
+            assert_eq!(ids_of(&db), [NEW], "restored for the {time} time");
+            assert_eq!(
+                db.load_play_sessions(0).unwrap(),
+                [timed_session(NEW, -20, 600), timed_session(NEW, 24, 60)],
+                "restored for the {time} time"
+            );
+            let game = db.get_game(NEW).unwrap().unwrap();
+            assert_eq!(game.playtime_minutes, Some(660), "restored for the {time} time");
+            assert!(game.is_installed && game.is_favorite);
+            assert_eq!(game.notes.as_deref(), Some("The sword is in Phokis"));
+        }
+
+        // Under a title the user gave it, its sessions still tell which one it is
+        let mut renamed = db.get_game(NEW).unwrap().unwrap();
+        (renamed.title, renamed.clean_title) = ("AC Odyssey".into(), "AC Odyssey".into());
+        renamed.custom_override = true;
+        db.upsert_game(&renamed).unwrap();
+        restore(&mut db, BACKUP_MADE_AT, &backup.games, &backup.play_sessions);
+        assert_eq!(db.load_games().unwrap(), [renamed]);
+        assert_eq!(db.load_play_sessions(0).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_game_that_changed_id_keeps_its_place_in_the_queue() {
+        let dir = tempdir().unwrap();
+        let (backup, config) = (dir.path().join("old.kanso-backup.json"), dir.path().join("config.json"));
+        let payload = serde_json::json!({
+            "kansoBackup": 1, "createdAt": BACKUP_MADE_AT,
+            "config": { "home": { "upNext": ["gog:1", "epic:old", "epic:gone"] } },
+            "games": [titled_game("epic:old", GamePlatform::Epic, "Hades"), titled_game("gog:1", GamePlatform::Gog, "Prey")],
+        });
+        fs::write(&backup, payload.to_string()).unwrap();
+        let mut db = library_of(&[titled_game("epic:new", GamePlatform::Epic, "Hades")], &[]);
+        let report = import_backup_file(&backup, &config, &mut db, &dir.path().join("themes"), Lang::En).unwrap();
+        assert_eq!(report.config.home.up_next, ["gog:1", "epic:new", "epic:gone"]);
+        assert_eq!(AppConfig::load_from_file(&config).unwrap().home.up_next, ["gog:1", "epic:new", "epic:gone"]);
+        assert_eq!(ids_of(&db), ["epic:new", "gog:1"]);
+    }
+
+    #[test]
+    fn a_new_pc_that_knows_the_game_by_another_id_gets_its_hours() {
+        // An emulated game is told by its file, whatever its title; the others by their title
+        let rom = |id: &str, title: &str, file: &str| {
+            let mut game = titled_game(id, GamePlatform::Emulator, title);
+            game.executable_path = Some(file.into());
+            game
+        };
+        let cases = [
+            (
+                rom("emu:custom-shadps4:1", "CUSA03173", r"D:\Roms\Bloodborne\eboot.bin"),
+                rom("emu:shadps4:1", "Bloodborne", "d:/roms/bloodborne/eboot.bin"),
+            ),
+            (
+                titled_game("xbox:store-9nblggh1z7tw", GamePlatform::Xbox, "Forza Horizon\u{ae} 5"),
+                titled_game("xbox:Microsoft.624F8B84B80", GamePlatform::Xbox, "Forza Horizon 5"),
+            ),
+        ];
+        for (mut there, mut here) in cases {
+            (there.playtime_minutes, here.playtime_minutes) = (Some(840), Some(60));
+            let id = here.id.clone();
+            let mut db = library_of(&[here], &[timed_session(&id, 24, 60)]);
+            let old_sessions = [timed_session(&there.id, -20, 840)];
+            restore(&mut db, BACKUP_MADE_AT, &[there], &old_sessions);
+            assert_eq!(ids_of(&db), [id.as_str()]);
+            assert_eq!(minutes_of(&db, &id), Some(900));
+            assert_eq!(db.load_play_sessions(0).unwrap(), [timed_session(&id, -20, 840), timed_session(&id, 24, 60)]);
+        }
+    }
+
+    #[test]
+    fn sessions_left_under_the_old_id_do_not_come_in_twice() {
+        const OLD: &str = "epic:old";
+        const NEW: &str = "epic:new";
+        let mut here = titled_game(NEW, GamePlatform::Epic, "Hades");
+        here.playtime_minutes = Some(600);
+        let mut there = titled_game(OLD, GamePlatform::Epic, "Hades");
+        there.playtime_minutes = Some(600);
+        // Only under the old id, or under both
+        for history in [vec![timed_session(OLD, -20, 600)], vec![timed_session(OLD, -20, 590), timed_session(NEW, -20, 600)]] {
+            let mut db = library_of(&[here.clone()], &history);
+            restore(&mut db, BACKUP_MADE_AT, &[there.clone()], &[timed_session(OLD, -20, 600)]);
+            assert_eq!(db.load_play_sessions(0).unwrap(), [timed_session(NEW, -20, 600)], "{history:?}");
+            assert_eq!(minutes_of(&db, NEW), Some(600), "{history:?}");
+        }
+    }
+
+    #[test]
+    fn games_that_only_share_a_title_are_restored_apart() {
+        let numbered = |id: &str, number: &str, title: &str| {
+            let mut game = titled_game(id, GamePlatform::Gog, title);
+            game.platform_app_id = Some(number.into());
+            game
+        };
+        let pair = |platform: GamePlatform| (titled_game("a:1", platform.clone(), "Hades"), titled_game("a:2", platform, "Hades"));
+        let cases = [
+            ("two numbers of one store", numbered("gog:1", "1", "BioShock"), numbered("gog:2", "2", "BioShock Remastered")),
+            ("two stores", titled_game("epic:hades", GamePlatform::Epic, "Hades"), titled_game("gog:hades", GamePlatform::Gog, "Hades")),
+            ("Steam", pair(GamePlatform::Steam).0, pair(GamePlatform::Steam).1),
+            ("loose programs", pair(GamePlatform::Standalone).0, pair(GamePlatform::Standalone).1),
+            ("a plugin's games", pair(GamePlatform::Plugin).0, pair(GamePlatform::Plugin).1),
+            ("game files that are not known", pair(GamePlatform::Emulator).0, pair(GamePlatform::Emulator).1),
+        ];
+        for (case, there, here) in cases {
+            let mut db = library_of(std::slice::from_ref(&here), &[]);
+            let sessions = [timed_session(&there.id, -20, 60)];
+            restore(&mut db, BACKUP_MADE_AT, std::slice::from_ref(&there), &sessions);
+            assert_eq!(db.game_count().unwrap(), 2, "{case}");
+            assert_eq!(db.load_play_sessions(0).unwrap(), sessions, "{case}");
+            assert_eq!(minutes_of(&db, &here.id), None, "{case}");
+        }
+
+        // Known as two on one side, where the other has only one of them
+        let mut one = titled_game("epic:1", GamePlatform::Epic, "Hades");
+        let two = titled_game("epic:2", GamePlatform::Epic, "Hades");
+        one.playtime_minutes = Some(60);
+        for (here, there) in [(vec![two.clone()], vec![one.clone(), two.clone()]), (vec![one.clone(), two], vec![one])] {
+            let mut db = library_of(&here, &[]);
+            restore(&mut db, BACKUP_MADE_AT, &there, &[]);
+            assert_eq!(ids_of(&db), ["epic:1", "epic:2"]);
+            assert_eq!((minutes_of(&db, "epic:1"), minutes_of(&db, "epic:2")), (Some(60), None));
+        }
+    }
+
+    #[test]
+    fn another_edition_takes_a_game_s_place_only_if_nothing_says_that_they_are_two() {
+        // (minutes, installed) of the game in the backup and of the one here, and whether they are one
+        let cases = [
+            ((None, false), (None, true), true),
+            ((Some(900), false), (None, true), true),
+            ((None, false), (Some(60), true), true),
+            ((Some(900), true), (None, false), true),
+            ((Some(900), false), (Some(60), true), false),
+            ((Some(900), true), (None, true), false),
+        ];
+        for (there, here, one) in cases {
+            let edition = |id: &str, title: &str, (minutes, installed): (Option<u32>, bool)| {
+                let mut game = titled_game(id, GamePlatform::Epic, title);
+                (game.playtime_minutes, game.is_installed) = (minutes, installed);
+                game
+            };
+            let mut db = library_of(&[edition("epic:new", "Alan Wake", here)], &[]);
+            restore(&mut db, BACKUP_MADE_AT, &[edition("epic:old", "Alan Wake Remastered", there)], &[]);
+            let expected: &[&str] = if one { &["epic:new"] } else { &["epic:new", "epic:old"] };
+            assert_eq!(ids_of(&db), expected, "{there:?} in the backup, {here:?} here");
+            assert_eq!(minutes_of(&db, "epic:new"), if one { there.0.max(here.0) } else { here.0 });
+        }
+    }
+
+    #[test]
+    fn an_edition_that_took_a_game_s_place_is_that_game_from_then_on() {
+        // What the backup has of the edition: a note, or hours of before Kanso kept the sessions
+        let noted = |id: &str, title: &str| {
+            let mut game = titled_game(id, GamePlatform::Epic, title);
+            game.notes = Some("Ask Ada for the save".into());
+            game
+        };
+        let played = |id: &str, title: &str| {
+            let mut game = titled_game(id, GamePlatform::Epic, title);
+            game.playtime_minutes = Some(900);
+            game
+        };
+        for past in [&noted as &dyn Fn(&str, &str) -> DetectedGame, &played] {
+            let there = past("epic:old", "Alan Wake Remastered");
+            let mut scanned = titled_game("epic:new", GamePlatform::Epic, "Alan Wake");
+            scanned.is_installed = true;
+
+            // The same backup, twice
+            let mut db = library_of(std::slice::from_ref(&scanned), &[]);
+            for time in ["first", "second"] {
+                restore(&mut db, BACKUP_MADE_AT, std::slice::from_ref(&there), &[]);
+                assert_eq!(ids_of(&db), ["epic:new"], "restored for the {time} time");
+                let game = db.get_game("epic:new").unwrap().unwrap();
+                assert_eq!((game.notes, game.playtime_minutes), (there.notes.clone(), there.playtime_minutes));
+            }
+
+            // A scan that gave the edition's past to the game it found, and then the backup
+            let mut store = LibraryStore { games: vec![there.clone()] };
+            let report = crate::models::ScanReport { games: vec![scanned], warnings: vec![] };
+            assert_eq!(store.merge_with_scan_tracking_renames(report).1.len(), 1);
+            let mut db = library_of(&store.games, &[]);
+            restore(&mut db, BACKUP_MADE_AT, std::slice::from_ref(&there), &[]);
+            assert_eq!(ids_of(&db), ["epic:new"]);
+
+            // Another past is of another game
+            let mut other = past("epic:new", "Alan Wake");
+            other.notes = other.notes.map(|_| "Finished".into());
+            other.playtime_minutes = other.playtime_minutes.map(|_| 60);
+            let mut db = library_of(&[other], &[]);
+            restore(&mut db, BACKUP_MADE_AT, &[there], &[]);
+            assert_eq!(ids_of(&db), ["epic:new", "epic:old"]);
+        }
+    }
+
+    #[test]
+    fn two_games_with_the_same_start_are_not_taken_for_each_other() {
+        // Kanso was opened with both running, so it gave their sessions the same start
+        let timed = |id: &str, title: &str, minutes: u32| {
+            let mut game = titled_game(id, GamePlatform::Xbox, title);
+            (game.playtime_minutes, game.notes) = (Some(minutes), Some(format!("Notes of {title}")));
+            game
+        };
+        let there = [timed("xbox:old-1", "Alba", 600), timed("xbox:old-2", "Braid", 30)];
+        let sessions = [timed_session("xbox:old-1", -20, 600), timed_session("xbox:old-2", -20, 30)];
+        let mut db = library_of(
+            &[titled_game("xbox:z", GamePlatform::Xbox, "Alba"), titled_game("xbox:a", GamePlatform::Xbox, "Braid")],
+            &[],
+        );
+        for time in ["first", "second", "third"] {
+            restore(&mut db, BACKUP_MADE_AT, &there, &sessions);
+            assert_eq!(ids_of(&db), ["xbox:a", "xbox:z"], "restored for the {time} time");
+            for (id, title, minutes) in [("xbox:z", "Alba", 600), ("xbox:a", "Braid", 30)] {
+                let game = db.get_game(id).unwrap().unwrap();
+                assert_eq!(game.playtime_minutes, Some(minutes), "{title}, restored for the {time} time");
+                assert_eq!(game.notes, Some(format!("Notes of {title}")), "restored for the {time} time");
+            }
+        }
+
+        // With the session in common, the title tells them apart even between two editions
+        let mut db = library_of(
+            &[timed("xbox:z", "Alba Remastered", 660), timed("xbox:a", "Braid", 30)],
+            &[timed_session("xbox:z", -20, 600), timed_session("xbox:a", -20, 30)],
+        );
+        restore(&mut db, BACKUP_MADE_AT, &there, &sessions);
+        assert_eq!(ids_of(&db), ["xbox:a", "xbox:z"]);
+        assert_eq!((minutes_of(&db, "xbox:z"), minutes_of(&db, "xbox:a")), (Some(660), Some(30)));
+
+        // Without the title to tell them, neither takes the place of the one that is here
+        let mut db = library_of(&[timed("xbox:z", "My game", 30)], &[timed_session("xbox:z", -20, 30)]);
+        restore(&mut db, BACKUP_MADE_AT, &there, &sessions);
+        assert_eq!(ids_of(&db), ["xbox:old-1", "xbox:old-2", "xbox:z"]);
+        let mut db = library_of(
+            &[timed("xbox:y", "My game", 30), timed("xbox:z", "Another", 30)],
+            &[timed_session("xbox:y", -20, 30), timed_session("xbox:z", -20, 30)],
+        );
+        restore(&mut db, BACKUP_MADE_AT, &there[..1], &sessions[..1]);
+        assert_eq!(ids_of(&db), ["xbox:old-1", "xbox:y", "xbox:z"]);
+    }
+
+    #[test]
+    fn a_hidden_entry_does_not_hide_the_game_it_is_not() {
+        let game = |id: &str, title: &str, minutes: Option<u32>, hidden: bool| {
+            let mut game = titled_game(id, GamePlatform::Ubisoft, title);
+            (game.playtime_minutes, game.is_hidden) = (minutes, hidden);
+            game
+        };
+        let hidden_of = |db: &LibraryDb| {
+            let mut ids: Vec<_> = db.load_games().unwrap().into_iter().map(|game| (game.id, game.is_hidden)).collect();
+            ids.sort();
+            ids
+        };
+        // Another edition, hidden on one side only
+        for hidden in [true, false] {
+            let mut db = library_of(&[game("ubisoft:here", "BioShock", Some(300), !hidden)], &[]);
+            restore(&mut db, BACKUP_MADE_AT, &[game("ubisoft:there", "BioShock Remastered", None, hidden)], &[]);
+            assert_eq!(hidden_of(&db), [("ubisoft:here".into(), !hidden), ("ubisoft:there".into(), hidden)]);
+        }
+
+        // A double that was hidden, on either side: the game goes to the one in sight
+        let pair = |side: &str| {
+            [
+                game(&format!("ubisoft:{side}-1"), "Anno 1800", Some(600), true),
+                game(&format!("ubisoft:{side}-2"), "Anno 1800", Some(900), false),
+            ]
+        };
+        let mut db = library_of(&[game("ubisoft:here", "Anno 1800", None, false)], &[]);
+        restore(&mut db, BACKUP_MADE_AT, &pair("there"), &[]);
+        assert_eq!(hidden_of(&db), [("ubisoft:here".into(), false), ("ubisoft:there-1".into(), true)]);
+        assert_eq!(minutes_of(&db, "ubisoft:here"), Some(900));
+        let mut db = library_of(&pair("here"), &[]);
+        restore(&mut db, BACKUP_MADE_AT, &[game("ubisoft:there", "Anno 1800", Some(1_000), false)], &[]);
+        assert_eq!(hidden_of(&db), [("ubisoft:here-1".into(), true), ("ubisoft:here-2".into(), false)]);
+        assert_eq!((minutes_of(&db, "ubisoft:here-1"), minutes_of(&db, "ubisoft:here-2")), (Some(600), Some(1_000)));
+    }
+
+    #[test]
+    fn the_hours_of_a_game_do_not_go_where_the_game_pass_catalog_takes_them_away() {
+        let listed = |id: &str| {
+            let mut game = titled_game(id, GamePlatform::Xbox, "Forza Horizon 5");
+            game.launch_uri = Some(format!("{}9NBLGGH1Z7TW", crate::gamepass::XBOX_APP_PAGE_PREFIX));
+            game
+        };
+        let mut own = titled_game("xbox:Microsoft.624F8B84B80", GamePlatform::Xbox, "Forza Horizon 5");
+        own.playtime_minutes = Some(840);
+        let mut db = library_of(&[listed("xbox:store-9nblggh1z7tw")], &[]);
+        restore(&mut db, BACKUP_MADE_AT, &[own.clone()], &[]);
+        let db = std::sync::Mutex::new(db);
+        crate::owned::remove_game_pass_catalog(&db);
+        assert_eq!(minutes_of(&db.lock().unwrap(), &own.id), Some(840));
+
+        // Two entries of the catalog, or the catalog's in the backup and the user's here, are one game
+        for here in [listed("xbox:Microsoft.624F8B84B80"), own] {
+            let mut db = library_of(std::slice::from_ref(&here), &[]);
+            restore(&mut db, BACKUP_MADE_AT, &[listed("xbox:store-9nblggh1z7tw")], &[]);
+            assert_eq!(ids_of(&db), [here.id]);
+        }
+    }
+
+    #[test]
+    fn two_editions_that_both_moved_go_each_to_its_own() {
+        let timed = |id: &str, title: &str, minutes: u32| {
+            let mut game = titled_game(id, GamePlatform::Epic, title);
+            game.playtime_minutes = Some(minutes);
+            game
+        };
+        let mut db = library_of(
+            &[
+                titled_game("epic:new-remastered", GamePlatform::Epic, "BioShock\u{2122} Remastered"),
+                titled_game("epic:new", GamePlatform::Epic, "BioShock"),
+            ],
+            &[],
+        );
+        restore(
+            &mut db,
+            BACKUP_MADE_AT,
+            &[timed("epic:old", "BioShock", 10), timed("epic:old-remastered", "BioShock Remastered", 20)],
+            &[],
+        );
+        assert_eq!(ids_of(&db), ["epic:new", "epic:new-remastered"]);
+        assert_eq!(minutes_of(&db, "epic:new"), Some(10));
+        assert_eq!(minutes_of(&db, "epic:new-remastered"), Some(20));
+
+        // With one place for two games, the other comes back as it was
+        let mut db = library_of(&[titled_game("epic:new", GamePlatform::Epic, "BioShock Remastered")], &[]);
+        restore(
+            &mut db,
+            BACKUP_MADE_AT,
+            &[timed("epic:old", "BioShock", 10), timed("epic:old-remastered", "BioShock Remastered", 20)],
+            &[],
+        );
+        assert_eq!(ids_of(&db), ["epic:new", "epic:old"]);
+        assert_eq!(minutes_of(&db, "epic:new"), Some(20));
     }
 }
