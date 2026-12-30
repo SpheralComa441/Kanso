@@ -2,7 +2,7 @@
 
 What changes from one release of Kanso to the next, most recent first.
 
-## Unreleased
+## 0.8.1
 
 - **Backups: every one that Kanso writes can be restored.** A backup over 32 MB was saved without a word and then refused as not valid: two themes with all the fonts they may carry were enough. Kanso now restores backups of up to 512 MB, those already saved included. A larger one is not written, because it would be of no use: Kanso says so when you ask for it, and skips the automatic one. Kanso 0.8.0 and older still refuse the ones over 32 MB.
 - **Backups: the whole library comes back.** Restoring stopped at 10,000 games, 100,000 play sessions and 64 themes, and left out the others without saying so. There is no such limit any more. Two readings of Steam's counter with the same start and the same length are no longer taken for one.
