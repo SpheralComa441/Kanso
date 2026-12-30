@@ -5,7 +5,7 @@ use crate::i18n::T;
 use crate::models::{now_timestamp_ms, DetectedGame, GamePlatform, GameStatus, PlaySession};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -591,32 +591,13 @@ impl LibraryDb {
             .map_err(|e| format!("{}: {e}", T::LibraryDbError.s()))
     }
 
-    /// Imports play sessions from a backup without duplicating sessions already present in the
-    /// database (matched by `(game_id, started_at, source)`). Returns the number of newly
-    /// inserted sessions.
+    /// Merges the play sessions of a backup with those already here, and returns how many were
+    /// added or made longer. A session is known by its game, its start and its source; of the two
+    /// lengths the longer one stays, because either side may have been saved while the game was
+    /// still running. Two readings of Steam's counter can agree on all three, so the sessions that
+    /// do are matched one to one, the longest first.
     pub fn import_play_sessions(&mut self, sessions: &[PlaySession]) -> Result<usize, String> {
-        if sessions.is_empty() {
-            return Ok(0);
-        }
-        let db_err = |e: rusqlite::Error| format!("{}: {e}", T::LibraryDbError.s());
-        let tx = self.conn.transaction().map_err(db_err)?;
-        let mut existing: HashSet<(String, u64, String)> = {
-            let mut stmt = tx
-                .prepare("SELECT game_id, started_at, source FROM play_sessions")
-                .map_err(db_err)?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        from_db_int(row.get(1)?),
-                        row.get::<_, String>(2)?,
-                    ))
-                })
-                .map_err(db_err)?;
-            rows.collect::<Result<HashSet<_>, _>>().map_err(db_err)?
-        };
-
-        let mut inserted = 0usize;
+        let mut incoming: BTreeMap<(&str, u64, &str), Vec<u64>> = BTreeMap::new();
         for session in sessions {
             let game_id = session.game_id.trim();
             let source = session.source.trim();
@@ -630,25 +611,72 @@ impl LibraryDb {
             {
                 continue;
             }
-            let key = (game_id.to_string(), session.started_at, source.to_string());
-            if !existing.insert(key) {
-                continue;
+            incoming
+                .entry((game_id, session.started_at, source))
+                .or_default()
+                .push(session.seconds);
+        }
+        if incoming.is_empty() {
+            return Ok(0);
+        }
+
+        let db_err = |e: rusqlite::Error| format!("{}: {e}", T::LibraryDbError.s());
+        let tx = self.conn.transaction().map_err(db_err)?;
+        let mut changed = 0usize;
+        {
+            let mut stored: HashMap<(String, u64, String), Vec<(i64, u64)>> = HashMap::new();
+            let mut select = tx
+                .prepare(
+                    "SELECT id, game_id, started_at, source, seconds FROM play_sessions
+                     ORDER BY seconds DESC",
+                )
+                .map_err(db_err)?;
+            let mut rows = select.query([]).map_err(db_err)?;
+            while let Some(row) = rows.next().map_err(db_err)? {
+                let key = (
+                    row.get(1).map_err(db_err)?,
+                    from_db_int(row.get(2).map_err(db_err)?),
+                    row.get(3).map_err(db_err)?,
+                );
+                stored
+                    .entry(key)
+                    .or_default()
+                    .push((row.get(0).map_err(db_err)?, from_db_int(row.get(4).map_err(db_err)?)));
             }
-            tx.execute(
-                "INSERT INTO play_sessions (game_id, started_at, seconds, source)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![
-                    game_id,
-                    to_db_int(session.started_at),
-                    to_db_int(session.seconds),
-                    source
-                ],
-            )
-            .map_err(db_err)?;
-            inserted += 1;
+
+            let mut extend = tx
+                .prepare("UPDATE play_sessions SET seconds = ?2 WHERE id = ?1")
+                .map_err(db_err)?;
+            let mut insert = tx
+                .prepare(
+                    "INSERT INTO play_sessions (game_id, started_at, seconds, source)
+                     VALUES (?1, ?2, ?3, ?4)",
+                )
+                .map_err(db_err)?;
+            for ((game_id, started_at, source), mut lengths) in incoming {
+                lengths.sort_unstable_by(|a, b| b.cmp(a));
+                let known = stored
+                    .get(&(game_id.to_string(), started_at, source.to_string()))
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                for (nth, seconds) in lengths.into_iter().enumerate() {
+                    match known.get(nth) {
+                        Some((_, stored_seconds)) if *stored_seconds >= seconds => continue,
+                        Some((id, _)) => extend.execute(params![id, to_db_int(seconds)]),
+                        None => insert.execute(params![
+                            game_id,
+                            to_db_int(started_at),
+                            to_db_int(seconds),
+                            source
+                        ]),
+                    }
+                    .map_err(db_err)?;
+                    changed += 1;
+                }
+            }
         }
         tx.commit().map_err(db_err)?;
-        Ok(inserted)
+        Ok(changed)
     }
 
     /// Adds play time measured by Kanso to a game and marks it as played at `now_ms`. Returns
@@ -1292,6 +1320,53 @@ mod tests {
         let updated = db.add_playtime("epic:x", 3, 15_000).unwrap().expect("game");
         assert_eq!((updated.playtime_minutes, updated.last_played_at), (Some(10), Some(20_000)));
         assert_eq!(db.add_playtime("gone:1", 3, 1).unwrap(), None);
+    }
+
+    #[test]
+    fn sessions_from_a_backup_are_added_once_and_keep_the_longer_time() {
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        let session = |started_at: u64, seconds: u64| PlaySession {
+            game_id: "epic:x".to_string(),
+            started_at,
+            seconds,
+            source: "kanso".to_string(),
+        };
+        // One made while the game was still running, one that this library alone knows in full
+        db.insert_play_session(&session(1_000, 600)).unwrap();
+        db.insert_play_session(&session(2_000, 900)).unwrap();
+
+        let backup = [session(1_000, 5_400), session(2_000, 300), session(3_000, 60)];
+        assert_eq!(db.import_play_sessions(&backup).unwrap(), 2, "one made longer, one new");
+        let expected = [session(1_000, 5_400), session(2_000, 900), session(3_000, 60)];
+        assert_eq!(db.load_play_sessions(0).unwrap(), expected);
+
+        // The same backup again, or an older one, changes nothing
+        assert_eq!(db.import_play_sessions(&backup).unwrap(), 0);
+        assert_eq!(db.import_play_sessions(&[session(1_000, 600)]).unwrap(), 0);
+        assert_eq!(db.load_play_sessions(0).unwrap(), expected);
+    }
+
+    #[test]
+    fn two_equal_readings_of_steam_both_come_back_from_a_backup() {
+        // Two readings of Steam's counter that gained as much, with the same "last played"
+        let reading = PlaySession {
+            game_id: "steam:620".to_string(),
+            started_at: 1_000,
+            seconds: 1_800,
+            source: "steam".to_string(),
+        };
+        let backup = [reading.clone(), reading.clone()];
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        assert_eq!(db.import_play_sessions(&backup).unwrap(), 2);
+        assert_eq!(db.load_play_sessions(0).unwrap(), backup);
+        assert_eq!(db.import_play_sessions(&backup).unwrap(), 0);
+
+        // The longer one is compared with the longer one: nothing is counted twice
+        let grown = PlaySession { seconds: 3_600, ..reading.clone() };
+        assert_eq!(db.import_play_sessions(&[reading.clone(), grown.clone()]).unwrap(), 1);
+        let mut seconds: Vec<u64> = db.load_play_sessions(0).unwrap().iter().map(|s| s.seconds).collect();
+        seconds.sort_unstable();
+        assert_eq!(seconds, [1_800, 3_600]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import type { DetectedGame, GameSource, GameStatus, PlaySession } from "../types/game";
-import { GAME_STATUSES, genreKey } from "./library";
-import { PLATFORM_ORDER, pluginOfSource, sourceOf } from "./platforms";
+import { GAME_STATUSES, genreKey } from "./library.ts";
+import { PLATFORM_ORDER, pluginOfSource, sourceOf } from "./platforms.ts";
 
 /** Local midnight of the Monday that starts the week containing `timestampMs`. */
 export function weekStart(timestampMs: number): number {
@@ -8,6 +8,18 @@ export function weekStart(timestampMs: number): number {
   date.setHours(0, 0, 0, 0);
   date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
   return date.getTime();
+}
+
+/** Local midnight of the day `timestampMs` is in. */
+export function startOfDay(timestampMs: number): number {
+  const day = new Date(timestampMs);
+  day.setHours(0, 0, 0, 0);
+  return day.getTime();
+}
+
+/** Local midnight that starts the last `days` days, today included. */
+export function firstOfDays(days: number, now: number): number {
+  return addDays(startOfDay(now), -(days - 1));
 }
 
 export function addDays(timestampMs: number, days: number): number {

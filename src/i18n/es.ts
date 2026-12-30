@@ -784,7 +784,7 @@ export const es: Dictionary = {
   "settings.backupExport": "Exportar copia…",
   "settings.backupImport": "Importar copia…",
   "settings.backupExported": "Copia guardada ({games} juegos, {sessions} sesiones, {themes} temas).",
-  "settings.backupImported": "Copia importada ({games} juegos, {sessions} sesiones nuevas, {themes} temas).",
+  "settings.backupImported": "Copia importada ({games} juegos, {sessions} sesiones nuevas o actualizadas, {themes} temas).",
   "sort.label": "Ordenar",
   "sort.title": "Título (A–Z)",
   "sort.recent": "Recientes",

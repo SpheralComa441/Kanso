@@ -779,7 +779,7 @@ export const en: Dictionary = {
   "settings.backupExport": "Export backup…",
   "settings.backupImport": "Import backup…",
   "settings.backupExported": "Backup saved ({games} games, {sessions} sessions, {themes} themes).",
-  "settings.backupImported": "Backup imported ({games} games, {sessions} new sessions, {themes} themes).",
+  "settings.backupImported": "Backup imported ({games} games, {sessions} new or updated sessions, {themes} themes).",
   "sort.label": "Sort",
   "sort.title": "Title (A–Z)",
   "sort.recent": "Recently played",

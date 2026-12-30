@@ -20,20 +20,16 @@ use crate::store::LibraryStore;
 use crate::theme::{list_user_themes, save_user_theme, Theme};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Current `.kanso-backup.json` schema version.
 pub const BACKUP_FORMAT_VERSION: u32 = 1;
-/// Maximum backup file size accepted on import (32 MB).
-const MAX_BACKUP_FILE_BYTES: u64 = 32 * 1024 * 1024;
-/// Maximum number of game entries accepted from a single backup file.
-const MAX_BACKUP_GAMES: usize = 10_000;
-/// Maximum number of play sessions accepted from a single backup file.
-const MAX_BACKUP_SESSIONS: usize = 100_000;
-/// Maximum number of user themes accepted from a single backup file.
-const MAX_BACKUP_THEMES: usize = 64;
+/// Largest backup Kanso reads, and so the largest it writes: a file that could not be restored must
+/// never pass for a backup. A theme brings its fonts along, up to 16 MB of text, so this has room
+/// for some thirty of the heaviest. Games, sessions and themes are not counted: all come back.
+const MAX_BACKUP_FILE_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -145,7 +141,16 @@ pub fn collect_backup_snapshot(db: &LibraryDb) -> Result<BackupSnapshotData, Str
     })
 }
 
-fn write_backup_file_atomic(dest: &Path, serialized: &str) -> Result<(), String> {
+fn backup_too_large(max_bytes: u64) -> String {
+    T::BackupTooLarge.s().replace("{max}", &(max_bytes / (1024 * 1024)).to_string())
+}
+
+/// Writes `serialized` to `dest`, unless it is larger than `max_bytes`: then `dest` stays as it was.
+fn write_backup_file_atomic(dest: &Path, mut serialized: String, max_bytes: u64) -> Result<(), String> {
+    serialized.push('\n');
+    if serialized.len() as u64 > max_bytes {
+        return Err(backup_too_large(max_bytes));
+    }
     if let Some(parent) = dest.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent).map_err(|e| {
@@ -153,8 +158,7 @@ fn write_backup_file_atomic(dest: &Path, serialized: &str) -> Result<(), String>
             })?;
         }
     }
-    let content = format!("{serialized}\n");
-    crate::models::write_bytes_atomic(dest, content.as_bytes())
+    crate::models::write_bytes_atomic(dest, serialized.as_bytes())
         .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))
 }
 
@@ -209,7 +213,7 @@ pub fn export_backup_snapshot(
 
     let serialized = serde_json::to_string_pretty(&payload)
         .map_err(|e| format!("{} {}: {e}", T::CannotSave.s(), dest.display()))?;
-    write_backup_file_atomic(dest, &serialized)?;
+    write_backup_file_atomic(dest, serialized, MAX_BACKUP_FILE_BYTES)?;
     Ok(summary)
 }
 
@@ -292,13 +296,17 @@ fn import_backup_file_on(
     }
     let meta = fs::metadata(source)
         .map_err(|e| format!("{} {}: {e}", T::CannotRead.s(), source.display()))?;
-    if !meta.is_file() || meta.len() > MAX_BACKUP_FILE_BYTES {
+    if !meta.is_file() {
         return Err(format!("{}: {}", T::BackupInvalid.s(), source.display()));
+    }
+    if meta.len() > MAX_BACKUP_FILE_BYTES {
+        return Err(backup_too_large(MAX_BACKUP_FILE_BYTES));
     }
     let raw = fs::read_to_string(source)
         .map_err(|e| format!("{} {}: {e}", T::CannotRead.s(), source.display()))?;
     let parsed: KansoBackupFile = serde_json::from_str(&raw)
         .map_err(|e| format!("{}: {e}", T::BackupInvalid.s()))?;
+    drop(raw);
     if parsed.kanso_backup == 0 || parsed.kanso_backup > BACKUP_FORMAT_VERSION {
         return Err(format!(
             "{}: kansoBackup {} (max {BACKUP_FORMAT_VERSION})",
@@ -315,12 +323,11 @@ fn import_backup_file_on(
     let backup_theme_ids: HashSet<String> = parsed
         .themes
         .iter()
-        .take(MAX_BACKUP_THEMES)
         .filter_map(|entry| entry.get("id").and_then(Value::as_str))
         .map(|id| id.trim().to_ascii_lowercase())
         .collect();
     let mut restored_ids: HashSet<String> = HashSet::new();
-    for entry in parsed.themes.iter().take(MAX_BACKUP_THEMES) {
+    for entry in &parsed.themes {
         let Ok(theme_json) = serde_json::to_string(entry) else {
             continue;
         };
@@ -404,7 +411,7 @@ fn import_backup_file_on(
     }));
     merged_config.custom_executables = combined_executables;
 
-    let local_emulators: std::collections::HashMap<String, crate::config::EmulatorSetting> = local_config
+    let local_emulators: HashMap<String, crate::config::EmulatorSetting> = local_config
         .emulators
         .into_iter()
         .map(|entry| (entry.id.clone(), entry))
@@ -489,8 +496,12 @@ fn import_backup_file_on(
     // 3. Merge games into LibraryStore + SQLite
     let mut store = LibraryStore::load(db)?;
     let mut games_imported = 0usize;
+    // Where each game is in the store: looking for it, or sorting the store again, at every game of
+    // a large library takes far longer than all the rest
+    let mut positions: HashMap<String, usize> =
+        store.games.iter().enumerate().map(|(position, game)| (game.id.clone(), position)).collect();
 
-    for mut incoming in parsed.games.into_iter().take(MAX_BACKUP_GAMES) {
+    for mut incoming in parsed.games {
         let id = incoming.id.trim().to_string();
         let title = incoming.title.trim().to_string();
         if id.is_empty()
@@ -517,7 +528,8 @@ fn import_backup_file_on(
                 .map(|p| p.id.clone());
         }
 
-        if let Some(existing) = store.get_game_mut(&id) {
+        if let Some(&position) = positions.get(&id) {
+            let existing = &mut store.games[position];
             existing.is_favorite |= incoming.is_favorite;
             existing.is_hidden |= incoming.is_hidden;
             if incoming.status.is_some() {
@@ -637,7 +649,8 @@ fn import_backup_file_on(
                 &incoming.genres,
                 target_lang,
             );
-            store.upsert_game(incoming);
+            positions.insert(id, store.games.len());
+            store.games.push(incoming);
             games_imported += 1;
         }
     }
@@ -645,13 +658,8 @@ fn import_backup_file_on(
     store.save_all(db)?;
     let _ = crate::owned::translate_cached_genres(db, target_lang);
 
-    // 4. Import deduplicated play sessions
-    let bounded_sessions: Vec<PlaySession> = parsed
-        .play_sessions
-        .into_iter()
-        .take(MAX_BACKUP_SESSIONS)
-        .collect();
-    let sessions_imported = db.import_play_sessions(&bounded_sessions)?;
+    // 4. Merge the play sessions
+    let sessions_imported = db.import_play_sessions(&parsed.play_sessions)?;
 
     Ok(BackupImportReport {
         games_imported,
@@ -867,6 +875,8 @@ mod tests {
     use super::*;
     use crate::config::{CustomCollection, PluginState};
     use crate::models::GameStatus;
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine;
     use std::collections::BTreeMap;
     use tempfile::tempdir;
 
@@ -1444,5 +1454,114 @@ mod tests {
                 ("tema-vecchio".to_string(), "#12ab56".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn a_backup_with_two_themes_full_of_fonts_comes_back() {
+        let dir = tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        let backup = dir.path().join("fonts.kanso-backup.json");
+        // As many fonts as a theme may carry, each as large as it may be
+        let mut font = vec![0u8; 2 * 1024 * 1024];
+        font[..4].copy_from_slice(b"wOF2");
+        let data = STANDARD.encode(&font);
+        let fonts: Vec<Value> = (0..6)
+            .map(|index| serde_json::json!({ "family": format!("Face {index}"), "data": data }))
+            .collect();
+        let theme = serde_json::json!({ "name": "Mio Tema", "colors": { "accent": "#12ab56" }, "fontFiles": fonts });
+        fs::create_dir_all(&themes).unwrap();
+        for id in ["primo", "secondo"] {
+            fs::write(themes.join(format!("{id}.json")), theme.to_string()).unwrap();
+        }
+
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        export_backup_file(&backup, "0.8.0", &AppConfig::default(), &db, &themes, &BTreeSet::new()).unwrap();
+        assert!(fs::metadata(&backup).unwrap().len() > 32 * 1024 * 1024, "more than Kanso 0.8.0 read back");
+
+        let new_pc = dir.path().join("new-pc");
+        let restored = new_pc.join("themes");
+        let report =
+            import_backup_file(&backup, &new_pc.join("config.json"), &mut db, &restored, Lang::En).unwrap();
+        assert_eq!(report.themes_imported, 2);
+        for id in ["primo", "secondo"] {
+            let raw = fs::read_to_string(restored.join(format!("{id}.json"))).unwrap();
+            assert_eq!(raw.matches(&data).count(), 6, "{id} has all of its fonts");
+        }
+    }
+
+    #[test]
+    fn a_backup_too_large_to_be_restored_is_not_written() {
+        let dir = tempdir().unwrap();
+        let backup = dir.path().join("my.kanso-backup.json");
+        // The line end counts too: a file is read back up to the very size it is written up to
+        write_backup_file_atomic(&backup, "x".repeat(1023), 1024).unwrap();
+        assert_eq!(fs::metadata(&backup).unwrap().len(), 1024);
+
+        let too_large = write_backup_file_atomic(&backup, "y".repeat(1024), 1024);
+        assert!(too_large.is_err());
+        assert!(fs::read_to_string(&backup).unwrap().starts_with('x'), "the one there was stays");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "and nothing is left beside it");
+
+        // Said also of a file that somebody else made
+        let huge = dir.path().join("huge.kanso-backup.json");
+        fs::File::create(&huge).unwrap().set_len(MAX_BACKUP_FILE_BYTES + 1).unwrap();
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        let config = dir.path().join("config.json");
+        let err = import_backup_file(&huge, &config, &mut db, dir.path(), Lang::En).unwrap_err();
+        assert_eq!(err, backup_too_large(MAX_BACKUP_FILE_BYTES));
+        assert!(err.contains("512"), "{err}");
+    }
+
+    #[test]
+    fn a_backup_comes_back_whole_however_large_the_library_is() {
+        const GAMES: usize = 10_050;
+        const SESSIONS: usize = 100_050;
+        const THEMES: usize = 66;
+        let dir = tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        let backup = dir.path().join("large.kanso-backup.json");
+        for index in 0..THEMES {
+            let theme = format!(r##"{{"name":"Tema {index}","colors":{{"accent":"#12ab56"}}}}"##);
+            save_user_theme(&themes, &Theme::from_json(&theme).unwrap(), None).unwrap();
+        }
+        let snapshot = BackupSnapshotData {
+            games: (0..GAMES)
+                .map(|index| {
+                    DetectedGame::new_detected(
+                        format!("steam:{index}"),
+                        format!("Game {index}"),
+                        format!("Game {index}"),
+                        GamePlatform::Steam,
+                        Some(index.to_string()),
+                        String::new(),
+                        None,
+                        None,
+                    )
+                })
+                .collect(),
+            play_sessions: (0..SESSIONS)
+                .map(|index| PlaySession {
+                    game_id: format!("steam:{}", index % GAMES),
+                    started_at: 1_700_000_000_000 + index as u64 * 60_000,
+                    seconds: 60,
+                    source: "kanso".into(),
+                })
+                .collect(),
+        };
+        let summary =
+            export_backup_snapshot(&backup, "0.8.0", &AppConfig::default(), &snapshot, &themes, &BTreeSet::new())
+                .unwrap();
+
+        let new_pc = dir.path().join("new-pc");
+        let mut db = LibraryDb::open_in_memory().unwrap();
+        let report =
+            import_backup_file(&backup, &new_pc.join("config.json"), &mut db, &new_pc.join("themes"), Lang::En)
+                .unwrap();
+        assert_eq!((summary.games_count, report.games_imported), (GAMES, GAMES));
+        assert_eq!((summary.sessions_count, report.sessions_imported), (SESSIONS, SESSIONS));
+        assert_eq!((summary.themes_count, report.themes_imported), (THEMES, THEMES));
+        assert_eq!(db.game_count().unwrap(), GAMES);
+        assert_eq!(db.load_play_sessions(0).unwrap(), snapshot.play_sessions);
+        assert_eq!(list_user_themes(&new_pc.join("themes")).0.len(), THEMES);
     }
 }

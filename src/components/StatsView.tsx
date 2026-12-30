@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Flame, Calendar, TrendingDown, TrendingUp } from "lucide-react";
 import { useI18n } from "../i18n";
-import { getPlaySessions } from "../lib/backend";
 import { GAME_STATUSES, genreKey } from "../lib/library";
 import { PLATFORM_ORDER, platformLabel, sourceGroupLabel, sourceOf } from "../lib/platforms";
 import {
@@ -16,7 +15,8 @@ import {
   type WeekBucket,
   type YearStatsSummary,
 } from "../lib/stats";
-import type { DetectedGame, GameSource, PlaySession, ThemeStats } from "../types/game";
+import { usePlaySessions } from "../lib/usePlaySessions";
+import type { DetectedGame, GameSource, ThemeStats } from "../types/game";
 import { STATUS_LABEL_KEYS, StatusIcon } from "./StatusIcon";
 
 const WEEKS = 12;
@@ -326,12 +326,17 @@ function YearHeatmap({
 /** Numbers about the library: how much was played, when, of what. */
 export function StatsView({ games, statsTheme, onOpenGame, onError }: StatsViewProps) {
   const { t, plural, duration, number, lang } = useI18n();
-  const [sessions, setSessions] = useState<PlaySession[]>([]);
-  const [now] = useState(() => Date.now());
+  // All of them, so that the history of several years, the streaks and the year before are right
+  const { sessions, now } = usePlaySessions(null, (error) =>
+    onError(typeof error === "string" ? error : t("stats.loadError"))
+  );
   const themeDefaultRange = statsTheme?.defaultRange ?? "weeks";
   const lastThemeDefaultRef = useRef(themeDefaultRange);
   const [range, setRange] = useState<"weeks" | "year">(themeDefaultRange);
-  const [selectedYear, setSelectedYear] = useState<number>(() => new Date(now).getFullYear());
+  /** The year chosen among those before; `null` is the current one, also when a new one begins. */
+  const [pastYear, setPastYear] = useState<number | null>(null);
+  const currentYear = new Date(now).getFullYear();
+  const selectedYear = pastYear ?? currentYear;
   const [platformFilter, setPlatformFilter] = useState<GameSource | null>(null);
   const [genreFilter, setGenreFilter] = useState<string | null>(null);
 
@@ -341,20 +346,6 @@ export function StatsView({ games, statsTheme, onOpenGame, onError }: StatsViewP
       setRange(themeDefaultRange);
     }
   }, [themeDefaultRange]);
-
-  useEffect(() => {
-    let alive = true;
-    // Load all logged sessions so multi-year history, streaks, and YoY comparison work cleanly
-    getPlaySessions(0)
-      .then((loaded) => alive && setSessions(loaded))
-      .catch((error) => {
-        if (alive) onError(typeof error === "string" ? error : t("stats.loadError"));
-      });
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [now]);
 
   const platformOptions = useMemo(() => {
     const present = new Set<GameSource>();
@@ -399,7 +390,7 @@ export function StatsView({ games, statsTheme, onOpenGame, onError }: StatsViewP
 
   const filteredSessions = useMemo(
     () =>
-      filterSessionsByLibrary(sessions, games, {
+      filterSessionsByLibrary(sessions ?? [], games, {
         platform: platformFilter,
         genre: genreFilter,
       }),
@@ -418,10 +409,8 @@ export function StatsView({ games, statsTheme, onOpenGame, onError }: StatsViewP
   );
 
   useEffect(() => {
-    if (!availableYears.includes(selectedYear)) {
-      setSelectedYear(availableYears[0] ?? new Date(now).getFullYear());
-    }
-  }, [availableYears, selectedYear, now]);
+    if (pastYear !== null && !availableYears.includes(pastYear)) setPastYear(null);
+  }, [availableYears, pastYear]);
 
   const last30Minutes = useMemo(
     () => Math.round(secondsWithin(filteredSessions, now - 30 * DAY_MS, now + DAY_MS) / 60),
@@ -531,7 +520,10 @@ export function StatsView({ games, statsTheme, onOpenGame, onError }: StatsViewP
               id="stats-year-select"
               aria-label={t("stats.yearSelect")}
               value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              onChange={(e) => {
+                const year = Number(e.target.value);
+                setPastYear(year === currentYear ? null : year);
+              }}
               className={selectClass}
             >
               {availableYears.map((yr) => (

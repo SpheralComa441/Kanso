@@ -321,7 +321,7 @@ async fn scan_games(
             .as_deref()
             .and_then(kanso_core::scanner::steam_licenses::read_steam_ownership);
 
-        let (merged, removed_steam_ids) = {
+        let (merged, removed_steam_ids, sessions_written) = {
             let mut db = lock_db(&db);
             let mut store = LibraryStore::load(&db)?;
             let before = store.games.clone();
@@ -348,6 +348,9 @@ async fn scan_games(
                 merged.games = LibraryStore::load(&db)?.games;
             }
 
+            // The history of a game that took over an older entry moved with it
+            let mut sessions_written = !renames.is_empty();
+
             // What Steam's own counters gained since the last scan becomes play history (only
             // when the active local Steam account is unchanged from the prior scan).
             if same_steam_account {
@@ -357,13 +360,16 @@ async fn scan_games(
                     now_timestamp_ms(),
                 );
                 for session in &played {
-                    let _ = db.insert_play_session(session);
+                    sessions_written |= db.insert_play_session(session).is_ok();
                 }
             }
 
             merged.warnings.splice(0..0, startup_warnings);
-            (merged, removed_ids)
+            (merged, removed_ids, sessions_written)
         };
+        if sessions_written {
+            let _ = app_handle.emit(playtime::SESSIONS_WRITTEN_EVENT, ());
+        }
         if let (Some(marker), Some(curr)) = (&steam_account_marker, &current_steam_account) {
             if prev_steam_account.as_deref() != Some(curr.as_str()) {
                 if let Some(parent) = marker.parent() {
@@ -1626,6 +1632,9 @@ async fn import_backup(
     let all_games = lock_db(&state.db).load_games().unwrap_or_default();
     if !all_games.is_empty() {
         let _ = app_handle.emit(GAMES_UPDATED_EVENT, &all_games);
+    }
+    if import_report.sessions_imported > 0 {
+        let _ = app_handle.emit(playtime::SESSIONS_WRITTEN_EVENT, ());
     }
     Ok(import_report)
 }
